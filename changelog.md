@@ -2,6 +2,12 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.4 (2026-11-30)
+- **Network outage handling**: serialize and cache connectivity probes, require sustained probe failures before declaring offline, retry inconclusive probes promptly, notify listeners on the first confirmed offline transition, and avoid persistent model cooldowns for connection/timeout failures. Local endpoints remain available while internet connectivity is down.
+- **Batch reliability**: keep recent peer-success evidence separate from transient worker status so status updates do not erase it.
+- **Logs tab**: cache unchanged renders to prevent needless repeated file reads.
+- Added headless network-resume and outage regression coverage.
+
 ## 9.3.3 (2026-11-28)
 - **Fix: data bleed when adding a new cloze during review** — the hints-block cache previously keyed on Anki's 1-second `note.mod`, so an edit within the same second could reuse a stale block from a previously viewed card. It now keys on note field content, so edited cards show fresh data immediately.
 - **Logs tab**: level filter now means "and above" (so WARNING shows ERROR/CRITICAL, with a CRITICAL option); Pre-generation and Batch filters match real log wording; search highlighting is case-insensitive; multi-line log entries are grouped and searchable; match counts and copy-selection safety preserved.

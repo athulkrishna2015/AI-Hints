@@ -22,6 +22,13 @@ class TestModelFiltering(unittest.TestCase):
         self.addCleanup(self._netstate_patch.stop)
         self.client = AIClient({}, is_pregen=False, is_batch=False)
 
+    def test_known_offline_state_does_not_block_local_endpoint(self):
+        client = AIClient({"local_providers": {"ollama": {"url": "http://localhost:11434/v1", "enabled": True}}})
+        with patch.object(ai_mod, "_NETWORK_STATE", {"online": False, "last_check": 1}):
+            self.assertTrue(client._is_local_endpoint("ollama"))
+            self.assertTrue(client._is_local_endpoint("local"))
+            self.assertFalse(client._is_local_endpoint("openai"))
+
     def test_non_chat_detection(self):
         non_chat = [
             "mistral-embed",

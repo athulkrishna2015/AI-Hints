@@ -59,6 +59,14 @@ from addon.batch_manager import BatchManager, initialize_batch_manager, batch_ma
 STATE_FILE = batch_manager._state_file_path()
 
 class TestBatchManager(unittest.TestCase):
+    def test_peer_success_signal_survives_status_replacement(self):
+        manager = BatchManager()
+        manager._provider_last_success["gemini"] = 180.0
+        manager.active_threads_status["gemini"] = {"status": "Processing", "cid": 42}
+        self.assertTrue(manager._has_recent_peer_success("openai", now=200.0))
+        self.assertFalse(manager._has_recent_peer_success("gemini", now=200.0))
+        self.assertFalse(manager._has_recent_peer_success("openai", now=300.0))
+
 
     def setUp(self):
         # Backup STATE_FILE if it exists

@@ -277,6 +277,7 @@ _BLACKLIST_LOADED = False
 # Global network state for background monitoring
 _NETWORK_STATE = {"online": None, "last_check": 0}
 _NETWORK_STATE_CALLBACKS = []
+_NETWORK_PROBE_LOCK = threading.Lock()
 
 
 def register_network_state_callback(callback):
@@ -295,27 +296,45 @@ def _check_network_online(force: bool = False) -> bool:
     Results are cached for a few seconds so a burst of failures across many
     providers triggers at most one probe.
     """
-    now = time.time()
-    if (not force and _NETWORK_STATE["online"] is not None
-            and now - _NETWORK_STATE["last_check"] < 5):
-        return _NETWORK_STATE["online"]
-    previous_state = _NETWORK_STATE["online"]
-    online = False
-    for url in ("https://www.google.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
-        try:
-            with urllib.request.urlopen(url, timeout=2.5) as response:
-                response.read(1)
+    # A provider timeout is not proof that the whole internet is down. Keep
+    # the failure verdict short-lived and require repeated failures before
+    # broadcasting offline; this avoids parking generation on one bad probe.
+    with _NETWORK_PROBE_LOCK:
+        now = time.time()
+        if now - _NETWORK_STATE["last_check"] < 5:
+            return _NETWORK_STATE["online"] is not False
+        previous_state = _NETWORK_STATE["online"]
+        online = False
+        for url in ("https://www.google.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
+            try:
+                with urllib.request.urlopen(url, timeout=2.5) as response:
+                    response.read(1)
+                    online = True
+                    break
+            except urllib.error.HTTPError:
                 online = True
                 break
-        except urllib.error.HTTPError:
-            # Server answered → network is up (even if it returned 4xx/5xx).
-            online = True
-            break
-        except OSError:
-            continue
-    _NETWORK_STATE["online"] = online
-    _NETWORK_STATE["last_check"] = time.time()
-    if previous_state is not None and previous_state != _NETWORK_STATE["online"]:
+            except OSError:
+                continue
+            except Exception:
+                continue
+        if online:
+            _NETWORK_STATE.pop("offline_failures", None)
+            _NETWORK_STATE["online"] = True
+        else:
+            failures = _NETWORK_STATE.get("offline_failures", 0) + 1
+            _NETWORK_STATE["offline_failures"] = failures
+            # Unknown stays unknown on one inconclusive probe; callers remain
+            # optimistic while the monitor retries. Known-online is likewise
+            # retained through one failure. Sustained failures transition offline.
+            if previous_state is False or failures >= 2:
+                _NETWORK_STATE["online"] = False
+            else:
+                _NETWORK_STATE["online"] = previous_state
+        _NETWORK_STATE["last_check"] = time.time()
+    if previous_state != _NETWORK_STATE["online"] and (
+        previous_state is not None or _NETWORK_STATE["online"] is False
+    ):
         logger.info(
             "AI-Hints: Network %s; notifying generation controller.",
             "restored" if _NETWORK_STATE["online"] else "went offline",
@@ -325,7 +344,10 @@ def _check_network_online(force: bool = False) -> bool:
                 callback(_NETWORK_STATE["online"])
             except Exception as e:
                 logger.error(f"AI-Hints: Network state callback failed: {e}")
-    return _NETWORK_STATE["online"]
+    # `None` means a probe has not yet established a verdict. Treat it as
+    # online for gating so a single inconclusive first probe cannot strand a
+    # foreground generation without a corresponding offline transition.
+    return _NETWORK_STATE["online"] is not False
 
 def _start_network_monitor():
     """Starts a background thread to periodically update network status (once)."""
@@ -341,7 +363,8 @@ def _start_network_monitor():
             # connection coming back; back off to the normal interval when online.
             # ponytail: single flag flip, not an event-driven watcher - a real
             # socket/connectivity-notify listener would need per-platform code.
-            _sleep_event.wait(3 if _NETWORK_STATE["online"] is False else 30)
+            retrying_probe = _NETWORK_STATE.get("offline_failures", 0) > 0
+            _sleep_event.wait(3 if _NETWORK_STATE["online"] is False or retrying_probe else 30)
 
     _monitor_thread = threading.Thread(target=monitor, daemon=True)
     _monitor_thread.name = "AI-Hints-NetworkMonitor"
@@ -821,6 +844,9 @@ class AIClient:
     def _is_network_or_timeout_error(self, e: Exception) -> bool:
         return self._is_host_unreachable_error(e) or self._is_read_timeout_error(e)
 
+    def _is_local_endpoint(self, provider: str) -> bool:
+        return provider == "local" or provider in (self.config.get("local_providers") or {})
+
     def generate_options(self, front: str, back: str, override_provider: str = None, only_this_provider: bool = False, override_model: str = None) -> Dict[str, List[str]]:
         self._generation_skipped_providers = set()
         primary_provider = override_provider or self.config.get("ai_provider", "openai")
@@ -926,7 +952,7 @@ class AIClient:
                 # has gone away.  A request already in flight may finish with
                 # a timeout, but retrying every provider only creates noise and
                 # delays the normal offline pause/resume flow.
-                if _NETWORK_STATE["online"] is False and not self._ignore_network_checks():
+                if _NETWORK_STATE["online"] is False and not self._ignore_network_checks() and not self._is_local_endpoint(provider):
                     logger.info("AI-Hints: Network unavailable; stopping global fallback attempts.")
                     return {"hints": [], "options": []}
 
@@ -1054,7 +1080,8 @@ class AIClient:
             if state.GLOBAL_STOP:
                 logger.info(f"AI-Hints: Generation aborted via Emergency Stop signal (provider loop).")
                 return {"hints": [], "options": []}
-            if _NETWORK_STATE["online"] is False and not self._ignore_network_checks():
+            if (_NETWORK_STATE["online"] is False and not self._ignore_network_checks()
+                    and not self._is_local_endpoint(provider)):
                 logger.info("AI-Hints: Network unavailable; stopping provider fallback attempts.")
                 return {"hints": [], "options": []}
             if provider in network_failed_providers or provider in self._generation_skipped_providers:
@@ -1397,8 +1424,9 @@ class AIClient:
                             continue
 
                     transient_outage = self._skip_transient_provider_error(provider_name, e.code)
-                    delay = self._extract_retry_delay(provider_name, model, api_key, e, body)
-                    self._mark_combo_failed(provider_name, model, api_key, delay)
+                    if e.code not in (408, 504):
+                        delay = self._extract_retry_delay(provider_name, model, api_key, e, body)
+                        self._mark_combo_failed(provider_name, model, api_key, delay)
                     if transient_outage:
                         return {"hints": [], "options": []}
                     if e.code in (408, 504):
@@ -1416,9 +1444,9 @@ class AIClient:
                         # (the linger-on-timeout path may still rescue it).
                         model_timed_out = True
                         break
-                    self._mark_combo_failed(provider_name, model, api_key)
                     if self._is_host_unreachable_error(e):
                         raise e
+                    self._mark_combo_failed(provider_name, model, api_key)
 
             if model_timed_out:
                 timeouts_count += 1
@@ -1559,11 +1587,13 @@ class AIClient:
                                 if getattr(log_context, "source", None) == "model_test":
                                     self._mark_combo_failed(provider, local_model_name, api_key)
                                     continue
-                                delay = self._extract_retry_delay(provider, local_model_name, api_key, e, body)
-                                self._mark_combo_failed(provider, local_model_name, api_key, delay)
+                                if e.code not in (408, 504):
+                                    delay = self._extract_retry_delay(provider, local_model_name, api_key, e, body)
+                                    self._mark_combo_failed(provider, local_model_name, api_key, delay)
                             except Exception as e:
                                 logger.error(f"AI-Hints Error ({provider}, model {local_model_name}): {e}")
-                                self._mark_combo_failed(provider, local_model_name, api_key)
+                                if not self._is_network_or_timeout_error(e):
+                                    self._mark_combo_failed(provider, local_model_name, api_key)
                     continue
                 else:
                     actual_key = api_key
@@ -1633,8 +1663,9 @@ class AIClient:
                             continue
 
                     transient_outage = self._skip_transient_provider_error(provider, e.code)
-                    delay = self._extract_retry_delay(provider, model, api_key, e, body)
-                    self._mark_combo_failed(provider, model, api_key, delay)
+                    if e.code not in (408, 504):
+                        delay = self._extract_retry_delay(provider, model, api_key, e, body)
+                        self._mark_combo_failed(provider, model, api_key, delay)
                     if transient_outage:
                         return {"hints": [], "options": []}
                     if e.code in (408, 504):
@@ -1652,9 +1683,9 @@ class AIClient:
                         # (the linger-on-timeout path may still rescue it).
                         model_timed_out = True
                         break
-                    self._mark_combo_failed(provider, model, api_key)
                     if self._is_host_unreachable_error(e):
                         raise e
+                    self._mark_combo_failed(provider, model, api_key)
 
             if model_timed_out:
                 timeouts_count += 1
@@ -1740,8 +1771,9 @@ class AIClient:
                             continue
 
                     transient_outage = self._skip_transient_provider_error("anthropic", e.code)
-                    delay = self._extract_retry_delay("anthropic", model, api_key, e, body)
-                    self._mark_combo_failed("anthropic", model, api_key, delay)
+                    if e.code not in (408, 504):
+                        delay = self._extract_retry_delay("anthropic", model, api_key, e, body)
+                        self._mark_combo_failed("anthropic", model, api_key, delay)
                     if transient_outage:
                         return {"hints": [], "options": []}
                     if e.code in (408, 504):
@@ -1759,9 +1791,9 @@ class AIClient:
                         # (the linger-on-timeout path may still rescue it).
                         model_timed_out = True
                         break
-                    self._mark_combo_failed("anthropic", model, api_key)
                     if self._is_host_unreachable_error(e):
                         raise e
+                    self._mark_combo_failed("anthropic", model, api_key)
 
             if model_timed_out:
                 timeouts_count += 1
@@ -1888,8 +1920,9 @@ class AIClient:
                             continue
 
                     transient_outage = self._skip_transient_provider_error("gemini", e.code)
-                    delay = self._extract_retry_delay("gemini", model, api_key, e, body)
-                    self._mark_combo_failed("gemini", model, api_key, delay)
+                    if e.code not in (408, 504):
+                        delay = self._extract_retry_delay("gemini", model, api_key, e, body)
+                        self._mark_combo_failed("gemini", model, api_key, delay)
                     if transient_outage:
                         return {"hints": [], "options": []}
                     if e.code in (408, 504):
@@ -1907,9 +1940,9 @@ class AIClient:
                         # (the linger-on-timeout path may still rescue it).
                         model_timed_out = True
                         break
-                    self._mark_combo_failed("gemini", model, api_key)
                     if self._is_host_unreachable_error(e):
                         raise e
+                    self._mark_combo_failed("gemini", model, api_key)
 
             if model_timed_out:
                 timeouts_count += 1

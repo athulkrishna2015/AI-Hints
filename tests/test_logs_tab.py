@@ -266,6 +266,14 @@ class LoadLogDeliveryTests(unittest.TestCase):
         finally:
             aqt_mod.mw = old_mw
 
+    def test_identical_render_commits_fingerprint_to_skip_next_read(self):
+        tab = _make_tab(self.path)
+        result = process_log_file(self.path, "ALL", "ALL", "")
+        tab._pending_log_fingerprint = (1, 2, "ALL", "ALL", "")
+        tab.log_view.text = result["content_plain"]
+        tab._apply_log_result(result, "")
+        self.assertEqual(tab._log_fingerprint, tab._pending_log_fingerprint)
+
     def test_future_delivery_renders(self):
         import addon.config_ui.tab_logs as tl
 

@@ -47,6 +47,7 @@ class BatchManager:
         self.last_run_stats = None
         
         self.active_threads_status = {}
+        self._provider_last_success = {}
         self._db_lock = threading.RLock()
         self._thread_local = threading.local()
         self._job_threads = {}  # job_id -> Thread for parallel jobs
@@ -1503,6 +1504,15 @@ class BatchManager:
         expire, short enough that a genuinely dead key can't pin the pass open."""
         return float(self.saved_config.get("batch_request_timeout", 120)) + 60.0
 
+    def _has_recent_peer_success(self, provider: str, now: Optional[float] = None) -> bool:
+        now = time.monotonic() if now is None else now
+        with self._db_lock:
+            return any(
+                timestamp > now - 60
+                for peer, timestamp in self._provider_last_success.items()
+                if peer != provider
+            )
+
     def _run_local_queue_thread(self, provider: str, parser: CardParser, config: Dict, job: Dict = None):
         from .reviewer_hooks import _get_card_from_collection
 
@@ -1553,16 +1563,11 @@ class BatchManager:
                 available_models = []
 
             if not client.is_network_available() and not getattr(self, "_force_online", False):
-                with self._db_lock:
-                    # A peer merely "Processing" is NOT proof of connectivity —
-                    # during a real outage every peer sits in a slow request that
-                    # eventually times out. Only a RECENT SUCCESSFUL completion
-                    # justifies ignoring the (now HTTPS-based) offline verdict.
-                    peers_serving = any(
-                        info.get("last_success", 0) > time.monotonic() - 60
-                        for pp, info in self.active_threads_status.items()
-                        if pp != provider
-                    )
+                # A peer merely "Processing" is NOT proof of connectivity —
+                # during a real outage every peer sits in a slow request that
+                # eventually times out. Only a RECENT SUCCESSFUL completion
+                # justifies ignoring the offline verdict.
+                peers_serving = self._has_recent_peer_success(provider)
                 if peers_serving:
                     logger.info(
                         f"AI-Hints Thread for {provider}: ignoring offline verdict "
@@ -1748,7 +1753,7 @@ class BatchManager:
                 if resp_data and (resp_data.get("hints") or resp_data.get("options")):
                     resp_data["_generation_type"] = "batch"
                     with self._db_lock:
-                        self.active_threads_status.setdefault(provider, {})["last_success"] = time.monotonic()
+                        self._provider_last_success[provider] = time.monotonic()
                     actual_model = resp_data.get("_model")
                     if actual_model:
                         self.active_threads_status[provider]["model"] = actual_model

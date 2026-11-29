@@ -33,7 +33,10 @@ class NetworkDetectionTests(unittest.TestCase):
         state = {"online": None, "last_check": 0}
         with patch.object(ai_mod, "_NETWORK_STATE", state), \
              patch.object(ai_mod.urllib.request, "urlopen", side_effect=OSError("offline")):
-            self.assertFalse(ai_mod._check_network_online(force=True))
+            self.assertTrue(ai_mod._check_network_online(force=True))  # one failed probe is inconclusive to callers
+            self.assertEqual(state["offline_failures"], 1)
+            state["last_check"] = 0
+            self.assertFalse(ai_mod._check_network_online(force=True))  # sustained failure confirms offline
 
     def test_probe_cache_avoids_spam(self):
         from addon import ai_client as ai_mod
@@ -42,6 +45,36 @@ class NetworkDetectionTests(unittest.TestCase):
              patch.object(ai_mod.urllib.request, "urlopen") as mock_open:
             ai_mod._check_network_online()
             mock_open.assert_not_called()  # warm cache: no I/O
+
+    def test_probe_cache_reuses_unknown_verdict(self):
+        from addon import ai_client as ai_mod
+        state = {"online": None, "last_check": __import__("time").time()}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod.urllib.request, "urlopen") as mock_open:
+            self.assertTrue(ai_mod._check_network_online(force=True))
+            mock_open.assert_not_called()
+
+    def test_offline_probe_callbacks_are_transition_only(self):
+        from addon import ai_client as ai_mod
+        callback = MagicMock()
+        state = {"online": True, "last_check": 0}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod, "_NETWORK_STATE_CALLBACKS", [callback]), \
+             patch.object(ai_mod.urllib.request, "urlopen", side_effect=OSError("offline")):
+            self.assertTrue(ai_mod._check_network_online(force=True))
+            state["last_check"] = 0
+            self.assertFalse(ai_mod._check_network_online(force=True))
+        callback.assert_called_once_with(False)
+
+    def test_first_confirmed_offline_probe_notifies_callback(self):
+        from addon import ai_client as ai_mod
+        callback = MagicMock()
+        state = {"online": None, "last_check": 0, "offline_failures": 1}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod, "_NETWORK_STATE_CALLBACKS", [callback]), \
+             patch.object(ai_mod.urllib.request, "urlopen", side_effect=OSError("offline")):
+            self.assertFalse(ai_mod._check_network_online(force=True))
+        callback.assert_called_once_with(False)
 
 
 class GenerationToggleTests(unittest.TestCase):

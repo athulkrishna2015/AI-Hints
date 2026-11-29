@@ -12,12 +12,28 @@ import re
 import sys
 import unittest
 from unittest.mock import MagicMock
+from types import ModuleType
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 TEMPLATE_JS = os.path.join(PROJECT_ROOT, "addon", "web", "template.js")
+
+
+def _install_headless_aqt_stubs():
+    """Avoid importing a host's partial system Anki install in headless CI."""
+    if "aqt" in sys.modules:
+        return
+    aqt = ModuleType("aqt")
+    aqt.mw = MagicMock()
+    aqt.gui_hooks = MagicMock()
+    aqt.qt = MagicMock()
+    sys.modules["aqt"] = aqt
+    sys.modules["aqt.qt"] = aqt.qt
+
+
+_install_headless_aqt_stubs()
 
 
 def _read_template():
@@ -36,7 +52,7 @@ class NetworkMonitorPollTests(unittest.TestCase):
         body = monitor.group(1)
         self.assertRegex(
             body,
-            r"_sleep_event\.wait\(\s*3\s+if\s+_NETWORK_STATE\[.online.\]\s+is\s+False\s+else\s+30\s*\)",
+            r"_sleep_event\.wait\(\s*3\s+if\s+_NETWORK_STATE\[.online.\]\s+is\s+False\s+or\s+retrying_probe\s+else\s+30\s*\)",
             "monitor must poll every ~3s while offline instead of a flat 30s",
         )
 

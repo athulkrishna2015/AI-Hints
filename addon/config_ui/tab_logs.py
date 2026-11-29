@@ -368,6 +368,7 @@ class LogTabMixin:
             if pattern_changed:
                 self._apply_search_highlighting(search_filter)
                 self._last_highlight_pattern = search_filter
+            self._log_fingerprint = getattr(self, "_pending_log_fingerprint", None)
             return
 
         # 🚦 Selection Safety: If user is currently selecting text, DO NOT update
