@@ -14,7 +14,7 @@ from blacklist_helpers import isolate_blacklist
 class TestModelFiltering(unittest.TestCase):
     def setUp(self):
         isolate_blacklist(self)
-        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda: True)
+        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda *a, **k: True)
         self._net_patch.start()
         self._netstate_patch = patch.object(ai_mod, "_NETWORK_STATE", {"online": True})
         self._netstate_patch.start()
@@ -110,7 +110,7 @@ class TestOverrideModelRestrictsTest(unittest.TestCase):
 
     def setUp(self):
         isolate_blacklist(self)
-        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda: True)
+        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda *a, **k: True)
         self._net_patch.start()
         self._netstate_patch = patch.object(ai_mod, "_NETWORK_STATE", {"online": True})
         self._netstate_patch.start()

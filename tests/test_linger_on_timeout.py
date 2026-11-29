@@ -85,7 +85,7 @@ class LingerOnTimeoutTests(unittest.TestCase):
         # Never probe the real network during these tests, and pin the shared
         # network state to online: the background monitor thread may otherwise
         # flip it to False mid-test (no network in CI), aborting wait_for_any.
-        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda: True)
+        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda *a, **k: True)
         self._net_patch.start()
         self._netstate_patch = patch.object(ai_mod, "_NETWORK_STATE", {"online": True})
         self._netstate_patch.start()

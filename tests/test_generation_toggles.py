@@ -16,6 +16,34 @@ from addon import ai_client as ai_mod
 from addon.ai_client import AIClient
 
 
+class NetworkDetectionTests(unittest.TestCase):
+    def test_https_probe_success_and_failure(self):
+        import urllib.error
+        from addon import ai_client as ai_mod
+
+        state = {"online": None, "last_check": 0}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod.urllib.request, "urlopen") as mock_open:
+            mock_open.return_value.__enter__ = lambda self: self
+            mock_open.return_value.__exit__ = lambda *a: False
+            mock_open.return_value.read = lambda n: b"x"
+            self.assertTrue(ai_mod._check_network_online(force=True))
+            self.assertIn("generate_204", mock_open.call_args[0][0])
+
+        state = {"online": None, "last_check": 0}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod.urllib.request, "urlopen", side_effect=OSError("offline")):
+            self.assertFalse(ai_mod._check_network_online(force=True))
+
+    def test_probe_cache_avoids_spam(self):
+        from addon import ai_client as ai_mod
+        state = {"online": True, "last_check": __import__("time").time()}
+        with patch.object(ai_mod, "_NETWORK_STATE", state), \
+             patch.object(ai_mod.urllib.request, "urlopen") as mock_open:
+            ai_mod._check_network_online()
+            mock_open.assert_not_called()  # warm cache: no I/O
+
+
 class GenerationToggleTests(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(PROJECT_ROOT, "addon", "config.json"), "r", encoding="utf-8") as f:
@@ -24,7 +52,7 @@ class GenerationToggleTests(unittest.TestCase):
         self.back = "Paris. It is known as the City of Light."
         # Provider trace: records every call to _call_provider (network mocked out)
         self.calls = []
-        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda: True)
+        self._net_patch = patch.object(ai_mod, "_check_network_online", lambda *a, **k: True)
         self._net_patch.start()
         self._netstate_patch = patch.object(ai_mod, "_NETWORK_STATE", {"online": True})
         self._netstate_patch.start()

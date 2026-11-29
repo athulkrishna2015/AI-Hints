@@ -1554,19 +1554,19 @@ class BatchManager:
 
             if not client.is_network_available() and not getattr(self, "_force_online", False):
                 with self._db_lock:
+                    # A peer merely "Processing" is NOT proof of connectivity —
+                    # during a real outage every peer sits in a slow request that
+                    # eventually times out. Only a RECENT SUCCESSFUL completion
+                    # justifies ignoring the (now HTTPS-based) offline verdict.
                     peers_serving = any(
-                        info.get("cid") is not None and info.get("status") == "Processing"
+                        info.get("last_success", 0) > time.monotonic() - 60
                         for pp, info in self.active_threads_status.items()
                         if pp != provider
                     )
                 if peers_serving:
-                    # A peer is completing requests right now, so this offline
-                    # verdict is a false negative (e.g. the DNS-port probe is
-                    # blocked while HTTPS to providers works). Proceed anyway —
-                    # our own requests fail fast and requeue if truly offline.
                     logger.info(
                         f"AI-Hints Thread for {provider}: ignoring offline verdict "
-                        f"(a peer is serving the queue)."
+                        f"(a peer completed a request recently)."
                     )
                 else:
                     self.active_threads_status[provider] = {
@@ -1747,6 +1747,8 @@ class BatchManager:
 
                 if resp_data and (resp_data.get("hints") or resp_data.get("options")):
                     resp_data["_generation_type"] = "batch"
+                    with self._db_lock:
+                        self.active_threads_status.setdefault(provider, {})["last_success"] = time.monotonic()
                     actual_model = resp_data.get("_model")
                     if actual_model:
                         self.active_threads_status[provider]["model"] = actual_model

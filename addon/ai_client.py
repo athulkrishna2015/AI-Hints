@@ -285,22 +285,35 @@ def register_network_state_callback(callback):
         _NETWORK_STATE_CALLBACKS.append(callback)
     _ensure_network_monitor()
 
-def _check_network_online() -> bool:
-    """Internal helper to perform a quick connectivity check."""
+def _check_network_online(force: bool = False) -> bool:
+    """Internal helper to perform a quick connectivity check.
+
+    Uses an HTTPS request to a reliable endpoint rather than a raw TCP connect
+    to a DNS port: the latter succeeds on networks that block all HTTPS (the
+    exact case that produced repeated SSL/read timeouts and log spam).
+
+    Results are cached for a few seconds so a burst of failures across many
+    providers triggers at most one probe.
+    """
+    now = time.time()
+    if (not force and _NETWORK_STATE["online"] is not None
+            and now - _NETWORK_STATE["last_check"] < 5):
+        return _NETWORK_STATE["online"]
     previous_state = _NETWORK_STATE["online"]
-    sock = None
-    try:
-        # Check Cloudflare DNS (1.1.1.1) on port 53 (DNS)
-        sock = socket.create_connection(("1.1.1.1", 53), timeout=1.5)
-        _NETWORK_STATE["online"] = True
-    except OSError:
-        _NETWORK_STATE["online"] = False
-    finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
+    online = False
+    for url in ("https://www.google.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
+        try:
+            with urllib.request.urlopen(url, timeout=2.5) as response:
+                response.read(1)
+                online = True
+                break
+        except urllib.error.HTTPError:
+            # Server answered → network is up (even if it returned 4xx/5xx).
+            online = True
+            break
+        except OSError:
+            continue
+    _NETWORK_STATE["online"] = online
     _NETWORK_STATE["last_check"] = time.time()
     if previous_state is not None and previous_state != _NETWORK_STATE["online"]:
         logger.info(
@@ -991,7 +1004,7 @@ class AIClient:
                         self._notify_status("Lingering")
                     if self._is_network_or_timeout_error(e):
                         network_failed_providers.add(provider)
-                        if not self._ignore_network_checks() and not _check_network_online():
+                        if not self._ignore_network_checks() and not _check_network_online(force=True):
                             logger.info("AI-Hints: Network unavailable; stopping global fallback attempts.")
                             return {"hints": [], "options": []}
                     continue
@@ -1104,7 +1117,7 @@ class AIClient:
                     self._notify_status("Lingering")
                 if self._is_network_or_timeout_error(e):
                     network_failed_providers.add(provider)
-                    if not self._ignore_network_checks() and not _check_network_online():
+                    if not self._ignore_network_checks() and not _check_network_online(force=True):
                         logger.info("AI-Hints: Network unavailable; stopping provider fallback attempts.")
                         return {"hints": [], "options": []}
                 continue
