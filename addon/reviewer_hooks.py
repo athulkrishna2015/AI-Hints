@@ -1640,6 +1640,34 @@ def _load_stale_hints_for_card(note, card, parser):
     return None, None
 
 
+def _option_is_correct(option, correct_answer) -> bool:
+    """Match an option against `correct_answer` the way the frontend does.
+
+    The correct option can be at ANY index — the UI finds it by text, not by
+    position.  Inline edits must use the same rule so removing/editing a
+    distractor never promotes or overwrites the correct answer.
+    """
+    if not correct_answer:
+        return False
+
+    import html as _html
+
+    def _norm(value):
+        text = _html.unescape(str(value or ""))
+        text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
+        text = re.sub(r"<[^>]+>", " ", text)
+        text = text.replace("\u00a0", " ")
+        text = text.translate(str.maketrans({
+            "\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'",
+            "\u2212": "-", "\u2013": "-", "\u2014": "-",
+        }))
+        text = re.sub(r"^(?:answer|option|choice)\s*[:.)-]\s*", "", text.strip().casefold())
+        return "".join(re.sub(r"\\displaystyle\b", "", text).split())
+
+    normalized = _norm(option)
+    return bool(normalized) and normalized == _norm(correct_answer)
+
+
 def edit_item(card, web, item_type: str, index: int, new_value: str):
     if not card:
         logger.error("AI-Hints: No card provided for edit_item")
@@ -1747,17 +1775,24 @@ def edit_item(card, web, item_type: str, index: int, new_value: str):
     elif item_type == "options":
         items = list(data["options"])
         if 0 <= index < len(items):
+            old_value = items[index]
+            was_correct = _option_is_correct(old_value, data.get("correct_answer"))
             if is_removal:
                 items.pop(index)
                 data["options"] = items
-                if len(items) > 0:
-                    data["correct_answer"] = items[0]
-                elif "correct_answer" in data:
+                # Never promote another option to correct just because it is
+                # now first.  If the correct option itself was removed, keep
+                # the stored answer (it may be re-added); only drop the key
+                # when no options remain at all.
+                if not items and "correct_answer" in data:
                     del data["correct_answer"]
             else:
                 items[index] = new_value
                 data["options"] = items
-                if index == 0:
+                # Keep correct_answer in sync ONLY when the option that was
+                # edited is the correct one.  Editing a distractor at index 0
+                # must not hijack the correct answer.
+                if was_correct:
                     data["correct_answer"] = new_value
         else:
             logger.error(f"AI-Hints: Edit index {index} out of range for options ({len(items)})")
