@@ -792,8 +792,11 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 tooltip("Finished fetching models for all configured providers.")
                 
         for provider, combobox in providers_to_fetch:
-            # Clear cancel flag for this provider
-            FETCH_CANCELLATIONS[f"{provider}_main"] = False
+            # Clear any stale cancel flag for this provider. Do NOT pre-seed
+            # `FETCH_CANCELLATIONS[key] = False` here: on_fetch_models treats
+            # *any present key* as "user clicked again to cancel" and would
+            # return without ever starting the fetch (Stop Fetch All instantly).
+            FETCH_CANCELLATIONS.pop(f"{provider}_main", None)
             
             # Find the corresponding fetch button if it exists
             fetch_btn = None

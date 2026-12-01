@@ -579,6 +579,23 @@ class GlobalDialogTableTests(unittest.TestCase):
         self.assertIn(("openai", "m1"), [tuple(d) for d in owner.global_model_priority_data])
         self.assertIn(("openai", "m1"), [tuple(d) for d in owner.disabled_global_model_priority_data])
 
+    def test_disabled_tab_uses_saved_disabled_global_priority(self):
+        """Saved disabled rows live outside global_model_priority on disk."""
+        from unittest.mock import patch
+        owner = QtWidgets.QWidget()
+        owner.config = {}
+        owner.models_layout = None
+        owner.global_model_priority_data = [["openai", "m1"]]
+        owner.disabled_global_model_priority_data = [["openai", "m-disabled"]]
+
+        with patch.object(_TP_MOD, "GlobalFallbackOrderDialog", return_value=MagicMock()) as ctor, \
+             patch.object(_TP_MOD, "tooltip"):
+            ProvidersTabMixin.on_advanced_fallback_clicked(owner)
+
+        current_list = ctor.call_args[0][1]
+        self.assertIn(("openai", "m1"), current_list)
+        self.assertIn(("openai", "m-disabled"), current_list)
+
     def test_ok_button_keeps_manual_reorder(self):
         """Manual drag/sort order must survive OK (not be re-sorted by sync)."""
         owner = QtWidgets.QWidget()

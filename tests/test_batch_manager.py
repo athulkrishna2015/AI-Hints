@@ -96,6 +96,21 @@ class TestBatchManager(unittest.TestCase):
             except Exception:
                 pass
 
+    def test_model_test_context_cannot_pollute_batch_queue(self):
+        from addon.logger import log_context
+        manager = BatchManager()
+        before_queue = list(manager.local_queue)
+        before_jobs = list(manager.local_queue_jobs)
+        old_source = getattr(log_context, "source", None)
+        log_context.source = "model_test"
+        try:
+            self.assertFalse(manager.start_local_sequential_queue([9], {}, "gemini"))
+            manager._handle_card_failure(9, "gemini")
+        finally:
+            log_context.source = old_source
+        self.assertEqual(manager.local_queue, before_queue)
+        self.assertEqual(manager.local_queue_jobs, before_jobs)
+
     def test_state_persistence_active_paused(self):
         """Test that active and paused states are correctly saved and loaded."""
         manager = BatchManager()

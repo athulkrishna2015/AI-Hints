@@ -13,6 +13,15 @@ from .config_io import atomic_write_json
 
 ADDON_PATH = os.path.dirname(__file__)
 
+def _is_model_test_context() -> bool:
+    """Model-test calls must never mutate or display a real batch queue."""
+    try:
+        from .logger import log_context
+        return getattr(log_context, "source", None) == "model_test"
+    except Exception:
+        return False
+
+
 def _fmt_elapsed(sec: float) -> str:
     """Format a monotonic elapsed seconds value as a human-friendly duration."""
     sec = max(0, int(sec))
@@ -741,6 +750,8 @@ class BatchManager:
 
     def start_local_sequential_queue(self, card_ids: List[int] = None, config: Dict[str, Any] = None, provider_override: str = None):
         """Launches/Resumes a background thread loop to run sequential generation."""
+        if _is_model_test_context():
+            return False
         state.GLOBAL_STOP = False
         
         # 🚀 RESUME Logic
@@ -1433,6 +1444,8 @@ class BatchManager:
             self._sleep_inhibitor_proc = None
 
     def _handle_card_failure(self, cid: int, provider: str):
+        if _is_model_test_context():
+            return
         failed_provs = self.card_attempts.setdefault(cid, [])
         if provider not in failed_provs:
             failed_provs.append(provider)

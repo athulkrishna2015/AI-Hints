@@ -3406,10 +3406,22 @@ class ProvidersTabMixin:
             known.update((getattr(self, "custom_providers_data", {}) or {}).keys())
             known.update((getattr(self, "local_providers_data", {}) or {}).keys())
             known.add("local")
-        current_list = [
-            tuple(p) for p in (self.global_model_priority_data or [])
-            if isinstance(p, (list, tuple)) and len(p) == 2 and p[0] in known
-        ]
+        # On disk `global_model_priority` contains enabled rows while disabled
+        # rows are stored separately. `populate_list()` splits the combined
+        # list into Enabled/Disabled, so pass BOTH saved lists; passing only
+        # `global_model_priority_data` makes the Disabled tab start empty.
+        disabled_data = list(getattr(self, "disabled_global_model_priority_data", []) or [])
+        combined = list(self.global_model_priority_data or []) + disabled_data
+        seen_pairs = set()
+        current_list = []
+        for p in combined:
+            if not isinstance(p, (list, tuple)) or len(p) != 2 or p[0] not in known:
+                continue
+            pair = (p[0], p[1])
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            current_list.append(pair)
 
         dlg = GlobalFallbackOrderDialog(self, current_list)
         dlg.setWindowModality(Qt.WindowModality.NonModal)

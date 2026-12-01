@@ -378,19 +378,54 @@ class LogTabMixin:
 
         vbar = self.log_view.verticalScrollBar()
         prev_value = vbar.value()
-        was_at_bottom = prev_value >= vbar.maximum() - 10
+        had_content = bool(self.log_view.toPlainText())
+        # Stick to the bottom on first render or when already at the end; only
+        # preserve a user's explicit upward scroll once content exists.
+        stick_to_bottom = (not had_content) or (prev_value >= vbar.maximum() - 10)
 
         self.log_view.setHtml(result["content_html"])
 
-        if was_at_bottom:
-            vbar.setValue(vbar.maximum())
+        if stick_to_bottom:
+            self._scroll_log_to_end()
         else:
-            vbar.setValue(prev_value)
+            self._restore_log_scroll(vbar, prev_value)
 
         # 🖍️ Apply Search Highlighting
         self._apply_search_highlighting(search_filter)
         self._last_highlight_pattern = search_filter
         self._log_fingerprint = getattr(self, "_pending_log_fingerprint", None)
+
+    def _scroll_log_to_end(self):
+        """Scroll to the end now and once Qt has finished re-laying-out HTML."""
+        self._scroll_log_to_end_now()
+        try:
+            QTimer.singleShot(0, self._scroll_log_to_end_now)
+        except Exception:
+            pass
+
+    def _scroll_log_to_end_now(self):
+        try:
+            view = self.log_view
+            vbar = view.verticalScrollBar()
+            move_cursor = getattr(view, "moveCursor", None)
+            if callable(move_cursor):
+                move_cursor(QTextCursor.MoveOperation.End)
+            ensure_visible = getattr(view, "ensureCursorVisible", None)
+            if callable(ensure_visible):
+                ensure_visible()
+            vbar.setValue(vbar.maximum())
+        except Exception:
+            pass
+
+    def _restore_log_scroll(self, vbar, value):
+        try:
+            vbar.setValue(value)
+        except Exception:
+            return
+        try:
+            QTimer.singleShot(0, lambda: vbar.setValue(value))
+        except Exception:
+            pass
 
     def _apply_search_highlighting(self, pattern: str):
         """Highlights all occurrences of the search pattern in the log view."""
