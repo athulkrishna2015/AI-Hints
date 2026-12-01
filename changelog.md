@@ -2,6 +2,8 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.5 (2026-12-01)
+- **Fix: inline option edits no longer change the correct answer.** Removing or editing a distractor (including the first option) now preserves `correct_answer`; previously removing any option promoted the new first option to correct, and editing the first option overwrote the answer. The correct option is now matched by text, so editing the correct option still updates the answer.
 ## 9.3.4 (2026-11-30)
 - **Network outage handling**: serialize and cache connectivity probes, require sustained probe failures before declaring offline, retry inconclusive probes promptly, notify listeners on the first confirmed offline transition, and avoid persistent model cooldowns for connection/timeout failures. Local endpoints remain available while internet connectivity is down.
 - **Batch reliability**: keep recent peer-success evidence separate from transient worker status so status updates do not erase it.
