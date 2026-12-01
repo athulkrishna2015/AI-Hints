@@ -2,6 +2,13 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.6 (2026-12-02)
+- **Fix: Advanced Global Fallback Priority now restores Disabled models.** The Disabled tab loads saved `disabled_global_model_priority` entries alongside enabled models instead of opening empty.
+- **Fix: Fetch All no longer cancels immediately.** Stale per-provider cancellation state is cleared before starting a batch model fetch.
+- **Fix: Logs opens at the end.** The Logs tab scrolls to the latest entries on first render, follows new output while pinned to the bottom, and preserves deliberate upward scrolling.
+- **Batch hardening:** model-test operations cannot enqueue cards or mark real batch cards as failed.
+- Added regression coverage for saved disabled models and model-test/batch isolation.
+
 ## 9.3.5 (2026-12-01)
 - **Fix: inline option edits no longer change the correct answer.** Removing or editing a distractor (including the first option) now preserves `correct_answer`; previously removing any option promoted the new first option to correct, and editing the first option overwrote the answer. The correct option is now matched by text, so editing the correct option still updates the answer.
 ## 9.3.4 (2026-11-30)
