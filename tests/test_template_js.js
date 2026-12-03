@@ -489,6 +489,28 @@ const highlightedItems = highlightContainer.querySelector('.ai-hints-list').quer
 if (highlightedItems.length !== 1) throw new Error("Exactly one correct option should be highlighted on the back side");
 if (highlightedItems[0].innerHTML !== "\\( x &lt; y \\)") throw new Error("The normalized matching option should be highlighted");
 
+console.log("\n--- TEST 13B: BACK SIDE CORRECT OPTION HIGHLIGHT IGNORES QUOTE PUNCTUATION ---");
+global.window.aiHintsCurrentCard = { id: 'quoted_answer_card', ord: 0 };
+global.window.aiHintsUiConfig = { is_generating: false, is_answer_side: true };
+const quotedHighlightTest = createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: true });
+quotedHighlightTest.addJsonBlock(
+    {
+        hints: ["Test hint"],
+        options: [
+            "രാജേന്ദ്ര സിംഗ് (Rajendra Singh)",
+            "സഞ്ജിത് ബങ്കർ റോയ് (Sanjit Bunker Roy)",
+            "സോനം വാങ്ചുക് (Sonam Wangchuk)"
+        ],
+        correct_answer: "സഞ്ജിത് 'ബങ്കർ' റോയ് (Sanjit 'Bunker' Roy)"
+    },
+    { 'data-ai-hints-card-id': 'quoted_answer_card', 'data-ai-hints-card-ord': '0' }
+);
+eval(scriptContent);
+const quotedHighlightContainer = quotedHighlightTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+const quotedHighlighted = quotedHighlightContainer.querySelector('.ai-hints-list').querySelectorAll('li').filter(li => li.className === 'ai-hints-correct');
+if (quotedHighlighted.length !== 1) throw new Error("Correct option should match when correct_answer includes nickname quotes absent from the option");
+if (!quotedHighlighted[0].innerHTML.includes("Sanjit Bunker Roy")) throw new Error("The unquoted matching option should be highlighted");
+
 console.log("\n--- TEST 14: FIRST OPTION CORRECT MARKER SURVIVES SHUFFLE ---");
 global.window.aiHintsCurrentCard = { id: 'shuffle_card', ord: 0 };
 global.window.aiHintsUiConfig = { is_generating: false, is_answer_side: true };

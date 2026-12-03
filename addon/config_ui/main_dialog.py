@@ -1374,8 +1374,10 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 raw_config = json.loads(self.raw_editor.toPlainText() or "{}")
                 # Keep per-model overrides even while the raw editor is open.
                 raw_config["model_variants"] = self.model_variants_data
-                write_pretty_config_preserve_keys(
-                    ADDON_PACKAGE, self._normalize_config(raw_config))
+                normalized_config = self._normalize_config(raw_config)
+                if not write_pretty_config_preserve_keys(ADDON_PACKAGE, normalized_config):
+                    raise RuntimeError("Configuration could not be saved to disk.")
+                self.config = normalized_config
                 NEWLY_ADDED_MODELS.clear()
                 MISSING_FROM_FETCH.clear()
                 GLOBAL_NEWLY_ADDED_MODELS.clear()
@@ -1559,7 +1561,9 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
             new_config["provider_priority"] = priority
             new_config["disabled_providers"] = disabled
             from ..config_io import write_pretty_config_preserve_keys
-            write_pretty_config_preserve_keys(ADDON_PACKAGE, self._normalize_config(new_config))
+            normalized_config = self._normalize_config(new_config)
+            if not write_pretty_config_preserve_keys(ADDON_PACKAGE, normalized_config):
+                raise RuntimeError("Configuration could not be saved to disk.")
             NEWLY_ADDED_MODELS.clear()
             MISSING_FROM_FETCH.clear()
             GLOBAL_NEWLY_ADDED_MODELS.clear()
@@ -1574,7 +1578,12 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 from ..logger import logger as _aih_logger
                 _aih_logger.setLevel(logging.DEBUG if new_config.get("debug_logging", False) else logging.INFO)
             except Exception: pass
-            self.config = new_config
+            # The batch worker snapshots this config immediately after the
+            # modeless confirmation is accepted. Keep the in-memory snapshot
+            # identical to what was actually persisted (not the pre-normalized
+            # UI payload), so provider readiness/priority cannot fall back to
+            # stale defaults in the queued job.
+            self.config = normalized_config
             self._dirty = False
             if close: self.accept()
             else: tooltip("Configuration saved.")

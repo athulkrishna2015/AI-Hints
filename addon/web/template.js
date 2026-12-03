@@ -679,6 +679,34 @@
         return processed;
     }
 
+    function appendDeleteItem(li) {
+        // innerHTML cannot preserve listeners. Canceling an inline edit must
+        // restore one fresh delete node, never a dead serialized copy.
+        const stale = li.querySelector('.ai-hints-del-item');
+        if (stale) stale.remove();
+        const delItem = document.createElement('span');
+        delItem.className = 'ai-hints-del-item';
+        delItem.textContent = '✕';
+        delItem.title = 'Delete this ' + (li.dataset.type === 'hints' ? 'hint' : 'option');
+        delItem.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            if (li.dataset.editing === 'true') return;
+            // No confirmation: this is undoable with Ctrl+Alt+Z,
+            // same as an AI write or an inline edit.
+            if (typeof pycmd === 'function') {
+                pycmd(JSON.stringify({
+                    action: "ai_hints_edit_item",
+                    type: li.dataset.type,
+                    index: parseInt(li.dataset.idx, 10),
+                    value: ""
+                }));
+            }
+        });
+        li.appendChild(delItem);
+    }
+
     function renderSection(parent, title, items, isCorrectFn, seed, showTitle, correctIndex, selectedOptionIdx, modelName) {
         if (!items || items.length === 0) return null;
         
@@ -819,29 +847,7 @@
             // value is already the removal signal for ai_hints_edit_item,
             // so this reuses the same handler as the inline editor rather
             // than adding a second Python path.
-            if (isAddonActive) {
-                const delItem = document.createElement('span');
-                delItem.className = 'ai-hints-del-item';
-                delItem.textContent = '✕';
-                delItem.title = 'Delete this ' + (li.dataset.type === 'hints' ? 'hint' : 'option');
-                delItem.addEventListener('click', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    event.stopImmediatePropagation();
-                    if (li.dataset.editing === 'true') return;
-                    // No confirmation: this is undoable with Ctrl+Alt+Z,
-                    // same as an AI write or an inline edit.
-                    if (typeof pycmd === 'function') {
-                        pycmd(JSON.stringify({
-                            action: "ai_hints_edit_item",
-                            type: li.dataset.type,
-                            index: parseInt(li.dataset.idx),
-                            value: ""
-                        }));
-                    }
-                });
-                li.appendChild(delItem);
-            }
+            if (isAddonActive) appendDeleteItem(li);
             return li;
         });
         if (title.toLowerCase().includes('option')) shuffle(listItems, seed);
@@ -896,6 +902,10 @@
             .replace(/[“”]/g, '"')
             .replace(/[‘’]/g, "'")
             .replace(/[−–—]/g, '-')
+            // Provider option lists sometimes omit quotation marks that are
+            // present around a nickname in correct_answer (e.g. Bunker Roy).
+            // Quotes are presentation punctuation here, not answer content.
+            .replace(/["']/g, '')
             .trim()
             .toLowerCase();
 
@@ -1794,6 +1804,10 @@
         el.dataset.editing = 'true';
         el.classList.add('ai-hints-editing');
 
+        // The delete button is transient UI, not card content, and its
+        // listener cannot be serialized into innerHTML.
+        const activeDelete = el.querySelector('.ai-hints-del-item');
+        if (activeDelete) activeDelete.remove();
         const originalHtml = el.innerHTML;
         const input = document.createElement('textarea');
         input.className = 'ai-hints-inline-editor';
@@ -1895,6 +1909,7 @@
             el.dataset.editing = 'false';
             el.classList.remove('ai-hints-editing');
             el.innerHTML = originalHtml;
+            if (isAddonActive && el.dataset.addNew !== 'true') appendDeleteItem(el);
         }
         
         input.onblur = () => {

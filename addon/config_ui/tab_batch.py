@@ -1564,7 +1564,9 @@ class BatchTabMixin:
         try:
             # Save configuration automatically to persist all settings from UI to disk before starting
             if hasattr(self, "save_config"):
-                self.save_config(close=False)
+                saved = self.save_config(close=False)
+                if saved is False:
+                    raise RuntimeError("Configuration could not be saved; batch was not started.")
 
             combo_idx = self.batch_provider_cb.currentIndex()
             prov_override = None
@@ -1577,6 +1579,8 @@ class BatchTabMixin:
                  model_override = chosen_model
 
             config = self.config.copy()
+            # The dialog now keeps self.config in sync with the normalized
+            # persisted config. Keep the UI's batch toggles from this snapshot.
             config["multithread_providers"] = self.batch_multithread_cb.isChecked()
             config["batch_sync_after"] = self.batch_sync_after_cb.isChecked()
             config["batch_prevent_sleep"] = self.batch_prevent_sleep_cb.isChecked()

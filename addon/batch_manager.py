@@ -1086,13 +1086,20 @@ class BatchManager:
                         break
                 current_job_id = job.get("id", "default")
                 
-            logger.info(f"STARTING local sequential queue job {current_job_id} for {self.local_queue_total} cards.")
+            logger.info(
+                f"STARTING local sequential queue job {current_job_id} for "
+                f"{len(job.get('queue', []))} cards."
+            )
             self.card_attempts = {}
             self.active_threads_status = {}
             self._thread_local.job = job
 
             # Use job-specific config/provider when available (parallel jobs)
             job_config = (job.get("config") if job else None) or self.saved_config or {}
+            if not isinstance(job_config, dict):
+                job_config = {}
+            else:
+                job_config = dict(job_config)
             job_provider = (job.get("provider") if job else None) or self.saved_provider
             client = AIClient(job_config)
             parser = CardParser()
@@ -1112,13 +1119,55 @@ class BatchManager:
                         
                 use_multithread = job_config.get("multithread_providers", True)
                 if use_multithread and (not job_provider or job_provider == "Standard Config (Follows Fallback Matrix)"):
-                     primary = job_config.get("ai_provider", "openai")
-                     providers = client._candidate_providers(primary)
-                     if not providers:
-                          logger.error("No configured providers are ready for multithreading.")
-                          self.local_queue_active = False
-                          self.save_state()
-                          return
+                    primary = job_config.get("ai_provider", "openai")
+                    # Preserve the queued job's snapshot. Only revive an old or
+                    # incomplete snapshot from live config if provider metadata
+                    # is missing; a wholly fresh settings change must not silently
+                    # alter the providers assigned to an already queued job.
+                    provider_fields = (
+                        "ai_provider", "api_keys", "provider_priority",
+                        "disabled_providers", "models", "model_fallbacks",
+                        "custom_providers", "provider_overrides", "local_providers",
+                        "local_endpoint",
+                    )
+                    api_keys = job_config.get("api_keys")
+                    missing_provider_config = (
+                        "provider_priority" not in job_config
+                        or "disabled_providers" not in job_config
+                        or not isinstance(api_keys, dict)
+                        or not api_keys
+                        or not job_config.get("provider_priority")
+                        or not api_keys.get(primary)
+                    )
+                    if missing_provider_config:
+                        try:
+                            from .config_io import read_meta_config
+                            live_config = read_meta_config()
+                            if isinstance(live_config, dict):
+                                for key in provider_fields:
+                                    if key not in job_config or (
+                                        key == "api_keys" and not job_config.get(key)
+                                    ):
+                                        if key in live_config:
+                                            job_config[key] = live_config[key]
+                            client = AIClient(job_config)
+                            primary = job_config.get("ai_provider", primary)
+                        except Exception as e:
+                            logger.debug(
+                                f"AI-Hints: Could not refresh provider config for batch job: {e}"
+                            )
+                    providers = client._candidate_providers(primary)
+                    if not providers:
+                        priority = job_config.get("provider_priority", [])
+                        disabled = job_config.get("disabled_providers") or []
+                        enabled_priority = [p for p in priority if p not in disabled]
+                        logger.error(
+                            "No configured providers are ready for multithreading "
+                            f"(primary={primary!r}, enabled_priority={enabled_priority!r})."
+                        )
+                        self.local_queue_active = False
+                        self.save_state()
+                        return
                 else:
                      target_prov = job_provider or job_config.get("ai_provider", "openai")
                      providers = [target_prov]
@@ -1128,7 +1177,7 @@ class BatchManager:
                 # card fails; the manager-wide attribute belongs to whichever
                 # thread wrote it last.
                 self._thread_local.providers = providers
-                logger.info(f"Local Queue Pass #{self.local_queue_pass}: Running with {len(self.local_queue)} cards using providers: {providers}")
+                logger.info(f"Local Queue Pass #{self.local_queue_pass}: Running with {len(job.get('queue', []))} cards using providers: {providers}")
                 
                 # Reset the abort flag before (re)starting worker threads so a stale
                 # signal from a previous pass can't immediately cancel this one.

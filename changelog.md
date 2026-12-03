@@ -2,6 +2,12 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.7 (2026-12-04)
+- **Fix: multithreaded batch recovers incomplete provider snapshots.** Batch startup uses the normalized saved configuration, and older incomplete queued snapshots can recover missing provider settings instead of failing with no ready providers.
+- **Fix: correct-option highlighting ignores quote punctuation** when matching the answer against generated options.
+- **Fix: canceling inline edits restores a working delete control** rather than a serialized button with no event handler.
+- Added clearer batch startup diagnostics and regression coverage for quoted correct answers.
+
 ## 9.3.6 (2026-12-02)
 - **Fix: Advanced Global Fallback Priority now restores Disabled models.** The Disabled tab loads saved `disabled_global_model_priority` entries alongside enabled models instead of opening empty.
 - **Fix: Fetch All no longer cancels immediately.** Stale per-provider cancellation state is cleared before starting a batch model fetch.
