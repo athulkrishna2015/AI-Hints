@@ -2,6 +2,12 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.8 (2026-12-12)
+- **Fix: black/blank card after editing fixed (desktop + AnkiDroid).** A setup requested while the inline editor (or AnkiDroid after returning from the card editor) still had focus was previously dropped after the visible container was removed, leaving a blank card until Answer was tapped. It is now deferred and rendered as soon as editing ends, and an unexpected init error restores the original card content instead of leaving a dark screen.
+- **Performance: config is no longer re-parsed on every card show.** Reviewer, batch, and blacklist hot paths now use a stat-validated cached config instead of Anki's uncached `getConfig()` (which re-parses `meta.json` on every call). Any settings save changes the file stat and refreshes the cache automatically.
+- **Performance: hint-block format check runs once per note content** instead of parse + re-serialize on every card display.
+- Added regression coverage for deferred rendering after editing, cached-config freshness, and format-check deduplication.
+
 ## 9.3.7 (2026-12-04)
 - **Fix: multithreaded batch recovers incomplete provider snapshots.** Batch startup uses the normalized saved configuration, and older incomplete queued snapshots can recover missing provider settings instead of failing with no ready providers.
 - **Fix: correct-option highlighting ignores quote punctuation** when matching the answer against generated options.

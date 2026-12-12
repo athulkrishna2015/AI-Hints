@@ -111,6 +111,62 @@ def resolve_data_file(filename: str) -> str:
     return new_path
 
 
+_config_cache = {}
+
+
+def _invalidate_config_cache(addon_package=None):
+    if addon_package is None:
+        _config_cache.clear()
+    else:
+        _config_cache.pop(addon_package, None)
+
+
+def _stat_key(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def get_cached_config(addon_package):
+    """Return the add-on config like ``mw.addonManager.getConfig()``, cached.
+
+    Anki's getConfig re-reads and re-parses both config.json and meta.json
+    on every call. With a large user config (hundreds of KB of fallbacks)
+    that is ~15-20ms per call, and the reviewer card-show path calls it
+    10+ times on the main thread (inside webview_will_set_content, i.e.
+    while Anki shows the previous/blank card). Cache the merged dict keyed
+    by the (mtime_ns, size) of both files: any save through Anki or this
+    module changes the stat key and transparently refreshes. Returns a
+    shallow copy so top-level mutations by callers cannot poison the cache.
+
+    Bypassed entirely under mocks (tests reassign getConfig return values
+    freely; a stat-keyed cache would go stale there) — same guard style as
+    addon_data_dir().
+    """
+    try:
+        from aqt import mw
+    except Exception:
+        return {}
+    if mw is None or "Mock" in type(mw).__name__:
+        try:
+            return mw.addonManager.getConfig(addon_package) or {}
+        except Exception:
+            return {}
+    key = (_stat_key(_meta_path()), _stat_key(os.path.join(_ADDON_DIR, "config.json")))
+    hit = _config_cache.get(addon_package)
+    if hit is not None and hit[0] == key:
+        return dict(hit[1])
+    try:
+        config = mw.addonManager.getConfig(addon_package) or {}
+    except Exception:
+        return {}
+    master = dict(config)
+    _config_cache[addon_package] = (key, master)
+    return dict(master)
+
+
 def read_meta_config():
     """Read the live config dict from the addon's own meta.json on disk.
 
@@ -272,6 +328,7 @@ def write_pretty_config(addon_package, config):
     on_disk = read_meta_config() or {}
     try:
         mw.addonManager.writeConfig(addon_package, target)
+        _invalidate_config_cache(addon_package)
         _log_write(addon_package, "addonManager(full-replace)", on_disk, target)
     except Exception as e:
         logger.error(f"AI-Hints: write_pretty_config via addonManager failed: {e}")
@@ -349,6 +406,7 @@ def write_pretty_config_preserve_keys(addon_package, config):
             from aqt import mw
 
             mw.addonManager.writeConfig(addon_package, merged)
+            _invalidate_config_cache(addon_package)
             _log_write(addon_package, "addonManager(preserve-merge)", on_disk, merged,
                        _changed_config_keys(on_disk, merged))
             return True

@@ -9,7 +9,7 @@ from aqt.qt import QTimer
 from .logger import logger, info, tooltip, state
 from .ai_client import AIClient
 from .card_parser import CardParser
-from .config_io import atomic_write_json
+from .config_io import atomic_write_json, get_cached_config
 
 ADDON_PATH = os.path.dirname(__file__)
 
@@ -605,7 +605,7 @@ class BatchManager:
             return # Already polling
         
         try:
-            config = mw.addonManager.getConfig(os.path.basename(ADDON_PATH)) or {}
+            config = get_cached_config(os.path.basename(ADDON_PATH)) or {}
             client = AIClient(config)
             
             # Iterate copy of jobs keys to safe deletion
@@ -645,7 +645,7 @@ class BatchManager:
         parsed_results = {} # Map str(CardID) -> data_dict
         
         from .config_ui import ADDON_PACKAGE
-        config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        config = get_cached_config(ADDON_PACKAGE) or {}
         client = AIClient(config)
         parser = CardParser(
             mathjax_format=config.get("mathjax_format", "delimiters"),
@@ -769,7 +769,7 @@ class BatchManager:
                   try:
                        from aqt import mw
                        pkg = __name__.split(".")[0]
-                       global_config = mw.addonManager.getConfig(pkg) or {}
+                       global_config = get_cached_config(pkg) or {}
                        config["api_keys"] = global_config.get("api_keys", {})
                   except Exception as e:
                        logger.error(f"Failed to re-inject API keys during batch resume: {e}")
@@ -1787,7 +1787,7 @@ class BatchManager:
                             if not card:
                                 return
                             note = card.note()
-                            config_current = mw.addonManager.getConfig(os.path.basename(ADDON_PATH)) or {}
+                            config_current = get_cached_config(os.path.basename(ADDON_PATH)) or {}
                             toggles = {
                                 "show_hints_button": config_current.get("show_hints_button", True),
                                 "show_options_button": config_current.get("show_options_button", True)
@@ -1827,7 +1827,7 @@ class BatchManager:
                                 return
                             note = card.note()
                             # Fetch current toggles from active config
-                            config_current = mw.addonManager.getConfig(os.path.basename(ADDON_PATH)) or {}
+                            config_current = get_cached_config(os.path.basename(ADDON_PATH)) or {}
                             toggles = {
                                 "show_hints_button": config_current.get("show_hints_button", True),
                                 "show_options_button": config_current.get("show_options_button", True)

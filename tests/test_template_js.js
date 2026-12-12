@@ -832,4 +832,33 @@ const staleWithRealHints = staleWithRealData.querySelector('.ai-hints-hint-list'
 if (!staleWithRealHints.includes("Ladakh hint")) throw new Error("Authoritative data should render for the current card");
 if (staleWithRealHints.includes("Dementia hint")) throw new Error("Stale raw c2 data must never render when authoritative data is present");
 
+(async () => {
+console.log("\n--- TEST 31: SETUP WHILE EDITING IS DEFERRED, NOT DROPPED ---");
+const deferredTest = createMockDOM({ isAddonActive: true, hasData: false });
+eval(scriptContent);
+const deferredBefore = deferredTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!deferredBefore) throw new Error("Initial container should render before the deferred-setup test (test precondition)");
+
+// A setup arriving while an editable element is focused (inline editor, or
+// AnkiDroid returning focus to the reviewer after editing the card) must
+// not tear down the visible container and drop the render.
+global.document.activeElement = { tagName: 'TEXTAREA', isContentEditable: false };
+window.aiHintsSetup(
+    { id: 'deferred_card', ord: 0 },
+    { hints: ["Deferred hint"], options: ["Deferred option"], correct_answer: "Deferred option" },
+    { is_generating: false },
+    true
+);
+const deferredDuring = deferredTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (deferredDuring !== deferredBefore) throw new Error("Setup while editing must not tear down the visible container");
+
+// Once focus leaves the editable element, the deferred setup renders.
+global.document.activeElement = null;
+await new Promise(resolve => setTimeout(resolve, 200));
+const deferredAfter = deferredTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!deferredAfter || deferredAfter === deferredBefore) throw new Error("Deferred setup should render a fresh container after blur");
+const deferredHints = deferredAfter.querySelector('.ai-hints-hint-list').querySelectorAll('li').map(li => li.innerHTML || li.textContent);
+if (!deferredHints.includes("Deferred hint")) throw new Error("Deferred setup must render the pushed hints after blur");
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });

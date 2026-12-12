@@ -12,6 +12,18 @@ from .card_parser import _json_size_depth_guard as _cp_json_guard
 
 ADDON_PACKAGE = __name__.split(".")[0]
 
+
+def _get_config():
+    """Cached add-on config for the card-show hot path.
+
+    mw.addonManager.getConfig() re-parses meta.json (potentially hundreds
+    of KB) on every call; the show pipeline called it 10+ times per card
+    on the main thread. get_cached_config() serves a stat-validated cache
+    in production and falls through to getConfig() under test mocks.
+    """
+    from .config_io import get_cached_config
+    return get_cached_config(ADDON_PACKAGE)
+
 def _safe_loads(raw):
     """Guarded json.loads for AI payloads extracted from cards/bridge messages.
 
@@ -235,6 +247,32 @@ def _cached_find_hints_block(parser, note, card):
 
     return result
 
+# Notes whose blocks have already been format-checked for their exact
+# current content. The check itself (parse + re-serialize every block)
+# ran on the main thread inside webview_will_set_content on EVERY show;
+# keying on a content hash makes repeat shows of unchanged notes free,
+# while any edit changes the hash and re-triggers the check once.
+_FORMATTED_CHECKED: dict = {}
+_FORMATTED_CHECKED_MAX = 200
+
+
+def _format_blocks_once(parser, note, card):
+    try:
+        note_id = getattr(note, "id", None)
+        fields = list(note.values()) if hasattr(note, "values") else list(getattr(note, "fields", []))
+        key = (note_id, hash(tuple(str(f) for f in fields))) if note_id is not None else None
+    except Exception:
+        key = None
+    if key is not None and key in _FORMATTED_CHECKED:
+        return False
+    changed = parser.format_unformatted_blocks_in_note(note, card)
+    if key is not None:
+        if len(_FORMATTED_CHECKED) >= _FORMATTED_CHECKED_MAX:
+            _FORMATTED_CHECKED.clear()
+        _FORMATTED_CHECKED[key] = True
+    return changed
+
+
 def _invalidate_hints_block_cache(note=None):
     """Drop all or one entry from the block-result cache after a write."""
     if note is None:
@@ -298,7 +336,7 @@ def _apply_results_to_card(card, data, is_manual=True, web=None, skip_redraw=Fal
     if web is None:
         web = getattr(mw.reviewer, "web", None)
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
 
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
@@ -407,7 +445,7 @@ def _apply_results_to_card(card, data, is_manual=True, web=None, skip_redraw=Fal
     return False
 
 def _trigger_next_pregeneration(current_card_id=None):
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     if not config.get("auto_generate_new", False) or not config.get("pre_generate_next", True):
         return
 
@@ -708,7 +746,7 @@ def _capture_ai_snapshot(card):
     if not card:
         return None
     try:
-        config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        config = _get_config() or {}
         parser = CardParser(
             mathjax_format=config.get("mathjax_format", "delimiters"),
             fix_latex=config.get("fix_latex", False)
@@ -815,7 +853,7 @@ def _apply_restore_to_fields(fields, card, snap):
     when restoration isn't possible (field layout changed)."""
     parser = None
     try:
-        config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        config = _get_config() or {}
         parser = CardParser(
             mathjax_format=config.get("mathjax_format", "delimiters"),
             fix_latex=config.get("fix_latex", False)
@@ -936,7 +974,7 @@ def _cached_hints_for_card(card):
     if cached and card and hasattr(card, "note"):
         try:
             note = card.note()
-            config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+            config = _get_config() or {}
             parser = CardParser(
                 mathjax_format=config.get("mathjax_format", "delimiters"),
                 fix_latex=config.get("fix_latex", False)
@@ -1209,7 +1247,7 @@ def _get_model_choices(config):
         return []
 
 def _get_ui_config(card, auto_reveal=False, is_answer=False, has_data=False):
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     return {
         "show_on_card": config.get("show_on_card", True),
         "auto_reveal": auto_reveal,
@@ -1239,7 +1277,7 @@ def _get_ui_config(card, auto_reveal=False, is_answer=False, has_data=False):
     }
 
 def _debug_dump_block_selection(note, card, valid_block, source, parser):
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     if not config.get("debug_logging", False):
         return
     try:
@@ -1297,7 +1335,7 @@ def on_webview_will_set_content(web_content, context):
     if css:
         web_content.head += f"\n<style id='ai-hints-head-styles'>{css}</style>\n"
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -1325,7 +1363,7 @@ def on_webview_will_set_content(web_content, context):
             if note:
                 # Auto-format and migrate unformatted/legacy JSON blocks on the fly during review
                 try:
-                    if parser.format_unformatted_blocks_in_note(note, card):
+                    if _format_blocks_once(parser, note, card):
                         mw.col.update_note(note)
                 except Exception as format_err:
                     logger.error(f"Error auto-formatting note on review: {format_err}")
@@ -1467,7 +1505,7 @@ def _trigger_frontend_setup(card=None, web=None):
     # JSON block is missing for any reason.
     hint_data = None
     try:
-        config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        config = _get_config() or {}
         # ... (rest of hint_data lookup)
         parser = CardParser(
             mathjax_format=config.get("mathjax_format", "delimiters"),
@@ -1674,7 +1712,7 @@ def edit_item(card, web, item_type: str, index: int, new_value: str):
         return
 
     import copy
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -1968,7 +2006,7 @@ def clear_hints(card=None, web=None):
     if web is None:
         web = getattr(mw.reviewer, "web", None)
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -2024,7 +2062,7 @@ def remove_warning_hint(card=None, web=None):
     if web is None:
         web = getattr(mw.reviewer, "web", None)
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -2080,7 +2118,7 @@ def _get_card_from_collection(card_id):
     return None
 
 def clear_ai_hints_for_cards(card_ids) -> tuple[int, int, int]:
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -2151,7 +2189,7 @@ def clear_ai_hints_from_browser_selection(browser):
     return res
 
 def unskip_ai_hints_for_cards(card_ids) -> tuple[int, int, int]:
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -2192,7 +2230,7 @@ def unskip_ai_hints_for_cards(card_ids) -> tuple[int, int, int]:
 
     # Remove skip tags from all changed notes
     try:
-        _unskip_config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        _unskip_config = _get_config() or {}
         if _unskip_config.get("tag_skipped_notes", True):
             skip_tag = _unskip_config.get("skip_tag", "ai-hints::skipped") or "ai-hints::skipped"
             for note in changed_notes.values():
@@ -2235,7 +2273,7 @@ def unskip_ai_hints_from_browser_selection(browser):
     return res
 
 def skip_ai_hints_for_cards(card_ids) -> tuple[int, int, int]:
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -2283,7 +2321,7 @@ def skip_ai_hints_for_cards(card_ids) -> tuple[int, int, int]:
 
     # Add skip tags to all changed notes
     try:
-        _skip_config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        _skip_config = _get_config() or {}
         if _skip_config.get("tag_skipped_notes", True):
             skip_tag = _skip_config.get("skip_tag", "ai-hints::skipped") or "ai-hints::skipped"
             for note in changed_notes.values():
@@ -2579,7 +2617,7 @@ def on_deck_browser_context_menu(menu, did) -> None:
         def run_unskip(col) -> tuple[str, list[int], int]:
             deck_name = get_deck_name(col)
             card_ids = col.find_cards(f'\"deck:{deck_name}\"')
-            config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+            config = _get_config() or {}
             parser = CardParser(
                 mathjax_format=config.get("mathjax_format", "delimiters"),
                 fix_latex=config.get("fix_latex", False)
@@ -2739,7 +2777,7 @@ def on_deck_browser_context_menu(menu, did) -> None:
     
 
 def update_bottom_bar_button(card=None):
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     reviewer = getattr(mw, "reviewer", None)
     bottom = getattr(getattr(reviewer, "bottom", None), "web", None)
     if not bottom:
@@ -2980,7 +3018,7 @@ def skip_ai_for_card(card=None, web=None):
 
     logger.info(f"AI-Hints: Skipping AI for card {card.id}")
     
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -3075,7 +3113,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
     if web is None:
         web = getattr(mw.reviewer, "web", None)
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     # Master switch: if both hints and options generation are disabled, the addon
     # does nothing (manual, auto, pregen, and batch all funnel through here).
     if not config.get("generate_hints_enabled", True) and not config.get("generate_options_enabled", True):
@@ -3157,7 +3195,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
 
     restart_speed_focus_timer()
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     
     provider = override_provider or config.get("ai_provider", "openai")
 
@@ -3395,7 +3433,7 @@ def _card_is_skipped(card):
     """True when this card's block is deliberately marked skipped (`_skipped`)."""
     if not card:
         return False
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     try:
         parser = CardParser(
             mathjax_format=config.get("mathjax_format", "delimiters"),
@@ -3409,7 +3447,7 @@ def card_has_hints(card):
     if not card:
         return False
     
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -3426,7 +3464,7 @@ def card_has_hints(card):
 
 def _stored_hint_models_for_note(note):
     """Yield (model, card_key) pairs stored in a note's AI-Hints JSON blocks."""
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -3471,7 +3509,7 @@ def find_cards_by_stored_model(model_filter, progress_cb=None, update_every=50, 
         return []
     if card_ids is not None:
         card_ids = set(card_ids)
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     parser = CardParser(
         mathjax_format=config.get("mathjax_format", "delimiters"),
         fix_latex=config.get("fix_latex", False)
@@ -3683,7 +3721,7 @@ def on_state_shortcuts_will_change(state: str, shortcuts: list) -> None:
     if state != "review":
         return
 
-    config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+    config = _get_config() or {}
     shortcuts_cfg = config.get("shortcuts", {})
     if not shortcuts_cfg:
         return
@@ -3888,7 +3926,7 @@ def init_hooks():
         state.GLOBAL_STOP = False
 
         # Auto generate for new cards if configured and no data exists
-        config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
+        config = _get_config() or {}
 
         # 1. Check if we have pre-generated data for THIS card.
         # Applied BEFORE _trigger_frontend_setup so the frontend push includes

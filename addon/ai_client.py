@@ -3455,7 +3455,8 @@ def load_blacklist():
     try:
         from aqt import mw
         if mw is not None and mw.addonManager is not None:
-            config = mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+            from .config_io import get_cached_config
+            config = get_cached_config(__name__.split(".")[0]) or {}
     except Exception:
         config = {}
     client = AIClient(config)
@@ -3467,7 +3468,8 @@ def save_blacklist():
     try:
         from aqt import mw
         if mw is not None and mw.addonManager is not None:
-            config = mw.addonManager.getConfig(__name__.split(".")[0]) or {}
+            from .config_io import get_cached_config
+            config = get_cached_config(__name__.split(".")[0]) or {}
     except Exception:
         config = {}
     client = AIClient(config)

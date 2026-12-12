@@ -1112,8 +1112,43 @@
         return true;
     }
 
+    function isEditableFocused() {
+        const a = document.activeElement;
+        return !!(a && (
+            a.isContentEditable ||
+            a.tagName === 'INPUT' ||
+            a.tagName === 'TEXTAREA'
+        ));
+    }
+
+    // A render requested while an editable element is focused (inline
+    // editor, or AnkiDroid returning focus to the reviewer after editing
+    // the card) used to be dropped on the floor: aiHintsSetup had already
+    // removed the visible container and recorded the setup key, so nothing
+    // re-rendered the hints UI until the next card transition (tapping
+    // Answer was what "released" the card). Defer instead: remember the
+    // latest requested render and run it once focus leaves the editable
+    // element. A single poller serves all deferred requests; newer ones
+    // simply replace the pending callback.
+    function deferInitUntilEditableClears(run) {
+        window.aiHintsDeferredInit = run;
+        if (window.aiHintsDeferredInitTimer) return;
+        const poll = () => {
+            window.aiHintsDeferredInitTimer = null;
+            const pending = window.aiHintsDeferredInit;
+            if (!pending) return;
+            if (isEditableFocused()) {
+                window.aiHintsDeferredInitTimer = setTimeout(poll, 50);
+                return;
+            }
+            window.aiHintsDeferredInit = null;
+            pending();
+        };
+        window.aiHintsDeferredInitTimer = setTimeout(poll, 50);
+    }
+
     // 3. Main Init
-    function init(manualData, isManualAction, authoritative) {
+    function initInternal(manualData, isManualAction, authoritative) {
         // manualData presence indicates an update from Python after generation.
         // authoritative means Python already validated the note/cache for this
         // exact card, so raw .ai-hints-json blocks in the DOM must NOT be used
@@ -1124,13 +1159,12 @@
         
         pruneStaleJsonBlocks();
         
-        // COMPATIBILITY: Don't re-render if user is currently editing a field 
-        if (!hasOverrideData && document.activeElement && (
-            document.activeElement.isContentEditable || 
-            document.activeElement.tagName === 'INPUT' || 
-            document.activeElement.tagName === 'TEXTAREA'
-        )) {
-            return;
+        // COMPATIBILITY: Don't re-render if user is currently editing a field.
+        // Defer rather than drop: the render runs as soon as focus leaves the
+        // editable element, instead of waiting for a card transition.
+        if (!hasOverrideData && isEditableFocused()) {
+            deferInitUntilEditableClears(() => init(manualData, isManualAction, authoritative));
+            return false;
         }
 
         const ord = getCardOrd();
@@ -1751,6 +1785,26 @@
 
             } catch (e) { console.error("AI-Hints Error:", e); }
         });
+        return true;
+    }
+
+    // Safety wrapper: init() hides the original static containers before
+    // rendering their replacements, so an unexpected throw mid-init would
+    // leave the card showing nothing but its (dark) background until the
+    // next transition. On error, restore the static containers so the
+    // card content is always visible.
+    function init(manualData, isManualAction, authoritative) {
+        try {
+            return initInternal(manualData, isManualAction, authoritative);
+        } catch (e) {
+            console.error("AI-Hints Error (init):", e);
+            try {
+                document.querySelectorAll('.ai-hints-container').forEach(c => {
+                    if (!c.classList.contains('ai-hints-container-rendered')) c.style.display = '';
+                });
+            } catch (restoreErr) { /* nothing else sensible to do */ }
+            return false;
+        }
     }
 
     let chordKey = '';
@@ -2163,10 +2217,21 @@
             return;
         }
 
+        // Never tear down the visible container (which may hold the inline
+        // editor the user is typing in) for a setup that init() would refuse
+        // to render while an editable element is focused. Defer the whole
+        // setup until blur instead of dropping it; previously the container
+        // was removed, the setup key recorded, and the content only came
+        // back on the next card transition (e.g. showing the answer).
+        if (isEditableFocused()) {
+            deferInitUntilEditableClears(() => window.aiHintsSetup(card, hints, uiConfig, authoritative));
+            return;
+        }
+
         window.aiHintsLastSetupKey = setupKey;
         window.aiHintsLastAnswerState = currentAnswerState;
-        window.aiHintsCurrentCard = card; 
-        
+        window.aiHintsCurrentCard = card;
+
         if (existingContainer) {
             document.querySelectorAll('.ai-hints-container').forEach(e => e.remove());
         }
