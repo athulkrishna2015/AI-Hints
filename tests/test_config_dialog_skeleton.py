@@ -293,5 +293,70 @@ class ConfigDialogLoadSaveContractTests(unittest.TestCase):
         )
 
 
+class OrphanScanNonBlockingTests(unittest.TestCase):
+    """The orphaned-hints scan must not block Anki behind a modal dialog.
+
+    Regression: both entry points ran a synchronous main-thread loop
+    behind a WindowModal QProgressDialog (with processEvents pumping),
+    so the user could not review/browse while a collection-wide scan
+    ran. The scan now lives in _start_orphaned_hints_scan: modeless
+    progress, short QTimer slices, all collection access on the main
+    thread between slices.
+    """
+
+    def setUp(self):
+        self.ast = _ConfigDialogAst()
+
+    def _module_function(self, name):
+        for node in self.ast.tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return node
+        raise AssertionError(f"module-level function {name} not found")
+
+    def _segment(self, node):
+        return ast.get_source_segment(self.ast.source, node) or ""
+
+    def test_scan_driver_is_modeless_and_chunked(self):
+        seg = self._segment(self._module_function("_start_orphaned_hints_scan"))
+        self.assertIn("NonModal", seg)
+        self.assertIn("QTimer.singleShot", seg)
+        self.assertNotIn("WindowModality.WindowModal", seg)
+        self.assertNotIn("processEvents", seg)
+
+    def test_no_window_modal_popup_anywhere(self):
+        """No add-on popup may block Anki via WindowModal progress dialogs."""
+        addon_dir = os.path.join(PROJECT_ROOT, "addon")
+        offenders = []
+        for root, _dirs, files in os.walk(addon_dir):
+            for fname in files:
+                if not fname.endswith(".py"):
+                    continue
+                path = os.path.join(root, fname)
+                with open(path, encoding="utf-8") as fh:
+                    if "WindowModality.WindowModal" in fh.read():
+                        offenders.append(os.path.relpath(path, PROJECT_ROOT))
+        self.assertEqual(offenders, [])
+
+    def test_maintenance_scans_use_chunked_helper(self):
+        for name in ("on_convert_unicode_escapes", "on_tag_all_hinted",
+                     "on_clean_naked_json"):
+            seg = self._segment(self.ast.method(name))
+            self.assertIn("_run_chunked_progress", seg, name)
+            self.assertNotIn("processEvents", seg, name)
+            self.assertNotIn("get_orphaned_hints", seg, name)
+
+    def test_both_entry_points_delegate_to_shared_driver(self):
+        seg = self._segment(self.ast.method("on_scan_orphans"))
+        self.assertIn("_start_orphaned_hints_scan", seg)
+        self.assertNotIn("get_orphaned_hints", seg)
+        self.assertNotIn("find_notes", seg)
+
+        standalone = self._segment(
+            self._module_function("_show_orphans_cleanup_dialog_standalone"))
+        self.assertIn("_start_orphaned_hints_scan", standalone)
+        self.assertNotIn("get_orphaned_hints", standalone)
+        self.assertNotIn("find_notes", standalone)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

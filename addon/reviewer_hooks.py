@@ -649,11 +649,26 @@ def show_api_error_dialog(provider=None, is_custom=False):
     
     config_btn = msg.addButton("Open Config", QMessageBox.ButtonRole.ActionRole)
     msg.addButton(QMessageBox.StandardButton.Cancel)
-    
-    msg.exec()
-    if msg.clickedButton() == config_btn:
-        from .config_ui import on_config_dialog
-        on_config_dialog(mw)
+
+    # Non-blocking: reviewing can continue while the warning sits open;
+    # Open Config is handled when the button is actually clicked.
+    msg.setModal(False)
+    try:
+        from aqt.qt import Qt as _Qt
+        msg.setAttribute(_Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    except Exception:
+        pass
+
+    def _open_config_if_clicked(clicked_btn):
+        if clicked_btn == config_btn:
+            from .config_ui import on_config_dialog
+            on_config_dialog(mw)
+
+    try:
+        msg.buttonClicked.connect(_open_config_if_clicked)
+    except Exception:
+        pass
+    msg.show()
 
 def get_addon_dir():
     return os.path.dirname(__file__)

@@ -1744,51 +1744,46 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         nids = mw.col.find_notes(query)
         total = len(nids)
         if total == 0:
-            showInfo(f"No notes found in the selected scope ({scope_str})!")
+            _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
             return
 
-        # Show a progress dialog
-        progress = QProgressDialog(f"Converting Unicode escapes in {scope_str}...", "Cancel", 0, total, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(200)
-
-        changed_count = 0
+        # Non-blocking scan: runs in QTimer slices behind a modeless
+        # progress dialog so Anki stays usable while it converts.
+        changed = {"count": 0}
         logger.info(f"AI-Hints: Starting Unicode conversion for {scope_str}.")
 
-        for i, nid in enumerate(nids):
-            if progress.wasCanceled():
-                logger.info(f"AI-Hints: Unicode conversion CANCELLED by user. Processed {i} notes, updated {changed_count}.")
-                break
-            progress.setValue(i)
-            progress.setLabelText(f"Converting note {i+1} of {total}...")
-            QApplication.processEvents()
-
+        def _convert_one(i):
+            nid = nids[i]
             try:
                 note = mw.col.get_note(nid)
                 if parser.format_unformatted_blocks_in_note(note):
                     mw.col.update_note(note)
-                    changed_count += 1
+                    changed["count"] += 1
             except Exception as note_err:
                 logger.error(f"Error converting note {nid} Unicode escapes: {note_err}")
 
-        progress.setValue(total)
-        mw.reset()
-        logger.info(f"AI-Hints: Unicode conversion COMPLETED. Successfully updated and pretty-printed AI hints in {changed_count} notes.")
-        showInfo(
-            f"🎉 Conversion Complete!\n\n"
-            f"Successfully updated and pretty-printed AI hints in {changed_count} notes."
-        )
+        def _convert_done(cancelled, processed):
+            mw.reset()
+            if cancelled:
+                logger.info(f"AI-Hints: Unicode conversion CANCELLED by user. Processed {processed} notes, updated {changed['count']}.")
+            logger.info(f"AI-Hints: Unicode conversion COMPLETED. Successfully updated and pretty-printed AI hints in {changed['count']} notes.")
+            _show_info_nonmodal(
+                self, "AI-Hints",
+                f"🎉 Conversion Complete!\n\n"
+                f"Successfully updated and pretty-printed AI hints in {changed['count']} notes.",
+            )
+
+        _run_chunked_progress(
+            self, f"Converting Unicode escapes in {scope_str}...", total,
+            _convert_one, _convert_done, scan_key="unicode_convert")
 
     def on_scan_orphans(self):
         """Scans the entire collection to find and list orphaned AI hints in JSON blocks."""
-        from aqt.qt import Qt, QProgressDialog, QApplication, QMessageBox
-        from ..card_parser import CardParser
-        import json, html, re
 
         query = self._get_maint_search_query()
         scope_str = "entire collection" if not query else f"deck '{self.maint_deck_cb.currentText()}'"
 
-        from ..config_io import get_orphans_check_time, set_orphans_check_time
+        from ..config_io import get_orphans_check_time
         last_check = get_orphans_check_time()
         
         # Only check modified notes if checkbox is checked and we have a previous clean timestamp
@@ -1804,61 +1799,12 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 query = f"edited:{elapsed_days}"
             time_filter_msg = f" (modified in the last {elapsed_days} day(s))"
 
-        parser = CardParser()
-
-        nids = mw.col.find_notes(query)
-        total = len(nids)
-        if total == 0:
-            if only_modified and last_check > 0:
-                set_orphans_check_time(int(time.time()))
-            QMessageBox.information(self, "AI-Hints", f"No notes found in the selected scope ({scope_str}){time_filter_msg}!")
-            return
-
-        # Show a progress dialog
-        progress = QProgressDialog(f"Scanning {scope_str}{time_filter_msg} for orphaned hints...", "Cancel", 0, total, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(200)
-
-        orphaned_hints = []
-        logger.info(f"AI-Hints: Starting scan for orphaned AI hints in {scope_str}.")
-
-        for i, nid in enumerate(nids):
-            if progress.wasCanceled():
-                logger.info(f"AI-Hints: Orphaned hints scan CANCELLED by user. Processed {i} notes.")
-                return
-            progress.setValue(i)
-            progress.setLabelText(f"Scanning note {i+1} of {total}...")
-            QApplication.processEvents()
-
-            try:
-                note = mw.col.get_note(nid)
-                note_orphans = parser.get_orphaned_hints(note)
-
-                if note_orphans:
-                    # Get preview (first field content, stripped of HTML)
-                    first_field_val = list(note.values())[0] if note.values() else ""
-                    preview = parser._clean_html(first_field_val)[:60]
-                    if len(first_field_val) > 60:
-                        preview += "..."
-                    
-                    orphaned_hints.append({
-                        "note_id": nid,
-                        "preview": preview or f"Note ID {nid}",
-                        "orphans": note_orphans,
-                        "note": note
-                    })
-            except Exception as e:
-                logger.error(f"Error scanning note {nid} for orphans: {e}")
-
-        progress.setValue(total)
-        _log_orphaned_results(orphaned_hints, is_standalone=False)
-
-        if not orphaned_hints:
-            set_orphans_check_time(int(time.time()))
-            QMessageBox.information(self, "Scan Complete", "🎉 No orphaned hints found! Your collection is perfectly clean.")
-            return
-
-        self._show_orphans_cleanup_dialog(orphaned_hints, parser)
+        _start_orphaned_hints_scan(
+            self, query, scope_str, time_filter_msg,
+            only_modified=only_modified, last_check=last_check,
+            is_standalone=False,
+            empty_message=f"No notes found in the selected scope ({scope_str}){time_filter_msg}!",
+        )
 
     def _show_orphans_cleanup_dialog(self, orphaned_hints, parser):
         """Displays a dialog showing all orphaned hints found and allows safe cleanup."""
@@ -1885,52 +1831,48 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         nids = mw.col.find_notes(query)
         total = len(nids)
         if total == 0:
-            QMessageBox.information(self, "Tag All", "No notes found in the selected scope!")
+            _show_info_nonmodal(self, "Tag All", "No notes found in the selected scope!")
             return
 
-        progress = QProgressDialog(f"Scanning {scope_str} for existing AI-Hints data...", "Cancel", 0, total, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(200)
+        # Non-blocking scan in QTimer slices (see _run_chunked_progress).
+        tagged = {"count": 0}
 
-        tagged_count = 0
-        for i, nid in enumerate(nids):
-            if progress.wasCanceled():
-                break
-            progress.setValue(i)
-            progress.setLabelText(f"Scanning note {i + 1} of {total}...")
-            QApplication.processEvents()
+        def _tag_one(i):
+            nid = nids[i]
             try:
                 note = mw.col.get_note(nid)
                 if hint_tag in note.tags:
-                    continue
+                    return
                 has_hint_data = any(
                     "ai-hints-json" in value or "ai-hints-container" in value
                     for value in note.values()
                 )
                 if not has_hint_data:
-                    continue
+                    return
                 if _note_set_tag(note, hint_tag, True):
                     mw.col.update_note(note)
-                    tagged_count += 1
+                    tagged["count"] += 1
             except Exception as e:
                 logger.error(f"AI-Hints: Error tagging note {nid}: {e}")
-        progress.setValue(total)
 
-        mw.reset()
-        if tagged_count:
-            logger.info(f"AI-Hints: Tagged {tagged_count} notes with '{hint_tag}'.")
-            QMessageBox.information(
-                self,
-                "Tagging Complete",
-                f"🏷️ Tagged {tagged_count} existing notes with '{hint_tag}'."
-                "\n\nFast batch scanning can now skip these cards.",
-            )
-        else:
-            QMessageBox.information(
-                self,
-                "Tagging Complete",
-                "No notes with existing AI-Hints data needed tagging.",
-            )
+        def _tag_done(cancelled, processed):
+            mw.reset()
+            if tagged["count"]:
+                logger.info(f"AI-Hints: Tagged {tagged['count']} notes with '{hint_tag}'.")
+                _show_info_nonmodal(
+                    self, "Tagging Complete",
+                    f"🏷️ Tagged {tagged['count']} existing notes with '{hint_tag}'."
+                    "\n\nFast batch scanning can now skip these cards.",
+                )
+            else:
+                _show_info_nonmodal(
+                    self, "Tagging Complete",
+                    "No notes with existing AI-Hints data needed tagging.",
+                )
+
+        _run_chunked_progress(
+            self, f"Scanning {scope_str} for existing AI-Hints data...", total,
+            _tag_one, _tag_done, scan_key="tag_all_hinted")
 
     def on_clean_naked_json(self):
         """Scans all notes and safely removes raw, naked JSON blocks not wrapped in AI div containers."""
@@ -1951,14 +1893,11 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         nids = mw.col.find_notes(query)
         total = len(nids)
         if total == 0:
-            showInfo(f"No notes found in the selected scope ({scope_str})!")
+            _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
             return
 
-        progress = QProgressDialog(f"Scanning and purging naked JSON in {scope_str}...", "Cancel", 0, total, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(200)
-
-        changed_count = 0
+        # Non-blocking scan in QTimer slices (see _run_chunked_progress).
+        changed = {"count": 0}
         logger.info(f"AI-Hints: Starting purge of naked JSON blocks in {scope_str}.")
         div_pattern = re.compile(
             r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>.*?</div>',
@@ -1967,14 +1906,8 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
 
         from ..card_parser import find_json_candidates
 
-        for i, nid in enumerate(nids):
-            if progress.wasCanceled():
-                logger.info(f"AI-Hints: Naked JSON purge CANCELLED by user. Processed {i} notes, cleaned {changed_count}.")
-                break
-            progress.setValue(i)
-            progress.setLabelText(f"Scanning note {i+1} of {total}...")
-            QApplication.processEvents()
-
+        def _purge_one(i):
+            nid = nids[i]
             try:
                 note = mw.col.get_note(nid)
                 note_changed = False
@@ -2029,18 +1962,26 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
 
                 if note_changed:
                     mw.col.update_note(note)
-                    changed_count += 1
+                    changed["count"] += 1
 
             except Exception as note_err:
                 logger.error(f"Error purging naked JSON from note {nid}: {note_err}")
 
-        progress.setValue(total)
-        mw.reset()
-        logger.info(f"AI-Hints: Naked JSON purge COMPLETED. Successfully cleaned naked JSON blocks from {changed_count} notes.")
-        showInfo(
-            f"🎉 Purge Complete!\n\n"
-            f"Successfully scanned your collection and cleaned naked JSON blocks from {changed_count} notes."
-        )
+
+        def _purge_done(cancelled, processed):
+            mw.reset()
+            if cancelled:
+                logger.info(f"AI-Hints: Naked JSON purge CANCELLED by user. Processed {processed} notes, cleaned {changed['count']}.")
+            logger.info(f"AI-Hints: Naked JSON purge COMPLETED. Successfully cleaned naked JSON blocks from {changed['count']} notes.")
+            _show_info_nonmodal(
+                self, "AI-Hints",
+                f"🎉 Purge Complete!\n\n"
+                f"Successfully scanned your collection and cleaned naked JSON blocks from {changed['count']} notes.",
+            )
+
+        _run_chunked_progress(
+            self, f"Scanning and purging naked JSON in {scope_str}...", total,
+            _purge_one, _purge_done, scan_key="purge_naked_json")
 
     def on_clear_pregen_cache(self):
         """Clears the transient pre-generation disk cache."""
@@ -2283,6 +2224,222 @@ def _build_orphans_cleanup_dialog(parent, orphaned_hints, parser):
     return dialog
 
 
+def _show_info_nonmodal(parent, title, text):
+    """Show an information box without blocking Anki.
+
+    Static QMessageBox.information() is application-modal; scan results
+    should be readable (or ignorable) while the user keeps reviewing.
+    Parented to the main window so it survives the config dialog closing.
+    """
+    from aqt.qt import Qt, QMessageBox
+    box = QMessageBox(mw)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setModal(False)
+    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    box.show()
+    return box
+
+
+_chunked_progress_state = {}
+
+
+def _run_chunked_progress(parent, label, total, process_one, on_done, scan_key="scan"):
+    """Run process_one(i) for i in range(total) in short QTimer slices.
+
+    Behind a modeless progress dialog, so Anki stays usable while a
+    collection scan runs. process_one handles its own per-item errors.
+    on_done(cancelled, processed) runs on the main thread at the end
+    (also on cancel). Returns False without starting if a scan with the
+    same key is already running.
+    """
+    from aqt.qt import Qt, QProgressDialog, QTimer
+
+    if _chunked_progress_state.get(scan_key, {}).get("running"):
+        prog = _chunked_progress_state[scan_key].get("progress")
+        if prog is not None:
+            try:
+                prog.raise_()
+                prog.activateWindow()
+            except Exception:
+                pass
+        _show_info_nonmodal(parent, "AI-Hints", "A similar scan is already running.")
+        return False
+
+    progress = QProgressDialog(label, "Cancel", 0, total, mw)
+    progress.setWindowModality(Qt.WindowModality.NonModal)
+    progress.setMinimumDuration(200)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    progress.setValue(0)
+    progress.show()
+    _chunked_progress_state[scan_key] = {"running": True, "progress": progress}
+    state = {"i": 0}
+
+    def _finish(cancelled):
+        _chunked_progress_state[scan_key] = {"running": False, "progress": None}
+        try:
+            progress.close()
+        except Exception:
+            pass
+        on_done(cancelled, state["i"])
+
+    def _chunk():
+        if progress.wasCanceled():
+            _finish(cancelled=True)
+            return
+        deadline = time.monotonic() + 0.008
+        i = state["i"]
+        while i < total and time.monotonic() < deadline:
+            cur = i
+            i += 1
+            try:
+                process_one(cur)
+            except Exception as e:
+                logger.error(f"AI-Hints: chunked scan ({scan_key}) item {cur} failed: {e}")
+        state["i"] = i
+        progress.setValue(i)
+        if i < total:
+            if progress.wasCanceled():
+                _finish(cancelled=True)
+                return
+            progress.setLabelText(f"{label} ({i} of {total})")
+            QTimer.singleShot(0, _chunk)
+        else:
+            _finish(cancelled=False)
+
+    QTimer.singleShot(0, _chunk)
+    return True
+
+
+_orphan_scan_state = {"running": False, "progress": None}
+
+
+def _live_widget(widget):
+    """Return widget while it still exists (the config dialog may be closed
+    mid-scan), otherwise the main window."""
+    if widget is None:
+        return mw
+    try:
+        widget.objectName()
+        return widget
+    except Exception:
+        return mw
+
+
+def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",
+                               only_modified=False, last_check=0,
+                               is_standalone=False, empty_message=""):
+    """Scan for orphaned hints without blocking Anki.
+
+    The scan runs in short QTimer slices on the main thread behind a
+    modeless progress dialog: the event loop stays free between slices,
+    so the user can keep reviewing/browsing while it runs. All collection
+    access stays on the main thread (no background-thread collection use).
+    Cancelling discards the partial results, matching the previous
+    synchronous behavior.
+    """
+    from aqt.qt import Qt, QProgressDialog, QTimer, QMessageBox
+    from ..card_parser import CardParser
+    from ..config_io import set_orphans_check_time
+
+    if _orphan_scan_state["running"]:
+        prog = _orphan_scan_state.get("progress")
+        if prog is not None:
+            try:
+                prog.raise_()
+                prog.activateWindow()
+            except Exception:
+                pass
+        QMessageBox.information(_live_widget(parent), "AI-Hints",
+                                  "An orphaned-hints scan is already running.")
+        return
+
+    parser = CardParser()
+    nids = mw.col.find_notes(query)
+    total = len(nids)
+    if total == 0:
+        if only_modified and last_check > 0:
+            set_orphans_check_time(int(time.time()))
+        QMessageBox.information(_live_widget(parent), "AI-Hints", empty_message)
+        return
+
+    # Modeless and parented to the main window (not the config dialog), so
+    # neither the reviewer nor the deck browser/browser windows are blocked.
+    progress = QProgressDialog(
+        f"Scanning {scope_str}{time_filter_msg} for orphaned hints...",
+        "Cancel", 0, total, mw)
+    progress.setWindowModality(Qt.WindowModality.NonModal)
+    progress.setMinimumDuration(200)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    progress.show()
+
+    _orphan_scan_state["running"] = True
+    _orphan_scan_state["progress"] = progress
+    orphaned_hints = []
+    logger.info(f"AI-Hints: Starting {'standalone ' if is_standalone else ''}scan for orphaned AI hints in {scope_str}{time_filter_msg}.")
+    state = {"i": 0}
+
+    def _finish(cancelled):
+        _orphan_scan_state["running"] = False
+        _orphan_scan_state["progress"] = None
+        try:
+            progress.close()
+        except Exception:
+            pass
+        if cancelled:
+            logger.info(f"AI-Hints: Orphaned hints scan CANCELLED by user. Processed {state['i']} notes.")
+            return
+        _log_orphaned_results(orphaned_hints, is_standalone=is_standalone)
+        effective_parent = _live_widget(parent)
+        if not orphaned_hints:
+            set_orphans_check_time(int(time.time()))
+            QMessageBox.information(effective_parent, "Scan Complete",
+                                      "🎉 No orphaned hints found! Your collection is perfectly clean.")
+            return
+        _build_orphans_cleanup_dialog(effective_parent, orphaned_hints, parser)
+
+    def _chunk():
+        if progress.wasCanceled():
+            _finish(cancelled=True)
+            return
+        deadline = time.monotonic() + 0.008
+        i = state["i"]
+        while i < total and time.monotonic() < deadline:
+            nid = nids[i]
+            i += 1
+            try:
+                note = mw.col.get_note(nid)
+                note_orphans = parser.get_orphaned_hints(note)
+                if note_orphans:
+                    first_field_val = list(note.values())[0] if note.values() else ""
+                    preview = parser._clean_html(first_field_val)[:60]
+                    if len(first_field_val) > 60:
+                        preview += "..."
+                    orphaned_hints.append({
+                        "note_id": nid,
+                        "preview": preview or f"Note ID {nid}",
+                        "orphans": note_orphans,
+                        "note": note,
+                    })
+            except Exception as e:
+                logger.error(f"Error scanning note {nid} for orphans: {e}")
+        state["i"] = i
+        progress.setValue(i)
+        if i < total:
+            if progress.wasCanceled():
+                _finish(cancelled=True)
+                return
+            progress.setLabelText(f"Scanning note {i + 1} of {total}...")
+            QTimer.singleShot(0, _chunk)
+        else:
+            _finish(cancelled=False)
+
+    QTimer.singleShot(0, _chunk)
+
+
 def on_clean_orphaned_hints(query="", scope_str="entire collection"):
     """Run the orphaned-hints scan and show the cleanup dialog without opening the config window."""
     if not isinstance(query, str):
@@ -2323,58 +2480,12 @@ def _show_orphans_cleanup_dialog_standalone(parent, query="", scope_str="entire 
             query = f"edited:{elapsed_days}"
         time_filter_msg = f" (modified in the last {elapsed_days} day(s))"
 
-    parser = CardParser()
-
-    nids = mw.col.find_notes(query)
-    total = len(nids)
-    if total == 0:
-        if only_modified and last_check > 0:
-            set_orphans_check_time(int(time.time()))
-        QMessageBox.information(parent, "AI-Hints", f"No notes found in {scope_str}{time_filter_msg}!")
-        return
-
-    progress = QProgressDialog(f"Scanning {scope_str}{time_filter_msg} for orphaned hints...", "Cancel", 0, total, parent)
-    progress.setWindowModality(Qt.WindowModality.WindowModal)
-    progress.setMinimumDuration(200)
-
-    orphaned_hints = []
-    logger.info(f"AI-Hints: Starting standalone scan for orphaned AI hints in {scope_str}{time_filter_msg}.")
-
-    for i, nid in enumerate(nids):
-        if progress.wasCanceled():
-            logger.info(f"AI-Hints: Orphaned hints scan CANCELLED by user. Processed {i} notes.")
-            return
-        progress.setValue(i)
-        progress.setLabelText(f"Scanning note {i+1} of {total}...")
-        QApplication.processEvents()
-
-        try:
-            note = mw.col.get_note(nid)
-            note_orphans = parser.get_orphaned_hints(note)
-
-            if note_orphans:
-                first_field_val = list(note.values())[0] if note.values() else ""
-                preview = parser._clean_html(first_field_val)[:60]
-                if len(first_field_val) > 60:
-                    preview += "..."
-                orphaned_hints.append({
-                    "note_id": nid,
-                    "preview": preview or f"Note ID {nid}",
-                    "orphans": note_orphans,
-                    "note": note,
-                })
-        except Exception as e:
-            logger.error(f"Error scanning note {nid} for orphans: {e}")
-
-    progress.setValue(total)
-    _log_orphaned_results(orphaned_hints, is_standalone=True)
-
-    if not orphaned_hints:
-        set_orphans_check_time(int(time.time()))
-        QMessageBox.information(parent, "Scan Complete", "🎉 No orphaned hints found! Your collection is perfectly clean.")
-        return
-
-    _build_orphans_cleanup_dialog(parent, orphaned_hints, parser)
+    _start_orphaned_hints_scan(
+        parent, query, scope_str, time_filter_msg,
+        only_modified=only_modified, last_check=last_check,
+        is_standalone=True,
+        empty_message=f"No notes found in {scope_str}{time_filter_msg}!",
+    )
 
 def _log_orphaned_results(orphaned_hints, is_standalone=False):
     prefix = "Standalone orphan scan" if is_standalone else "Orphaned hints scan"

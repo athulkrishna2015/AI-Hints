@@ -1167,9 +1167,11 @@ class BatchTabMixin:
                     from ..reviewer_hooks import card_has_hints as _fallback_has_hints
                     _parser = None
 
-                progress = QProgressDialog("Scanning deck for eligible cards...", "Cancel", 0, len(source_cids), self)
+                progress = QProgressDialog("Scanning deck for eligible cards...", "Cancel", 0, len(source_cids), mw)
                 progress.setWindowTitle("AI Hints - Card Scanner")
-                progress.setWindowModality(Qt.WindowModality.WindowModal)
+                # NonModal + main-window parent: the scan pumps the event
+                # loop on a throttle, so Anki stays usable meanwhile.
+                progress.setWindowModality(Qt.WindowModality.NonModal)
                 progress.setMinimumDuration(0)
                 # Prevent spurious wasCanceled() from window-close/ESC — handle
                 # only explicit Cancel clicks; keep dialog responsive via processEvents

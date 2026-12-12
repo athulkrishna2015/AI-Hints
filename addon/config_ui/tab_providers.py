@@ -2252,43 +2252,108 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
         for d in ordered:
             d["added"] = False
         show_progress = label is not None and len(ordered) > self._reorder_progress_after
-        prog = None
-        if show_progress:
-            from PyQt6.QtWidgets import QProgressDialog, QApplication
-            prog = QProgressDialog(label, "Cancel", 0, len(ordered), self)
-            prog.setWindowModality(Qt.WindowModality.WindowModal)
-            prog.setMinimumDuration(400)
-            prog.setValue(0)
         self._moving_rows = True
         table.blockSignals(True)
         table.setUpdatesEnabled(False)
         table.setVisible(False)
-        try:
-            table.setRowCount(0)
-            cancelled = False
-            for n, d in enumerate(ordered):
-                self._restore_captured_row(table, d)
-                d["added"] = True
-                if prog is not None and n % 100 == 0:
-                    prog.setValue(n)
-                    QApplication.processEvents()
-                    if prog.wasCanceled():
-                        cancelled = True
-                        break
+        table.setRowCount(0)
+
+        def _finish_restore(cancelled):
             if cancelled:
                 for d in data:
                     if not d["added"]:
                         self._restore_captured_row(table, d)
                         d["added"] = True
-        finally:
-            table.setVisible(True)
-            table.setUpdatesEnabled(True)
-            table.blockSignals(False)
-            self._moving_rows = False
-            if prog is not None:
-                prog.close()
-        self._ensure_table_widgets(table)
-        self._update_counts()
+            try:
+                table.setVisible(True)
+                table.setUpdatesEnabled(True)
+                table.blockSignals(False)
+                self._moving_rows = False
+                self._ensure_table_widgets(table)
+                self._update_counts()
+            finally:
+                if show_progress:
+                    try:
+                        self.setEnabled(True)
+                    except Exception:
+                        pass
+
+        if not show_progress:
+            try:
+                for d in ordered:
+                    self._restore_captured_row(table, d)
+                    d["added"] = True
+            except Exception:
+                _finish_restore(cancelled=False)
+                raise
+            _finish_restore(cancelled=False)
+            return
+
+        # Large restore: chunk it behind a modeless progress dialog so
+        # Anki stays usable. The fallback dialog itself is disabled
+        # while restoring (its table is mid-rebuild; harvesting it via
+        # OK mid-restore would capture a half-built table).
+        from PyQt6.QtWidgets import QProgressDialog
+        from aqt.qt import QTimer
+        import time as _time
+
+        prog = QProgressDialog(label, "Cancel", 0, len(ordered), mw)
+        prog.setWindowModality(Qt.WindowModality.NonModal)
+        prog.setMinimumDuration(400)
+        prog.setAutoClose(False)
+        prog.setAutoReset(False)
+        prog.setValue(0)
+        prog.show()
+        try:
+            self.setEnabled(False)
+        except Exception:
+            pass
+        restore_state = {"n": 0}
+
+        def _restore_chunk():
+            try:
+                if prog.wasCanceled():
+                    prog.close()
+                    _finish_restore(cancelled=True)
+                    return
+                deadline = _time.monotonic() + 0.008
+                n = restore_state["n"]
+                while n < len(ordered) and _time.monotonic() < deadline:
+                    d = ordered[n]
+                    n += 1
+                    self._restore_captured_row(table, d)
+                    d["added"] = True
+                restore_state["n"] = n
+                prog.setValue(n)
+                if n < len(ordered):
+                    if prog.wasCanceled():
+                        prog.close()
+                        _finish_restore(cancelled=True)
+                        return
+                    QTimer.singleShot(0, _restore_chunk)
+                else:
+                    prog.close()
+                    _finish_restore(cancelled=False)
+            except RuntimeError:
+                # Dialog/table destroyed mid-restore (e.g. Anki closing);
+                # nothing sensible left to restore into.
+                pass
+            except Exception as e:
+                try:
+                    from ..logger import logger as _logger
+                    _logger.error(f"AI-Hints: row restore failed ({e}); finishing restore as cancelled.")
+                except Exception:
+                    pass
+                try:
+                    prog.close()
+                except Exception:
+                    pass
+                try:
+                    _finish_restore(cancelled=True)
+                except Exception:
+                    pass
+
+        QTimer.singleShot(0, _restore_chunk)
 
     def _find_row(self, provider, model):
         for table in self._tables():

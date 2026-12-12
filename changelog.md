@@ -2,6 +2,11 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 9.3.9 (2026-12-13)
+- **All scan/progress popups are now non-blocking.** The orphaned-hints, Unicode-escape conversion, tag-all-hinted, naked-JSON purge, batch deck scan, and fallback-table restore progress dialogs now run in short timer slices behind modeless dialogs, so Anki (reviewer, deck browser, config dialog) stays fully usable while they run. Scan completion notices are also non-modal.
+- **Fix: "no provider configured" warning no longer blocks.** The reviewer warning box is now modeless; Open Config still launches from it on click.
+- Added guards ensuring no window-modal progress popup remains in the add-on.
+
 ## 9.3.8 (2026-12-12)
 - **Fix: black/blank card after editing fixed (desktop + AnkiDroid).** A setup requested while the inline editor (or AnkiDroid after returning from the card editor) still had focus was previously dropped after the visible container was removed, leaving a blank card until Answer was tapped. It is now deferred and rendered as soon as editing ends, and an unexpected init error restores the original card content instead of leaving a dark screen.
 - **Performance: config is no longer re-parsed on every card show.** Reviewer, batch, and blacklist hot paths now use a stat-validated cached config instead of Anki's uncached `getConfig()` (which re-parses `meta.json` on every call). Any settings save changes the file stat and refreshes the cache automatically.
