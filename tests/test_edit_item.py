@@ -178,6 +178,54 @@ def test_add_item_appends_hint_and_option():
     print("  PASS: add_item appends hints/options and ignores blanks.")
 
 
+def test_edit_item_malformed_bridge_values():
+    """Raw JSON bridge values must be coerced, never raise TypeError."""
+    print("--- Running edit_item malformed-value Tests ---")
+    import addon.reviewer_hooks as rh
+    rh._cached_hints = {}
+    mw.col = MagicMock()
+    block = ('<div class="ai-hints-json" style="display:none;">'
+             '{"c1": {"hints": ["Hint 1", "Hint 2"], "options": ["Correct", "Wrong"]}}</div>')
+    parser = CardParser()
+
+    def _fresh():
+        # Cases share card id 555, so clear the generated-hints cache
+        # between them or earlier edits bleed into later ones.
+        rh._generated_hint_cache.clear()
+        return _card_with_block(block)
+
+    # Digit-string index coerces and edits.
+    card, note = _fresh()
+    edit_item(card, None, "hints", "1", "Edited2")
+    saved = parser.find_hints_block(note, card)
+    assert saved and "Edited2" in saved, f"string index edit failed: {saved}"
+
+    # Non-integral float index is rejected without raising or writing.
+    card, note = _fresh()
+    edit_item(card, None, "hints", 1.5, "Nope")
+    assert parser.find_hints_block(note, card) == block, "float index must be a no-op"
+
+    # Bool and garbage indexes are rejected without raising.
+    for bad in (True, "x", [0], {"i": 0}):
+        card, note = _fresh()
+        edit_item(card, None, "hints", bad, "Nope")
+        assert parser.find_hints_block(note, card) == block, f"index {bad!r} must be a no-op"
+
+    # Non-string values coerce (None -> removal, numbers -> text).
+    card, note = _fresh()
+    edit_item(card, None, "hints", 0, None)
+    saved = parser.find_hints_block(note, card)
+    assert saved and "Hint 1" not in saved and "Hint 2" in saved, f"None removal failed: {saved}"
+
+    card, note = _fresh()
+    edit_item(card, None, "hints", 0, 42)
+    saved = parser.find_hints_block(note, card)
+    assert saved and "42" in saved, f"numeric value coercion failed: {saved}"
+
+    print("  PASS: malformed bridge values coerced/rejected without raising.")
+
+
 if __name__ == "__main__":
     test_edit_item_removal()
     test_add_item_appends_hint_and_option()
+    test_edit_item_malformed_bridge_values()

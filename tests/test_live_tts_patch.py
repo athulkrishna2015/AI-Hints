@@ -12,7 +12,10 @@ sys.path.insert(0, "/home/admin/.local/share/Anki2/addons21")
 # Mock Anki/Qt modules so we can import them safely
 from types import ModuleType
 aqt = ModuleType('aqt')
+aqt.__path__ = []  # package, so `from aqt.sound import play` resolves the stub below
 sys.modules['aqt'] = aqt
+aqt.sound = MagicMock()
+sys.modules['aqt.sound'] = aqt.sound
 aqt.editor = MagicMock()
 sys.modules['aqt.editor'] = aqt.editor
 aqt.qt = MagicMock()

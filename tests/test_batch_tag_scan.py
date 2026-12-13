@@ -54,11 +54,16 @@ class StopScan(Exception):
 
 
 class OneShotAskUser:
+    """Stand-in for main_dialog._confirm_modeless (the modeless replacement
+    for askUser): records the confirmation text, then halts the flow via
+    StopScan exactly like the old askUser stub did."""
+
     def __init__(self):
         self.messages = []
 
-    def __call__(self, msg, *args, **kwargs):
-        self.messages.append(msg)
+    def __call__(self, *args, **kwargs):
+        # (parent, title, text, on_proceed, ...)
+        self.messages.append(args[2] if len(args) > 2 else args[0])
         raise StopScan()
 
 
@@ -171,7 +176,7 @@ class TestBatchFastScan(unittest.TestCase):
             return [55550, 55560, 55570]
         obj._col.find_notes.side_effect = _find_notes
         with patch("addon.config_ui.tab_batch.mw", new=_mock_mw(obj)), \
-             patch("addon.config_ui.tab_batch.askUser", new=ask), \
+             patch("addon.config_ui.main_dialog._confirm_modeless", new=ask), \
              patch("addon.batch_manager.batch_manager", _mock_batch_manager()):
             try:
                 BatchTabMixin.on_start_config_batch(obj)
@@ -316,17 +321,26 @@ class TestTagAllExisting(unittest.TestCase):
         if not qt_slots:
             qt_slots.append(aqt.qt)
 
+        class _SyncTimer:
+            @staticmethod
+            def singleShot(_delay, fn):
+                fn()
+
         saved = {}
         for name, val in (("Qt", fake_qt), ("QApplication", fake_qapp),
-                          ("QMessageBox", fake_qmsg), ("QProgressDialog", fake_progress)):
+                          ("QMessageBox", fake_qmsg), ("QProgressDialog", fake_progress),
+                          ("QTimer", _SyncTimer)):
             for qt in qt_slots:
                 prev = getattr(qt, name, None)
                 saved.setdefault(name, []).append((qt, prev))
                 setattr(qt, name, val)
 
         try:
+            def _auto_proceed(_parent, _title, _text, on_proceed, on_cancel=None):
+                on_proceed()
+
             with patch.object(main_dialog, "mw", mw), \
-                 patch.object(main_dialog, "askUser", return_value=True), \
+                 patch.object(main_dialog, "_confirm_modeless", _auto_proceed), \
                  patch("addon.reviewer_hooks._note_set_tag", side_effect=_real_set_tag):
                 handler(dialog)
         finally:

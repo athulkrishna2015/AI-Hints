@@ -249,6 +249,17 @@ class GlobalDialogTableTests(unittest.TestCase):
         parent.disabled_global_model_priority_data = [list(d) for d in disabled]
         return GlobalFallbackOrderDialog(parent, rows)
 
+    def _pump_until(self, cond, timeout=20.0):
+        # Large restores run in QTimer.singleShot chunks behind a progress
+        # dialog; drain the event loop until the condition holds.
+        import time as _time
+        app = QtWidgets.QApplication.instance()
+        deadline = _time.monotonic() + timeout
+        while _time.monotonic() < deadline and not cond():
+            app.processEvents()
+            _time.sleep(0.002)
+        return cond()
+
     def _order(self, dlg):
         return [dlg._row_pair(dlg.enabled_table, r) for r in range(dlg.enabled_table.rowCount())]
 
@@ -645,12 +656,49 @@ class GlobalDialogTableTests(unittest.TestCase):
 
     def test_group_large_list_completes(self):
         import time as _time
+        from unittest.mock import patch
 
         rows = [(f"p{i % 50}", f"model-{i % 200}") for i in range(1500)]
         dlg = self._make_dialog(rows)
+
+        # Large restores go through a modeless QProgressDialog parented to
+        # mw (a MagicMock in this harness, which real Qt rejects as a
+        # parent). Patch the dialog class like the sibling progress tests.
+        class FakeProgress:
+            def __init__(self, *args):
+                pass
+
+            def setWindowModality(self, *args):
+                pass
+
+            def setMinimumDuration(self, *args):
+                pass
+
+            def setAutoClose(self, *args):
+                pass
+
+            def setAutoReset(self, *args):
+                pass
+
+            def show(self, *args):
+                pass
+
+            def setValue(self, *args):
+                pass
+
+            def wasCanceled(self):
+                return False
+
+            def close(self):
+                pass
+
         t0 = _time.perf_counter()
-        dlg.group_same_models()
+        with patch("PyQt6.QtWidgets.QProgressDialog", FakeProgress):
+            dlg.group_same_models()
         dt = _time.perf_counter() - t0
+        self.assertTrue(
+            self._pump_until(lambda: dlg.enabled_table.rowCount() == 1500),
+            "chunked restore did not drain")
         self.assertLess(dt, 10, f"group_same_models took {dt:.1f}s")
         self.assertEqual(dlg.enabled_table.rowCount(), 1500)
 
@@ -673,6 +721,15 @@ class GlobalDialogTableTests(unittest.TestCase):
             def setMinimumDuration(self, *args):
                 pass
 
+            def setAutoClose(self, *args):
+                pass
+
+            def setAutoReset(self, *args):
+                pass
+
+            def show(self, *args):
+                pass
+
             def setValue(self, *args):
                 pass
 
@@ -684,6 +741,9 @@ class GlobalDialogTableTests(unittest.TestCase):
 
         with patch("PyQt6.QtWidgets.QProgressDialog", FakeProgress):
             dlg.group_same_models()
+        self.assertTrue(
+            self._pump_until(lambda: seen.get("closed")),
+            "chunked restore did not drain")
         self.assertTrue(seen.get("shown"))
         self.assertTrue(seen.get("closed"))
         self.assertEqual(dlg.enabled_table.rowCount(), 20)
@@ -708,6 +768,15 @@ class GlobalDialogTableTests(unittest.TestCase):
             def setMinimumDuration(self, *args):
                 pass
 
+            def setAutoClose(self, *args):
+                pass
+
+            def setAutoReset(self, *args):
+                pass
+
+            def show(self, *args):
+                pass
+
             def setValue(self, *args):
                 pass
 
@@ -719,6 +788,9 @@ class GlobalDialogTableTests(unittest.TestCase):
 
         with patch("PyQt6.QtWidgets.QProgressDialog", FakeProgress):
             dlg.group_same_models()
+        self.assertTrue(
+            self._pump_until(lambda: seen.get("closed")),
+            "chunked restore did not drain")
         self.assertTrue(seen.get("closed"))
         got = [dlg._row_pair(dlg.enabled_table, r) for r in range(dlg.enabled_table.rowCount())]
         self.assertEqual(dlg.enabled_table.rowCount(), 20)

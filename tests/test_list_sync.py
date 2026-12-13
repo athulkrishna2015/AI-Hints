@@ -254,6 +254,25 @@ class DialogVariantColumnTests(unittest.TestCase):
         parent.disabled_fallback_models_data = {}
         return parent
 
+    def test_test_done_survives_deleted_dialog_and_cleans_flag(self):
+        # Model-test completion callbacks run on the main thread; if the
+        # dialog was closed mid-test they must not touch dead widgets, but
+        # the TEST_CANCELLATIONS cleanup must still happen (otherwise the
+        # next Test click is misread as a stop click).
+        from PyQt6 import sip
+        from addon.config_ui.tab_providers import TEST_CANCELLATIONS
+
+        parent = self._parent()
+        dlg = FallbackOrderDialog(parent, "p", "m1", ["m1"], [])
+        key = "p_fallback_test"
+        TEST_CANCELLATIONS[key] = True
+        sip.delete(dlg)
+        dlg._test_done(key)
+        mw = sys.modules["aqt"].mw
+        cb = mw.taskman.run_on_main.call_args_list[-1][0][0]
+        cb()  # must not raise on the deleted dialog
+        self.assertNotIn(key, TEST_CANCELLATIONS)
+
     def test_per_provider_columns_are_per_row_and_loaded(self):
         parent = self._parent()
         dlg = FallbackOrderDialog(parent, "p", "m1", ["m1", "m2"], [])

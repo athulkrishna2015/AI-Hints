@@ -497,7 +497,12 @@ def _trigger_next_pregeneration(current_card_id=None):
         logger.debug("AI-Hints pre-gen: Network offline; waiting for the network monitor.")
         return
 
-    pregen_limit = int(config.get("pre_generate_count", 3))
+    try:
+        pregen_limit = int(config.get("pre_generate_count", 3))
+    except (TypeError, ValueError, OverflowError):
+        pregen_limit = 3
+    if pregen_limit < 0:
+        pregen_limit = 0
 
     # Check if our active pre-generations already reach the limit
     active_pregen_count = len([cid for cid in _generating_card_ids if cid != current_card_id])
@@ -1841,7 +1846,25 @@ def edit_item(card, web, item_type: str, index: int, new_value: str):
     if "options" not in data or not isinstance(data["options"], list):
         data["options"] = []
 
-    # 4. Modify the item
+    # 4. Modify the item. The JS bridge delivers raw JSON values; coerce
+    # defensively so malformed payloads (string/float/bool indexes,
+    # non-string values) cannot raise TypeError/AttributeError inside the
+    # webview message handler.
+    if not isinstance(new_value, str):
+        new_value = "" if new_value is None else str(new_value)
+    if isinstance(index, bool):
+        logger.error(f"AI-Hints: Invalid edit index {index!r}")
+        return
+    if index is not None and not isinstance(index, int):
+        if isinstance(index, float) and not index.is_integer():
+            logger.error(f"AI-Hints: Invalid edit index {index!r}")
+            return
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            logger.error(f"AI-Hints: Invalid edit index {index!r}")
+            return
+
     is_removal = not new_value or not new_value.strip()
 
     if index is None:
@@ -3098,19 +3121,21 @@ def show_bottom_bar_menu():
     
     menu.addSeparator()
 
-    # 3. Refresh
+    # 3. Refresh. NOTE: connect via lambda — QAction.triggered emits a
+    # `checked` bool that bare connections would land in the first
+    # parameter (card=False made Skip a no-op and Regenerate non-manual).
     a_refresh = QAction("Refresh", menu)
-    a_refresh.triggered.connect(refresh_current_card)
+    a_refresh.triggered.connect(lambda _checked=False: refresh_current_card())
     menu.addAction(a_refresh)
-    
+
     # 4. Regenerate
     a_regen = QAction("Regenerate All", menu)
-    a_regen.triggered.connect(generate_hints)
+    a_regen.triggered.connect(lambda _checked=False: generate_hints(is_manual=True))
     menu.addAction(a_regen)
 
     # 5. Skip AI
     a_skip = QAction("Skip AI Generation", menu)
-    a_skip.triggered.connect(skip_ai_for_card)
+    a_skip.triggered.connect(lambda _checked=False: skip_ai_for_card())
     menu.addAction(a_skip)
     
     menu.addSeparator()
@@ -3135,19 +3160,6 @@ def _click_ai_hints_action_script(action: str) -> str:
             }}
         }})();
     """
-
-class ResultsPopup(QDialog):
-    def __init__(self, parent, html_content):
-        super().__init__(parent)
-        self.mw = mw  # Fix: Attribute 'toolbarWeb' access in eventFilter
-        self.toolbarWeb = getattr(mw, "toolbarWeb", None)
-        self.setWindowTitle("AI Results")
-        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
-        layout = QVBoxLayout(self)
-        self.web = mw.reviewer.web.__class__(self)
-        layout.addWidget(self.web)
-        self.web.setHtml(f"<html><head><style>body {{ font-family: inherit; }}</style></head><body>{html_content}</body></html>")
-        self.resize(400, 300)
 
 def close_popup_if_open():
     global _popup_dialog_instance

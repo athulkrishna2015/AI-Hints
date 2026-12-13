@@ -356,12 +356,91 @@ class OrphanScanNonBlockingTests(unittest.TestCase):
         # widgets; if the dialog was closed mid-fetch those widgets are
         # deleted and touching them raises RuntimeError. Every fetch
         # completion callback must bail out via sip.isdeleted first.
-        for rel, minimum in (("widgets.py", 2), ("tab_providers.py", 4)):
+        for rel, minimum in (("widgets.py", 2), ("tab_providers.py", 8)):
             path = os.path.join(PROJECT_ROOT, "addon", "config_ui", rel)
             with open(path, encoding="utf-8") as fh:
                 source = fh.read()
             self.assertGreaterEqual(
                 source.count("_sip.isdeleted(self)"), minimum, rel)
+        # Model-test result callbacks record statuses first, then touch the
+        # (possibly deleted) table under a RuntimeError guard.
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "tab_providers.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertGreaterEqual(source.count("dialog/table deleted mid-test"), 2)
+        # main_dialog fetch/test callbacks go through the shared _safe_main
+        # guard (definition + 6 wrapped callbacks).
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "main_dialog.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertGreaterEqual(source.count("_safe_main("), 7)
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "tab_batch.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertIn("_safe_main(_on_success, self)", source)
+        # Deferred focus/scroll QTimer callbacks go through the guarded
+        # _safe_timer_call (definition + 4 scheduled callbacks).
+        self.assertGreaterEqual(source.count("_safe_timer_call("), 5)
+
+    def test_config_dialog_close_stops_timers_and_reopen_disposes_stale(self):
+        # The config dialog is hidden (not deleted) on close: its periodic
+        # timers must stop, and reopening must dispose of the stale hidden
+        # instance instead of accumulating dialogs under mw.
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "main_dialog.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index("    def closeEvent(self, event):")
+        seg = source[start:source.index("\n    def ", start + 1)]
+        self.assertIn(".stop()", seg)
+        self.assertIn("log_timer", seg)
+        start = source.index("def on_config_dialog(")
+        seg = source[start:source.index("\ndef ", start + 1)]
+        self.assertIn("_config_dialog_instance.deleteLater()", seg)
+
+    def test_chunked_done_handlers_report_cancellation(self):
+        # Cancelled chunked scans must not log "COMPLETED" or show a success
+        # popup with partial counts presented as final results.
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "main_dialog.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertGreaterEqual(source.count("before cancelling"), 3)
+
+    def test_no_static_modal_qmessagebox_calls(self):
+        # Static QMessageBox.information/question/warning/critical block the
+        # whole application; notices must use _show_info_nonmodal or a
+        # status label instead.
+        import ast
+        bad = []
+        for root, _dirs, files in os.walk(os.path.join(PROJECT_ROOT, "addon")):
+            for name in files:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8") as fh:
+                    tree = ast.parse(fh.read(), path)
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    fn = node.func
+                    if (isinstance(fn, ast.Attribute)
+                            and isinstance(fn.value, ast.Name)
+                            and fn.value.id == "QMessageBox"
+                            and fn.attr in ("information", "question", "warning", "critical")):
+                        bad.append(f"{path}:{node.lineno}:{fn.attr}")
+        self.assertEqual(bad, [])
+
+    def test_bottom_bar_menu_actions_not_bare_connected(self):
+        # QAction.triggered emits a `checked` bool; bare connections land it
+        # in the first parameter — skip_ai_for_card(card=False) was a no-op
+        # and generate_hints lost its manual semantics. Also guards against
+        # resurrecting the dead ResultsPopup (raw HTML into a webview).
+        path = os.path.join(PROJECT_ROOT, "addon", "reviewer_hooks.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertNotIn("triggered.connect(skip_ai_for_card)", source)
+        self.assertNotIn("triggered.connect(generate_hints)", source)
+        self.assertNotIn("triggered.connect(refresh_current_card)", source)
+        self.assertNotIn("class ResultsPopup", source)
 
     def test_custom_provider_accept_fetch_is_background(self):
         path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "widgets.py")

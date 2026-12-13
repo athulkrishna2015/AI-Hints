@@ -28,9 +28,15 @@ async def test_local_ai():
     with open(config_path, 'r') as f:
         config = json.load(f)
     
-    # Force local provider
+    # Force local provider (shipped config.json has no local_endpoint key;
+    # supply sane Ollama defaults so the script reaches the network call)
     config["ai_provider"] = "local"
-    config["local_endpoint"]["enabled"] = True
+    config["local_endpoint"] = {
+        "base_url": "http://localhost:11434/v1",
+        "model": "llama3",
+        **(config.get("local_endpoint") or {}),
+        "enabled": True,
+    }
     
     client = AIClient(config)
     parser = CardParser()

@@ -137,7 +137,14 @@ class SupportTabMixin:
                     clipboard.setText(addr)
                     btn.setText("Copied!")
                     from aqt.qt import QTimer
-                    QTimer.singleShot(2000, lambda: btn.setText("Copy"))
+
+                    def _restore_text(_btn=btn):
+                        try:
+                            _btn.setText("Copy")
+                        except RuntimeError:
+                            pass  # dialog closed within the 2s window
+
+                    QTimer.singleShot(2000, _restore_text)
             
             copy_btn.clicked.connect(on_copy)
             

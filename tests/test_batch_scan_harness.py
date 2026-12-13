@@ -353,6 +353,70 @@ class BatchScanHarnessTests(unittest.TestCase):
         self.assertFalse(fake.pre_generate_count_spin._enabled)
 
 
+    def test_orphan_cleanup_writes_back_to_originating_field(self):
+        """do_clean must write the cleaned text back to the field the block
+        lives in — previously the last-processed field's text was written
+        into fields[0], corrupting it when the block sat in a later field."""
+        import html as _html
+        import json as _json
+        from types import SimpleNamespace as _NS
+        from unittest.mock import patch as _patch
+        from aqt.qt import QPushButton
+        from addon.card_parser import CardParser as _Parser
+
+        parser = _Parser()
+        payload = _json.dumps({"c1": {"hints": ["keep"]}, "c9": {"hints": ["orphan"]}})
+        block = f'<div class="ai-hints-json" style="display:none">{_html.escape(payload, quote=False)}</div>'
+        front_text = "FRONT CONTENT DO NOT OVERWRITE"
+
+        class _Note(dict):
+            id = 777
+
+        note = _Note({"Front": front_text, "Back": f"Back text{block}"})
+        orphaned = [{
+            "note_id": 777,
+            "preview": "Back text",
+            "orphans": [(block, "c9")],
+            "note": note,
+        }]
+        updated = []
+        fake_mw = _NS(
+            checkpoint=lambda *a, **k: None,
+            reset=lambda *a, **k: None,
+            col=_NS(update_note=lambda n: updated.append(n.id)),
+        )
+
+        parent = QWidget()
+        with _patch.object(main_dialog_mod, "mw", fake_mw), \
+             _patch.object(main_dialog_mod, "_show_info_nonmodal", lambda *a, **k: None), \
+             _patch("addon.config_io.set_orphans_check_time", lambda *a, **k: None):
+            dlg = main_dialog_mod._build_orphans_cleanup_dialog(parent, orphaned, parser)
+            buttons = dlg.findChildren(QPushButton)
+            clean_btn = next(b for b in buttons if "Remove" in b.text())
+            clean_btn.click()
+
+        self.assertEqual(note["Front"], front_text)
+        self.assertNotIn("orphan", note["Back"])
+        self.assertIn("keep", note["Back"])
+        self.assertEqual(updated, [777])
+        dlg.deleteLater()
+        parent.deleteLater()
+
+    def test_safe_main_guards_deleted_owner(self):
+        from aqt.qt import sip
+        ran = []
+        owner = QWidget()
+        main_dialog_mod._safe_main(lambda: ran.append("live"), owner)
+        self.assertEqual(ran, ["live"])
+
+        sip.delete(owner)
+        main_dialog_mod._safe_main(lambda: ran.append("dead"), owner)
+        self.assertEqual(ran, ["live"])  # skipped, no exception
+
+        def _boom():
+            raise RuntimeError("widget deleted")
+        main_dialog_mod._safe_main(_boom, None)  # swallowed
+
     def test_manage_keys_string_roundtrip(self):
         """ManageKeysDialog serialization must round-trip through
         _parse_all_keys without corrupting names/keys the plain text

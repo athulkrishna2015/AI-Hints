@@ -2,6 +2,17 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.0.2 (2026-12-14)
+Audit-hardening release (code-only verified; full per-file gate green):
+
+- **Deleted-dialog safety:** every background fetch/test/batch completion callback in the config UI now bails out when its dialog was closed mid-flight, instead of touching dead widgets.
+- **Config dialog lifecycle:** closing stops the periodic timers, and reopening disposes of the stale hidden instance instead of accumulating hidden dialogs.
+- **Orphan cleanup data safety:** cleaned text is written back to the field the block actually lives in (previously written into the first field, corrupting it when the block sat elsewhere).
+- **Reviewer menu fix:** bottom-bar Skip/Regenerate/Refresh actions now invoke their handlers correctly (the triggered signal's argument previously landed in the first parameter — Skip was a no-op, Regenerate lost its manual semantics).
+- **No more modal blockers:** remaining static QMessageBox notices (orphan scan/cleanup, mobile tab) are non-modal; chunked maintenance scans report cancellation honestly instead of showing success popups with partial counts.
+- **Bridge robustness:** inline-edit bridge coerces malformed JSON values (string/float indexes, non-string values) instead of raising; pregen config coercion falls back safely on hand-edited values.
+- **Test repairs:** the two long-failing suites (group-same-models, batch tag scan) fixed — incomplete Qt doubles and async-chunk draining; manual live scripts hardened.
+
 ## 10.0.1 (2026-12-14)
 Post-10.0.0 audit fixes:
 

@@ -11,6 +11,21 @@ from ..config_io import atomic_write_json, read_json_file, _ADDON_DIR, escape_se
 
 ENTIRE_COLLECTION = "🗂️ Entire Collection"
 
+
+def _safe_timer_call(fn, owner):
+    """Run a deferred QTimer callback unless its owner dialog was deleted
+    (e.g. focus/scroll helpers scheduled 200-500ms out)."""
+    try:
+        from aqt.qt import sip as _sip
+        if _sip.isdeleted(owner):
+            return
+    except Exception:
+        pass
+    try:
+        fn()
+    except RuntimeError:
+        pass
+
 # Per-deck incremental-scan cursors used to be stored inside meta.json. They are
 # written on every batch run, so they now live in their own sidecar file to keep
 # that high-frequency write off meta.json (which holds api_keys/providers).
@@ -1018,7 +1033,7 @@ class BatchTabMixin:
                 )
                 if started:
                     self.regen_status_label.setText("")
-                    QTimer.singleShot(500, self._focus_batch_log)
+                    QTimer.singleShot(500, lambda _fn=self._focus_batch_log, _o=self: _safe_timer_call(_fn, _o))
                 else:
                     self.regen_status_label.setText("Failed to start the regeneration queue.")
 
@@ -1062,7 +1077,7 @@ class BatchTabMixin:
         except Exception:
             pass
         self.update_batch_status_tab()
-        QTimer.singleShot(200, self._scroll_batch_log_to_bottom)
+        QTimer.singleShot(200, lambda _fn=self._scroll_batch_log_to_bottom, _o=self: _safe_timer_call(_fn, _o))
 
     def _scroll_batch_log_to_bottom(self):
         try:
@@ -1512,6 +1527,7 @@ class BatchTabMixin:
                             progress.close()
                             return
                         deadline = time.monotonic() + 0.008
+                        _b = 0
                         while time.monotonic() < deadline:
                             try:
                                 _kind, _a, _b = next(scan_gen)
@@ -1563,7 +1579,7 @@ class BatchTabMixin:
                 def _resume_old():
                     started = batch_manager.start_local_sequential_queue(card_ids=None)
                     if started:
-                        QTimer.singleShot(500, self._focus_batch_log)
+                        QTimer.singleShot(500, lambda _fn=self._focus_batch_log, _o=self: _safe_timer_call(_fn, _o))
                         self._on_batch_method_changed()
 
                 def _discard_and_fresh():
@@ -1684,7 +1700,7 @@ class BatchTabMixin:
                     self.batch_deck_chooser.setEnabled(True)
                     self.batch_deck_chooser.setEditable(True)
                     self._refresh_deck_list()
-                    QTimer.singleShot(500, self._focus_batch_log)
+                    QTimer.singleShot(500, lambda _fn=self._focus_batch_log, _o=self: _safe_timer_call(_fn, _o))
                 return
 
             else:
@@ -1741,7 +1757,8 @@ class BatchTabMixin:
                                 self._refresh_deck_list()
                                 self.update_batch_status_tab()
                                 info(f"✅ Cloud Batch Initiated: {jname}\nMonitoring setup.")
-                            mw.taskman.run_on_main(_on_success)
+                            from .main_dialog import _safe_main
+                            mw.taskman.run_on_main(lambda: _safe_main(_on_success, self))
                         else:
                             mw.taskman.run_on_main(lambda: info("Unknown transmission fault. No tracking ID returned."))
                     except Exception as e:

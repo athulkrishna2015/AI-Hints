@@ -424,7 +424,13 @@ class LogTabMixin:
         except Exception:
             return
         try:
-            QTimer.singleShot(0, lambda: vbar.setValue(value))
+            def _set(_vb=vbar, _val=value):
+                try:
+                    _vb.setValue(_val)
+                except Exception:
+                    pass  # scrollbar deleted with the dialog
+
+            QTimer.singleShot(0, _set)
         except Exception:
             pass
 

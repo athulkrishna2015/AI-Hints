@@ -1386,6 +1386,12 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                     break
                 # Update item state to Testing
                 def _update_testing(t=table, name=model):
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed mid-test
+                    except Exception:
+                        pass
                     row = self._find_row_in(t, name)
                     item = t.item(row, 0) if row >= 0 else None
                     if item:
@@ -1467,11 +1473,14 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                     fallback_statuses[name] = st
                     fallback_tooltips = PERSISTENT_TEST_STATUSES.setdefault(f"{self.provider}_fallback_tooltips", {})
                     fallback_tooltips[name] = tt
-                    row = self._find_row_in(t, name)
-                    item = t.item(row, 0) if row >= 0 else None
-                    if item:
-                        item.setText(f"{name} ({st})")
-                        item.setToolTip(tt)
+                    try:
+                        row = self._find_row_in(t, name)
+                        item = t.item(row, 0) if row >= 0 else None
+                        if item:
+                            item.setText(f"{name} ({st})")
+                            item.setToolTip(tt)
+                    except RuntimeError:
+                        pass  # dialog/table deleted mid-test
                 mw.taskman.run_on_main(_update_result)
                 
             self._test_done(test_key)
@@ -1480,16 +1489,27 @@ class FallbackOrderDialog(FallbackPriorityDialog):
 
     def _test_done(self, test_key):
         def _done():
-            self.list_test_btn.setText("Test")
-            self.restore_btn.setEnabled(True)
-            self.move_up_btn.setEnabled(True)
-            self.move_down_btn.setEnabled(True)
-            self.move_top_btn.setEnabled(True)
-            self.move_bottom_btn.setEnabled(True)
-            self.remove_btn.setEnabled(True)
+            try:
+                from aqt.qt import sip as _sip
+                deleted = _sip.isdeleted(self)
+            except Exception:
+                deleted = False
+            if not deleted:
+                try:
+                    self.list_test_btn.setText("Test")
+                    self.restore_btn.setEnabled(True)
+                    self.move_up_btn.setEnabled(True)
+                    self.move_down_btn.setEnabled(True)
+                    self.move_top_btn.setEnabled(True)
+                    self.move_bottom_btn.setEnabled(True)
+                    self.remove_btn.setEnabled(True)
+                    self.update_item_labels()
+                except RuntimeError:
+                    pass  # dialog deleted mid-test
+            # Cancellation cleanup must run even when the dialog is gone,
+            # or the next Test click would be mistaken for a stop click.
             if test_key in TEST_CANCELLATIONS:
                 del TEST_CANCELLATIONS[test_key]
-            self.update_item_labels()
         mw.taskman.run_on_main(_done)
 
     def _find_row_in(self, table, name):
@@ -3145,6 +3165,12 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                 if TEST_CANCELLATIONS.get(test_key):
                     break
                 def _update_testing(prov=provider, name=model):
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed mid-test
+                    except Exception:
+                        pass
                     table, row = self._find_row(prov, name)
                     if row >= 0:
                         table.item(row, 3).setText(f"(⏳ Testing...)")
@@ -3222,20 +3248,33 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                     global_statuses[(prov, name)] = st
                     global_tooltips = PERSISTENT_TEST_STATUSES.setdefault("global_fallback_tooltips", {})
                     global_tooltips[(prov, name)] = tt
-                    table, row = self._find_row(prov, name)
-                    if row >= 0:
-                        self._render_row(table, row, prov, name)
+                    try:
+                        table, row = self._find_row(prov, name)
+                        if row >= 0:
+                            self._render_row(table, row, prov, name)
+                    except RuntimeError:
+                        pass  # dialog/table deleted mid-test
                 mw.taskman.run_on_main(_update_result)
                 
             def _done():
-                self.list_test_btn.setText("Test")
-                self.restore_btn.setEnabled(True)
-                self.move_up_btn.setEnabled(True)
-                self.move_down_btn.setEnabled(True)
-                self.move_top_btn.setEnabled(True)
-                self.move_bottom_btn.setEnabled(True)
-                self.remove_btn.setEnabled(True)
-                self.add_btn.setEnabled(True)
+                try:
+                    from aqt.qt import sip as _sip
+                    deleted = _sip.isdeleted(self)
+                except Exception:
+                    deleted = False
+                if not deleted:
+                    try:
+                        self.list_test_btn.setText("Test")
+                        self.restore_btn.setEnabled(True)
+                        self.move_up_btn.setEnabled(True)
+                        self.move_down_btn.setEnabled(True)
+                        self.move_top_btn.setEnabled(True)
+                        self.move_bottom_btn.setEnabled(True)
+                        self.remove_btn.setEnabled(True)
+                        self.add_btn.setEnabled(True)
+                    except RuntimeError:
+                        pass  # dialog deleted mid-test
+                # Cancellation cleanup must run even when the dialog is gone.
                 if test_key in TEST_CANCELLATIONS:
                     del TEST_CANCELLATIONS[test_key]
             mw.taskman.run_on_main(_done)

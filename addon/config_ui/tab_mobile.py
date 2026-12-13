@@ -174,7 +174,22 @@ class MobileTabMixin:
                 field_name = m["flds"][0]["name"]
 
         QApplication.clipboard().setText(self._get_full_template_block(field_name))
-        QMessageBox.information(self, "AI-Hints", "Template script copied to clipboard!")
+        self.status_label.setStyleSheet("color: #28a745; font-weight: bold; font-size: 11px;")
+        self.status_label.setText("✅ Template script copied to clipboard!")
+        self._schedule_status_clear()
+
+    def _schedule_status_clear(self, delay_ms=8000):
+        # The 8s auto-clear must not touch the label if the dialog was
+        # closed in the meantime (deleted-widget RuntimeError).
+        lbl = self.status_label
+
+        def _clear(_lbl=lbl):
+            try:
+                _lbl.setText("")
+            except RuntimeError:
+                pass
+
+        QTimer.singleShot(delay_ms, _clear)
 
     def _run_when_collection_ready(self, action, waited_ms=0):
         """Run `action` once the collection is open again.
@@ -218,11 +233,9 @@ class MobileTabMixin:
         from ..mobile_sync import sync_mobile_script
         sync_error = sync_mobile_script()
         if sync_error:
-            QMessageBox.critical(
-                self,
-                "AI-Hints",
-                "Failed to sync script file to media folder.\n\n" + str(sync_error),
-            )
+            self.status_label.setStyleSheet("color: #dc3545; font-weight: bold; font-size: 11px;")
+            self.status_label.setText(
+                "❌ Failed to sync script file to media folder.\n\n" + str(sync_error))
             return
 
         # Update flag. Pass only the changed key: a full getConfig() snapshot can
@@ -295,7 +308,7 @@ class MobileTabMixin:
                 msg += f"\n⚠️ Skipped {len(errors)} note type(s) with pre-existing template errors:\n" + "\n".join(errors[:5])
             msg += "\n🔄 Triggering AnkiWeb Sync to apply changes to mobile..."
             self.status_label.setText(msg)
-            QTimer.singleShot(8000, lambda: self.status_label.setText(""))
+            self._schedule_status_clear()
 
             if count > 0 and hasattr(mw, "onSync"):
                 mw.onSync()
@@ -361,7 +374,7 @@ class MobileTabMixin:
             status_text += "!\n🔄 Triggering AnkiWeb Sync to apply changes to mobile..."
             
             self.status_label.setText(status_text)
-            QTimer.singleShot(8000, lambda: self.status_label.setText(""))
+            self._schedule_status_clear()
             
             # Always sync on remove to push both template changes and script deletion
             if hasattr(mw, "onSync"):

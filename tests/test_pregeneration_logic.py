@@ -199,6 +199,15 @@ class TestPregeneration(unittest.TestCase):
             # and it won't log "generation started"
             self.assertFalse(any("generation started" in str(args) for args in mock_logger.info.call_args_list))
 
+    def test_trigger_next_pregeneration_bad_count_config(self):
+        """A hand-edited pre_generate_count (null/string/inf) must not raise
+        out of _trigger_next_pregeneration into the card-show flow."""
+        for bad in (None, "x", float("inf"), -2):
+            self.config["pre_generate_count"] = bad
+            self.mock_mw.addonManager.getConfig.return_value = dict(self.config)
+            with patch('addon.reviewer_hooks.QTimer'):
+                _trigger_next_pregeneration(None)  # must not raise
+
     def test_trigger_next_pregeneration_logic(self):
         """Verify that _trigger_next_pregeneration peeks using get_queued_cards."""
         mock_next_card = MagicMock()

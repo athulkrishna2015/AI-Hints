@@ -196,6 +196,16 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         super().reject()
 
     def closeEvent(self, event):
+        # Stop periodic timers: the dialog is hidden (not deleted) on
+        # close, so a still-running log/batch/status timer would keep
+        # firing on an invisible dialog for the rest of the session.
+        for _timer_name in ("log_timer", "batch_timer", "status_timer"):
+            _timer = getattr(self, _timer_name, None)
+            if _timer is not None:
+                try:
+                    _timer.stop()
+                except Exception:
+                    pass
         event.accept()
 
     def set_selected_cards(self, card_ids):
@@ -918,8 +928,8 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                             info(f"❌ Test Failed for {provider.capitalize()}.\n\n"
                                  f"The provider returned an empty response. Check your API key, "
                                  f"model name, and account balance.")
-                mw.taskman.run_on_main(_done)
-                
+                mw.taskman.run_on_main(lambda: _safe_main(_done, self))
+
             except Exception as e:
                 err_msg = str(e)
                 st_text = "⏳ Timeout" if ("timed out" in err_msg.lower() or "timeout" in err_msg.lower()) else "❌ Failed"
@@ -937,7 +947,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                         _set_test_status(status_label, provider, st, tt, col, model_name)
                     else:
                         info(f"❌ Test Error ({provider.capitalize()}):\\n\\n{err_msg}")
-                mw.taskman.run_on_main(_fail)
+                mw.taskman.run_on_main(lambda: _safe_main(_fail, self))
 
         import threading
         threading.Thread(target=_run_test, daemon=True).start()
@@ -986,7 +996,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                         s.setText("⏳ Testing...")
                         s.setToolTip(f"Testing model: {c.currentText()}")
                         s.setStyleSheet("font-weight: bold; color: orange; margin-left: 5px;")
-                mw.taskman.run_on_main(_start)
+                mw.taskman.run_on_main(lambda _fn=_start: _safe_main(_fn, self))
                 
                 model_name = combobox.currentText().strip()
                 status = "✅ Success"
@@ -1046,7 +1056,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                         s.setText(st)
                         s.setToolTip(d)
                         s.setStyleSheet(f"font-weight: bold; color: {color}; margin-left: 5px;")
-                mw.taskman.run_on_main(_end)
+                mw.taskman.run_on_main(lambda _fn=_end: _safe_main(_fn, self))
                 
             def _done_all():
                 tooltip("Finished batch model testing.")
@@ -1151,7 +1161,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                             from ..ai_client import LAST_FETCH_ERROR
                             reason = LAST_FETCH_ERROR.get(provider) or "check connection / API key"
                             info(f"Could not fetch models for {provider.capitalize()}: {reason}.")
-                mw.taskman.run_on_main(_done)
+                mw.taskman.run_on_main(lambda: _safe_main(_done, self))
             except Exception as e:
                 logger.error(f"Fetch error: {e}")
                 err_msg = str(e)
@@ -1167,7 +1177,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                         fetch_btn.setText("Fetch")
                     if on_done_callback:
                         on_done_callback(provider)
-                mw.taskman.run_on_main(_enable)
+                mw.taskman.run_on_main(lambda: _safe_main(_enable, self))
                 
         threading.Thread(target=_runner, daemon=True).start()
 
@@ -1795,6 +1805,12 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 mw.reset()
                 if cancelled:
                     logger.info(f"AI-Hints: Unicode conversion CANCELLED by user. Processed {processed} notes, updated {changed['count']}.")
+                    _show_info_nonmodal(
+                        self, "AI-Hints",
+                        f"Conversion cancelled.\n\n"
+                        f"Processed {processed} notes; updated {changed['count']} before cancelling.",
+                    )
+                    return
                 logger.info(f"AI-Hints: Unicode conversion COMPLETED. Successfully updated and pretty-printed AI hints in {changed['count']} notes.")
                 _show_info_nonmodal(
                     self, "AI-Hints",
@@ -1882,6 +1898,13 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
 
             def _tag_done(cancelled, processed):
                 mw.reset()
+                if cancelled:
+                    logger.info(f"AI-Hints: Tagging CANCELLED by user. Tagged {tagged['count']} notes before cancelling.")
+                    _show_info_nonmodal(
+                        self, "Tagging Cancelled",
+                        f"Tagging cancelled. Tagged {tagged['count']} notes before cancelling.",
+                    )
+                    return
                 if tagged["count"]:
                     logger.info(f"AI-Hints: Tagged {tagged['count']} notes with '{hint_tag}'.")
                     _show_info_nonmodal(
@@ -1999,6 +2022,12 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 mw.reset()
                 if cancelled:
                     logger.info(f"AI-Hints: Naked JSON purge CANCELLED by user. Processed {processed} notes, cleaned {changed['count']}.")
+                    _show_info_nonmodal(
+                        self, "AI-Hints",
+                        f"Purge cancelled.\n\n"
+                        f"Processed {processed} notes; cleaned {changed['count']} before cancelling.",
+                    )
+                    return
                 logger.info(f"AI-Hints: Naked JSON purge COMPLETED. Successfully cleaned naked JSON blocks from {changed['count']} notes.")
                 _show_info_nonmodal(
                     self, "AI-Hints",
@@ -2051,7 +2080,16 @@ def on_config_dialog(parent=None, tab_index=None, card_ids=None, deck_name=None)
                  _config_dialog_instance.raise_()
                  _config_dialog_instance.activateWindow()
                  return
-        except (RuntimeError, AttributeError): 
+        except (RuntimeError, AttributeError):
+            _config_dialog_instance = None
+        else:
+            # Stale hidden instance (dialog closed but not deleted):
+            # dispose of it before replacing, or hidden dialogs and
+            # their timers accumulate under mw on every reopen.
+            try:
+                _config_dialog_instance.deleteLater()
+            except Exception:
+                pass
             _config_dialog_instance = None
 
     _config_dialog_instance = ConfigDialog(dialog_parent, card_ids=card_ids, deck_name=deck_name)
@@ -2061,7 +2099,7 @@ def on_config_dialog(parent=None, tab_index=None, card_ids=None, deck_name=None)
     if tab_index is not None:
         _config_dialog_instance.tabs.setCurrentIndex(tab_index)
         
-    QTimer.singleShot(50, _config_dialog_instance.show)
+    QTimer.singleShot(50, lambda _d=_config_dialog_instance: _safe_main(_d.show, _d))
 
 def _close_config_dialog_on_shutdown():
     global _config_dialog_instance
@@ -2206,6 +2244,7 @@ def _build_orphans_cleanup_dialog(parent, orphaned_hints, parser):
                     flags=re.DOTALL | re.IGNORECASE,
                 )
                 new_val = val
+                field_changed = False
                 matches = list(pattern.finditer(val))
                 for match in reversed(matches):
                     block_html = match.group(0)
@@ -2224,15 +2263,21 @@ def _build_orphans_cleanup_dialog(parent, orphaned_hints, parser):
                                 if parsed:
                                     new_payload = parser.serialize_json_payload(parsed)
                                     new_val = new_val[:match.start(1)] + new_payload + new_val[match.end(1):]
-                                    note_changed = True
+                                    field_changed = True
                                 else:
                                     new_val = new_val[:match.start()] + new_val[match.end():]
-                                    note_changed = True
+                                    field_changed = True
                     except Exception as e:
                         logger.error(f"Error cleaning orphaned hint block in note {note.id}: {e}")
+                if field_changed:
+                    # Write back to the field the block actually lives in.
+                    # (Previously the last-processed field's text was written
+                    # into fields[0], corrupting it when the block was
+                    # stored in a later field.)
+                    new_val = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', new_val, flags=re.IGNORECASE)
+                    note[f_name] = new_val.strip()
+                    note_changed = True
             if note_changed:
-                new_val = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', new_val, flags=re.IGNORECASE)
-                note[fields[0]] = new_val.strip()
                 mw.col.update_note(note)
                 cleaned_count += 1
 
@@ -2240,7 +2285,7 @@ def _build_orphans_cleanup_dialog(parent, orphaned_hints, parser):
         mw.reset()
         set_orphans_check_time(int(time.time()))
         logger.info(f"AI-Hints: Orphaned hints cleanup COMPLETED. Cleaned data in {cleaned_count} notes.")
-        QMessageBox.information(
+        _show_info_nonmodal(
             parent, "Cleanup Complete",
             f"🎉 Successfully cleaned up orphaned AI hints from {cleaned_count} notes!"
         )
@@ -2356,6 +2401,25 @@ def _live_widget(widget):
         return mw
 
 
+def _safe_main(fn, owner=None):
+    """Run a main-thread callback unless its owner dialog was deleted.
+
+    Background fetch/test workers deliver results via run_on_main long
+    after the user may have closed the config (or fallback) dialog;
+    touching the dead widgets raises RuntimeError. Callbacks that must
+    always run their cleanup (cancellation-flag pops) should not be
+    wrapped, or should do cleanup outside the wrapped section.
+    """
+    try:
+        if owner is not None:
+            from aqt.qt import sip as _sip
+            if _sip.isdeleted(owner):
+                return
+        fn()
+    except RuntimeError:
+        pass
+
+
 def _confirm_modeless(parent, title, text, on_proceed, on_cancel=None):
     """Show a Proceed/Cancel confirmation without blocking Anki.
 
@@ -2419,8 +2483,8 @@ def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",
                 prog.activateWindow()
             except Exception:
                 pass
-        QMessageBox.information(_live_widget(parent), "AI-Hints",
-                                  "An orphaned-hints scan is already running.")
+        _show_info_nonmodal(parent, "AI-Hints",
+                            "An orphaned-hints scan is already running.")
         return
 
     parser = CardParser()
@@ -2429,7 +2493,7 @@ def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",
     if total == 0:
         if only_modified and last_check > 0:
             set_orphans_check_time(int(time.time()))
-        QMessageBox.information(_live_widget(parent), "AI-Hints", empty_message)
+        _show_info_nonmodal(parent, "AI-Hints", empty_message)
         return
 
     # Modeless and parented to the main window (not the config dialog), so
@@ -2463,8 +2527,8 @@ def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",
         effective_parent = _live_widget(parent)
         if not orphaned_hints:
             set_orphans_check_time(int(time.time()))
-            QMessageBox.information(effective_parent, "Scan Complete",
-                                      "🎉 No orphaned hints found! Your collection is perfectly clean.")
+            _show_info_nonmodal(effective_parent, "Scan Complete",
+                                "🎉 No orphaned hints found! Your collection is perfectly clean.")
             return
         _build_orphans_cleanup_dialog(effective_parent, orphaned_hints, parser)
 
