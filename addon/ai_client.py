@@ -1,5 +1,6 @@
 import contextlib
 import json
+import math
 import time
 import os
 import re
@@ -491,9 +492,15 @@ _DEPRECATION_MARKER_KEYS = (
 
 def _variant_number(value, kind, minimum=None):
     """Return a sanitized number for a model variant, or None."""
+    if isinstance(value, bool):
+        return None
     try:
         num = kind(value)
     except (TypeError, ValueError):
+        return None
+    # float("nan"/"inf") parses cleanly but is never a usable value, and
+    # NaN would slip past the minimum check (all comparisons are False).
+    if isinstance(num, float) and not math.isfinite(num):
         return None
     if minimum is not None and num < minimum:
         return None
@@ -3075,7 +3082,14 @@ class AIClient:
             if "max_tokens" in variant:
                 legacy["maxOutputTokens"] = variant["max_tokens"]
             if "thinking_budget" in variant:
-                legacy.setdefault("thinkingConfig", {})["thinkingBudget"] = variant["thinking_budget"]
+                budget = variant["thinking_budget"]
+                cfg = legacy.setdefault("thinkingConfig", {})
+                cfg["thinkingBudget"] = budget
+                if budget == 0:
+                    # Budget 0 disables thinking; requesting thoughts at the
+                    # same time is contradictory (batch defaults set
+                    # includeThoughts before variants are applied).
+                    cfg.pop("includeThoughts", None)
             if variant.get("response_format") == "none":
                 legacy.pop("responseMimeType", None)
             return variant

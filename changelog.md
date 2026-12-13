@@ -2,6 +2,16 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.0.1 (2026-12-14)
+Post-10.0.0 audit fixes:
+
+- **Terminator/custom-browser cleaning:** cloze content that looks like JSON is no longer eaten, and container-wrapped hint blocks no longer leak a stray `</div>` (balanced div matching).
+- **Variant numbers:** `nan`/`inf` temperatures can no longer be saved into `meta.json` as invalid JSON tokens; negative temperatures and booleans are rejected at harvest and at apply time.
+- **Reviewer generation wedge fixed:** exceptions during generation setup (client creation, network/readiness checks, thread start) no longer leave a card permanently stuck as "already generating"; stale workers' failed scheduling can no longer retire a newer attempt's token.
+- **Native batch:** malformed poll payloads (non-dict `dest`/`error`, junk response items) clean up their job instead of wedging it in every poll; a variant `thinking_budget` of 0 no longer leaves `includeThoughts` set.
+- **Manage Keys dialog:** names/keys the plain text format can't express (colons, separators) now round-trip via JSON instead of silently corrupting the key.
+- **Fetch callbacks:** model-fetch completions no longer touch deleted widgets when the dialog is closed mid-fetch.
+
 ## 10.0.0 (2026-12-14)
 Major reliability + responsiveness release from a full area-by-area audit:
 

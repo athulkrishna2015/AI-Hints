@@ -353,6 +353,39 @@ class BatchScanHarnessTests(unittest.TestCase):
         self.assertFalse(fake.pre_generate_count_spin._enabled)
 
 
+    def test_manage_keys_string_roundtrip(self):
+        """ManageKeysDialog serialization must round-trip through
+        _parse_all_keys without corrupting names/keys the plain text
+        format cannot express (JSON fallback); plain format preserved
+        for ordinary entries."""
+        from addon.ai_client import AIClient as _AC
+        from addon.config_ui.widgets import ManageKeysDialog
+
+        def roundtrip(raw):
+            parent = QWidget()
+            dlg = ManageKeysDialog("openai", parent, raw)
+            out = dlg.get_keys_string()
+            dlg.deleteLater()
+            parent.deleteLater()
+            return _AC({})._parse_all_keys("openai", out), out
+
+        parsed, out = roundtrip("primary:k1, disabled:key2")
+        self.assertEqual(out, "primary:k1, disabled:key2")
+        self.assertEqual(parsed, [
+            {"key": "k1", "name": "primary", "enabled": True},
+            {"key": "key2", "name": "", "enabled": False},
+        ])
+
+        parsed, out = roundtrip('{"key":"k","name":"x:y"}')
+        self.assertTrue(out.startswith("["), out)
+        self.assertEqual(parsed, [{"key": "k", "name": "x:y", "enabled": True}])
+
+        parsed, _out = roundtrip('[{"key":"a,b;c","name":"n,1","enabled":false}]')
+        self.assertEqual(parsed, [{"key": "a,b;c", "name": "n,1", "enabled": False}])
+
+        parsed, _out = roundtrip('[{"key":"a:b","enabled":true}]')
+        self.assertEqual(parsed, [{"key": "a:b", "name": "", "enabled": True}])
+
     def test_widget_skip_codes_coercion(self):
         from addon.config_ui.widgets import CustomProviderDialog
 

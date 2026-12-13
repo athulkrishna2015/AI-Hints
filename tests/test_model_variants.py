@@ -109,6 +109,21 @@ class TestModelVariants(unittest.TestCase):
         self.assertEqual(data["thinking"], {"type": "enabled", "budget_tokens": 2048})
 
     def test_anthropic_thinking_skipped_when_budget_too_large(self):
+        # Budget at/over the 16384 cap cannot fit under max_tokens even
+        # after raising, so thinking is skipped (the only skip case).
+        client = self._client("anthropic", "claude-sonnet-4-6", {
+            "max_tokens": 1024, "thinking_budget": 20000,
+        })
+        response = {"content": [{"type": "text", "text": json.dumps(
+            {"hints": ["h"], "options": ["o"]})}]}
+        captured, fake = self._capture(response)
+        with patch.object(AIClient, "_timed_post", side_effect=fake):
+            client._call_anthropic("sys", "card")
+        self.assertNotIn("thinking", captured["data"])
+
+    def test_anthropic_thinking_budget_raises_max_tokens(self):
+        # Budget > max_tokens (but under the cap): max_tokens is raised to
+        # budget + headroom instead of silently dropping thinking.
         client = self._client("anthropic", "claude-sonnet-4-6", {
             "max_tokens": 1024, "thinking_budget": 2048,
         })
@@ -117,7 +132,9 @@ class TestModelVariants(unittest.TestCase):
         captured, fake = self._capture(response)
         with patch.object(AIClient, "_timed_post", side_effect=fake):
             client._call_anthropic("sys", "card")
-        self.assertNotIn("thinking", captured["data"])
+        self.assertEqual(captured["data"]["max_tokens"], 3072)
+        self.assertEqual(captured["data"]["thinking"],
+                         {"type": "enabled", "budget_tokens": 2048})
 
     def test_zero_thinking_budget_maps_to_lowest_level(self):
         result = {"steps": [{"type": "model_output", "content": [
@@ -186,6 +203,23 @@ class TestModelVariants(unittest.TestCase):
         inner = captured["data"]["batch"]["input_config"]["requests"]["requests"][0]["request"]
         self.assertEqual(inner["generationConfig"]["temperature"], 0.4)
         self.assertEqual(inner["generationConfig"]["maxOutputTokens"], 700)
+
+    def test_gemini_batch_zero_thinking_budget_drops_include_thoughts(self):
+        # Batch defaults set includeThoughts=True; a variant budget of 0
+        # disables thinking, so the contradictory flag must be removed.
+        client = self._client("gemini", "gemini-2.5-flash", {
+            "thinking_budget": 0,
+        })
+        captured, fake = self._capture({"name": "batches/test"})
+        with patch.object(AIClient, "_timed_post", side_effect=fake):
+            client.submit_gemini_batch([
+                {"key": "1", "system_prompt": "sys", "user_prompt": "card"}
+            ])
+
+        inner = captured["data"]["batch"]["input_config"]["requests"]["requests"][0]["request"]
+        cfg = inner["generationConfig"]["thinkingConfig"]
+        self.assertEqual(cfg["thinkingBudget"], 0)
+        self.assertNotIn("includeThoughts", cfg)
 
 
 if __name__ == "__main__":

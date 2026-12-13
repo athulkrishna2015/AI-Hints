@@ -5,6 +5,8 @@ for the enumerated ones) so dialogs with thousands of rows stay fast. Values
 are mirrored into a dict keyed by "provider|model"; the dict is authoritative
 and is harvested back from the items before every structural operation.
 """
+import math
+
 from aqt.qt import *
 
 HEADERS = ["Temp", "Max tokens", "Reasoning effort", "Thinking budget", "Response format", "Cache"]
@@ -18,7 +20,12 @@ def collect_variant_values(temp, max_tokens, effort, thinking_budget, fmt, cache
     """Turn the six displayed cell values into a non-default override dict."""
     values = {}
     try:
-        values["temperature"] = float(str(temp).strip())
+        t = float(str(temp).strip())
+        # float("nan"/"inf") parses but would serialize as invalid JSON
+        # tokens (NaN/Infinity) in meta.json; negative temps are rejected
+        # by every provider. Only finite, non-negative values are kept.
+        if math.isfinite(t) and t >= 0:
+            values["temperature"] = t
     except (TypeError, ValueError):
         pass
     try:

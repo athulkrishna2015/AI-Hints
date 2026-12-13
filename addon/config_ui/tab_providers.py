@@ -1193,6 +1193,12 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                     return
                     
                 def _update_ui():
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed mid-fetch
+                    except Exception:
+                        pass
                     if models:
                         models_clean = sorted(list(set(models)))
                         existing = [t.item(j, 0).data(Qt.ItemDataRole.UserRole)
@@ -1243,6 +1249,12 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                 if fetch_key in FETCH_CANCELLATIONS:
                     del FETCH_CANCELLATIONS[fetch_key]
                 def _enable():
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed mid-fetch
+                    except Exception:
+                        pass
                     self.list_fetch_btn.setText("Fetch All")
                     self.list_test_btn.setEnabled(True)
                     self.restore_btn.setEnabled(True)
@@ -3007,6 +3019,12 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                         
                     if models:
                         def _update_ui(p=provider, ms=models):
+                            try:
+                                from aqt.qt import sip as _sip
+                                if _sip.isdeleted(self):
+                                    return  # dialog closed mid-fetch
+                            except Exception:
+                                pass
                             existing = [self._row_pair(t, j) for t in self._tables() for j in range(t.rowCount())]
                             existing_set = set(existing)
 
@@ -3052,6 +3070,12 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                 if fetch_key in FETCH_CANCELLATIONS:
                     del FETCH_CANCELLATIONS[fetch_key]
                 def _enable():
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed mid-fetch
+                    except Exception:
+                        pass
                     self.list_fetch_btn.setText("Fetch All")
                     self.list_test_btn.setEnabled(True)
                     self.restore_btn.setEnabled(True)

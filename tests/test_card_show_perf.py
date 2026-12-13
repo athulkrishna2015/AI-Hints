@@ -175,6 +175,16 @@ class TestScheduleGenerationDone(unittest.TestCase):
         self.assertNotIn(4242, reviewer_hooks._generating_card_ids)
         self.assertNotIn(4242, reviewer_hooks._generation_tokens)
 
+    def test_schedule_failure_stale_token_preserves_newer_attempt(self):
+        # A superseded worker whose main-thread scheduling fails must not
+        # retire the newer attempt's token/generating flag.
+        reviewer_hooks._generating_card_ids.add(4242)
+        reviewer_hooks._generation_tokens[4242] = 9  # newer attempt owns the card
+        reviewer_hooks.mw.taskman.run_on_main.side_effect = RuntimeError("no loop")
+        reviewer_hooks._schedule_generation_done(4242, lambda r: None, {"hints": []}, token=7)
+        self.assertIn(4242, reviewer_hooks._generating_card_ids)
+        self.assertEqual(reviewer_hooks._generation_tokens[4242], 9)
+
     def test_schedule_success_delivers_result(self):
         captured = []
         reviewer_hooks.mw.taskman.run_on_main.side_effect = lambda fn: captured.append(fn)

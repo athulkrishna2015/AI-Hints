@@ -676,10 +676,19 @@ class BatchManager:
                         logger.info(f"AI-Hints Batch {job_name} has succeeded! Loading data...")
                         self._process_completed_batch(job_name, status)
                     elif state in ("JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"):
-                        err = (status.get("error") or {}).get("message", "Unknown error")
+                        # The error field is normally an object, but guard the
+                        # shape: a non-dict error raising here would skip the
+                        # unregister below and wedge the job in every poll.
+                        err_obj = status.get("error")
+                        if isinstance(err_obj, dict):
+                            err = err_obj.get("message", "Unknown error")
+                        else:
+                            err = str(err_obj) if err_obj else "Unknown error"
                         logger.error(f"AI-Hints Batch {job_name} ended with failure: {state}. Detail: {err}")
                         mw.taskman.run_on_main(lambda j=job_name, st=state: tooltip(f"AI-Hints Batch Job {j} {st.replace('JOB_STATE_', '')}"))
                         del self.jobs[job_name]
+                        if not self.jobs and self.timer:
+                            self.timer.stop()
                         mw.taskman.run_on_main(self.save_state)
                 except Exception as e:
                     if "404" in str(e):
@@ -695,11 +704,17 @@ class BatchManager:
             self._polling_lock.release()
 
     def _process_completed_batch(self, job_name: str, full_payload: Dict):
-        # Dest contains results array
+        # Dest contains results array. Guard shapes: a non-dict dest or
+        # non-list responses raising here would skip job cleanup in the
+        # caller and leave the job re-polled (and re-failing) forever.
         dest = (full_payload or {}).get("dest") or {}
+        if not isinstance(dest, dict):
+            dest = {}
         # In REST API, field is inlinedResponses (or nested depending on raw map)
         # The web search confirm it's inlinedResponses. Let's be robust to case
         raw_responses = dest.get("inlinedResponses") or dest.get("inlined_responses", [])
+        if not isinstance(raw_responses, list):
+            raw_responses = []
 
         if not raw_responses:
             # Succeeded with no payload: clean the job up through the same
@@ -723,7 +738,11 @@ class BatchManager:
         )
         
         for item in raw_responses:
+            if not isinstance(item, dict):
+                continue
             metadata = item.get("metadata") or {}
+            if not isinstance(metadata, dict):
+                metadata = {}
             key = metadata.get("key")
             if not key:
                 continue

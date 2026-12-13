@@ -9,6 +9,45 @@ _AI_HINTS_BLOCK_RE = re.compile(
 )
 _JSON_DECODER = json.JSONDecoder()
 
+# Balanced block stripping: a non-greedy `.*?</div>` stops at the FIRST close
+# tag, which leaks the outer `</div>` when a container div wraps the json div
+# (or when hint HTML contains literal divs). Walk div tokens with a depth
+# counter from the ai-hints opening tag to its matching close instead.
+_AI_HINTS_OPEN_RE = re.compile(
+    r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>',
+    flags=re.IGNORECASE,
+)
+_AI_HINTS_TOKEN_RE = re.compile(r'<div\b[^>]*(?<!/)>|</div\s*>', flags=re.IGNORECASE)
+_AI_HINTS_SEP_RE = re.compile(r'(?:[\s\n\r]|<div>\s*</div>|<br\s*/?>|&nbsp;)*', flags=re.IGNORECASE)
+_AI_HINTS_SEP_TAIL_RE = re.compile(r'(?:[\s\n\r]|<div>\s*</div>|<br\s*/?>|&nbsp;)*\Z', flags=re.IGNORECASE)
+
+
+def _strip_ai_hints_blocks(text: str) -> str:
+    result = ""
+    pos = 0
+    while True:
+        m = _AI_HINTS_OPEN_RE.search(text, pos)
+        if m is None:
+            result += text[pos:]
+            break
+        depth = 1
+        end = None
+        for tm in _AI_HINTS_TOKEN_RE.finditer(text, m.end()):
+            if tm.group(0)[1] == "/":
+                depth -= 1
+                if depth == 0:
+                    end = tm.end()
+                    break
+            else:
+                depth += 1
+        if end is None:
+            # Unbalanced markup: leave the remainder untouched.
+            result += text[pos:]
+            break
+        result = _AI_HINTS_SEP_TAIL_RE.sub("", result + text[pos:m.start()])
+        pos = _AI_HINTS_SEP_RE.match(text, end).end()
+    return result
+
 
 def _is_ai_hints_dict(obj) -> bool:
     if not isinstance(obj, dict):
@@ -29,7 +68,7 @@ def clean_ai_hints_from_text(text: str) -> str:
     if "hints" not in lowered and "options" not in lowered:
         return text.strip()
 
-    cleaned = _AI_HINTS_BLOCK_RE.sub("", text)
+    cleaned = _strip_ai_hints_blocks(text)
 
     # Strip plain/tag-stripped JSON payloads that get saved in sfld (Sort Field)
     idx = 0
@@ -37,10 +76,13 @@ def clean_ai_hints_from_text(text: str) -> str:
         start_idx = cleaned.find("{", idx)
         if start_idx == -1:
             break
-        
-        # Fast path: skip cloze deletions (which start with "{{")
+
+        # Skip whole cloze deletions: their content is user text and may
+        # legitimately contain JSON-looking braces (e.g. an answer that is
+        # literally '{"hints": [...]}'); only payloads OUTSIDE clozes strip.
         if cleaned.startswith("{{", start_idx):
-            idx = start_idx + 2
+            close_idx = cleaned.find("}}", start_idx + 2)
+            idx = close_idx + 2 if close_idx != -1 else start_idx + 2
             continue
 
         try:

@@ -80,19 +80,22 @@ def _generation_is_current(card_id, token):
     return _generation_tokens.get(card_id) == token
 
 
-def _schedule_generation_done(card_id, on_done, result):
+def _schedule_generation_done(card_id, on_done, result, token=None):
     """Deliver a finished generation to the main thread.
 
     If scheduling itself fails (e.g. profile closing), clear the
     generating/token state here — otherwise the card stays in
     _generating_card_ids forever and every later generation attempt
-    for it early-returns as "already generating".
+    for it early-returns as "already generating". When a token is given,
+    only clear state if it still belongs to this attempt: a stale
+    worker's failed scheduling must not retire a newer attempt's token.
     """
     try:
         mw.taskman.run_on_main(lambda: on_done(result))
     except Exception:
-        _generating_card_ids.discard(card_id)
-        _generation_tokens.pop(card_id, None)
+        if token is None or _generation_tokens.get(card_id) == token:
+            _generating_card_ids.discard(card_id)
+            _generation_tokens.pop(card_id, None)
 
 
 def _pregen_data_matches_card(card, data, parser):
@@ -3237,6 +3240,14 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
     # must not allow it to write over the newer attempt's result.
     generation_token = _next_generation_token(card_id)
     _generating_card_ids.add(card_id)
+
+    def _abort_attempt():
+        # Retire this attempt's ownership (only if still current). Used by
+        # every early-exit below so a failed setup can never wedge the card
+        # in _generating_card_ids with no worker left to clear it.
+        _generating_card_ids.discard(card_id)
+        if _generation_tokens.get(card_id) == generation_token:
+            _generation_tokens.pop(card_id, None)
     # Past the offline gate: this attempt owns the card now, so a reconnect
     # must not fire a duplicate generation for it.
     if _network_paused_card == card_id:
@@ -3248,7 +3259,14 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
     
     provider = override_provider or config.get("ai_provider", "openai")
 
-    client = AIClient(config, is_pregen=is_pregen)
+    try:
+        client = AIClient(config, is_pregen=is_pregen)
+    except Exception as e:
+        logger.error(f"AI-Hints: failed to create AI client for card {card_id}: {e}")
+        _abort_attempt()
+        if web:
+            _set_frontend_generating(web, False, card_id, is_pregen)
+        return
     if web:
         # Surface linger waits on this card's own animation slot: while the
         # fallback walk blocks on a higher-priority lingering retry, the button
@@ -3270,7 +3288,11 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
             except Exception:
                 pass
         client.status_cb = _linger_status_cb
-    if "unittest" not in sys.modules and not client.is_network_available():
+    try:
+        _offline = "unittest" not in sys.modules and not client.is_network_available()
+    except Exception:
+        _offline = False
+    if _offline:
         if not is_pregen:
             logger.info(f"AI-Hints: Network offline, generation paused for card {card_id}.")
             tooltip("AI-Hints: Network offline. Generation will resume when connectivity returns.")
@@ -3278,15 +3300,19 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
             logger.info(f"AI-Hints: Network offline, pre-generation paused for card {card_id}.")
         if web:
             _set_frontend_generating(web, False, card_id, is_pregen, "Offline", "Network offline")
-        _generating_card_ids.discard(card_id)
+        _abort_attempt()
         # Only a foreground/auto attempt is worth resuming; a paused pre-generation
         # is picked up by the normal chain on reconnect anyway.
         if not is_pregen:
             _network_paused_card = card_id
         return
 
-    if override_provider and not client.has_ready_provider(override_provider):
-        _generating_card_ids.discard(card_id)
+    try:
+        _override_ready = client.has_ready_provider(override_provider) if override_provider else True
+    except Exception:
+        _override_ready = False
+    if override_provider and not _override_ready:
+        _abort_attempt()
         if not is_pregen:
             is_custom = override_provider in (config.get("custom_providers") or {})
             show_api_error_dialog(override_provider, is_custom=is_custom)
@@ -3294,8 +3320,12 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
             _set_frontend_generating(web, False)
         return
 
-    if not client.has_any_ready_provider():
-        _generating_card_ids.discard(card_id)
+    try:
+        _any_ready = client.has_any_ready_provider()
+    except Exception:
+        _any_ready = False
+    if not _any_ready:
+        _abort_attempt()
         if not is_pregen:
             is_custom = provider in (config.get("custom_providers") or {})
             show_api_error_dialog(provider if provider else None, is_custom=is_custom)
@@ -3458,7 +3488,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
         import urllib.error
         try:
             res = client.generate_options(front, back, override_provider=override_provider, only_this_provider=bool(override_provider), override_model=override_model)
-            _schedule_generation_done(card_id, on_done, res)
+            _schedule_generation_done(card_id, on_done, res, token=generation_token)
         except Exception as e:
             logger.error(f"AI-Hints generation error: {e}")
             
@@ -3474,9 +3504,15 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
                 "_ai_error_type": "Offline" if is_network else "Failed",
                 "_ai_error_msg": str(e)
             }
-            _schedule_generation_done(card_id, on_done, payload)
+            _schedule_generation_done(card_id, on_done, payload, token=generation_token)
 
-    threading.Thread(target=run_async, daemon=True).start()
+    try:
+        threading.Thread(target=run_async, daemon=True).start()
+    except Exception as e:
+        logger.error(f"AI-Hints: failed to start generation thread for card {card_id}: {e}")
+        _abort_attempt()
+        if web:
+            _set_frontend_generating(web, False, card_id, is_pregen)
 
 def _card_is_skipped(card):
     """True when this card's block is deliberately marked skipped (`_skipped`)."""

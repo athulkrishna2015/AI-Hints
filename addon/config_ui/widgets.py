@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import time
 from aqt import mw
 from aqt.qt import *
@@ -254,6 +255,12 @@ class CustomProviderDialog(QDialog):
         # running them here froze the whole config dialog.
         def _done(models, err):
             try:
+                from aqt.qt import sip as _sip
+                if _sip.isdeleted(self):
+                    return  # dialog closed while the fetch was in flight
+            except Exception:
+                pass
+            try:
                 if err is not None:
                     info(f"Fetch failed: {err}")
                 elif models:
@@ -270,7 +277,10 @@ class CustomProviderDialog(QDialog):
                     reason = LAST_FETCH_ERROR.get(provider_name) or "check the models URL and API key"
                     info(f"No models found. {reason}")
             finally:
-                self.fetch_btn.setEnabled(True)
+                try:
+                    self.fetch_btn.setEnabled(True)
+                except RuntimeError:
+                    pass  # dialog deleted mid-fetch
 
         def _runner():
             models, err = None, None
@@ -455,6 +465,12 @@ class CustomProviderDialog(QDialog):
                     models = None
 
                 def _done():
+                    try:
+                        from aqt.qt import sip as _sip
+                        if _sip.isdeleted(self):
+                            return  # dialog closed while the fetch was in flight
+                    except Exception:
+                        pass
                     if models:
                         self.model_edit.setText(sorted(models)[0])
                     _finish_accept()
@@ -1009,23 +1025,49 @@ class ManageKeysDialog(QDialog):
         self._move(1)
 
     def get_keys_string(self) -> str:
-        entries = []
+        rows = []
         for row in range(self.table.rowCount()):
             enabled_item = self.table.item(row, 0)
             name_item = self.table.item(row, 1)
             key_item = self.table.item(row, 2)
-            
+
             enabled = enabled_item.checkState() == Qt.CheckState.Checked if enabled_item else True
             name = name_item.text().strip() if name_item else ""
             key = key_item.text().strip() if key_item else ""
-            
+
             if not key:
                 continue
-                
-            prefix = "" if enabled else "disabled:"
-            if name:
-                entries.append(f"{prefix}{name}:{key}")
-            else:
-                entries.append(f"{prefix}{key}")
-                
-        return ", ".join(entries)
+            rows.append((name, key, enabled))
+
+        def _plain_safe(name, key):
+            # The plain format splits entries on , ; and newlines, splits
+            # name/key on the first colon, treats a trailing "(name)"/"[name]"
+            # as the name, and reads a leading disabled: marker. Entries
+            # that would mis-parse under those rules (e.g. a name containing
+            # ":", or a key ending in "(x)") must not be serialized plain —
+            # doing so silently corrupts the key on the next parse.
+            if any(ch in key for ch in ",;\n\r"):
+                return False
+            if any(ch in name for ch in ":,;\n\r"):
+                return False
+            if name.lower().startswith(("disabled:", "[disabled]")):
+                return False
+            if not name and (":" in key or key.lower().startswith(("disabled:", "[disabled]"))):
+                return False
+            if re.search(r'\s*\([^()]*\)\s*$', key) or re.search(r'\s*\[[^\[\]]*\]\s*$', key):
+                return False
+            return True
+
+        if all(_plain_safe(name, key) for name, key, _ in rows):
+            entries = []
+            for name, key, enabled in rows:
+                prefix = "" if enabled else "disabled:"
+                entries.append(f"{prefix}{name}:{key}" if name else f"{prefix}{key}")
+            return ", ".join(entries)
+
+        # JSON list format is accepted by _parse_all_keys and round-trips
+        # arbitrary names/keys exactly.
+        return json.dumps(
+            [{"name": name, "key": key, "enabled": enabled} for name, key, enabled in rows],
+            ensure_ascii=False,
+        )

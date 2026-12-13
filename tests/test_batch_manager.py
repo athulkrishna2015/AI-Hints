@@ -667,6 +667,48 @@ class TestBatchManager(unittest.TestCase):
         manager._background_poll()
         self.assertNotIn("job_bad", manager.jobs)
 
+    @patch('addon.batch_manager.AIClient')
+    def test_failed_batch_with_string_error_is_cleaned_up(self, mock_aiclient_class):
+        # A non-dict error field must not raise before the unregister,
+        # or the dead job would be re-polled forever.
+        manager = BatchManager()
+        manager.jobs = {"job_strerr": {"card_ids": [1]}}
+        manager.timer = MagicMock()
+        mock_client = MagicMock()
+        mock_client.get_gemini_batch_status.return_value = {
+            "state": "JOB_STATE_FAILED", "error": "boom"}
+        mock_aiclient_class.return_value = mock_client
+        manager._background_poll()
+        self.assertNotIn("job_strerr", manager.jobs)
+        self.assertTrue(manager.timer.stop.called)
+
+    @patch('addon.batch_manager.AIClient')
+    def test_succeeded_batch_with_malformed_dest_is_cleaned_up(self, mock_aiclient_class):
+        # Non-dict dest / non-list responses / non-dict items: treat as an
+        # empty success and unregister instead of wedging the job.
+        from addon import batch_manager as bm_mod
+        for payload in (
+            {"state": "JOB_STATE_SUCCEEDED", "dest": "weird"},
+            {"state": "JOB_STATE_SUCCEEDED", "dest": {"inlinedResponses": "weird"}},
+            {"state": "JOB_STATE_SUCCEEDED", "dest": {"inlinedResponses": ["junk", 42, None]}},
+        ):
+            manager = BatchManager()
+            manager.jobs = {"job_malformed": {"card_ids": [1]}}
+            manager.timer = MagicMock()
+            mock_client = MagicMock()
+            mock_client.get_gemini_batch_status.return_value = payload
+            mock_aiclient_class.return_value = mock_client
+            captured = []
+            orig_run = bm_mod.mw.taskman.run_on_main
+            bm_mod.mw.taskman.run_on_main = lambda fn: captured.append(fn)
+            try:
+                manager._background_poll()
+                for fn in captured:
+                    fn()
+            finally:
+                bm_mod.mw.taskman.run_on_main = orig_run
+            self.assertNotIn("job_malformed", manager.jobs, payload)
+
     @patch('addon.batch_manager.QTimer')
     def test_batch_timer_is_reused_not_recreated(self, mock_qtimer_class):
         manager = BatchManager()

@@ -366,6 +366,16 @@ class TestTransientProviderOutageConfig(unittest.TestCase):
         client2._generation_skipped_providers.clear()
         self.assertFalse(client2._skip_transient_provider_error("openai", 429))
 
+    def test_variant_number_rejects_non_finite_and_bool(self):
+        from addon.ai_client import _variant_number
+        self.assertIsNone(_variant_number("nan", float))
+        self.assertIsNone(_variant_number("inf", float))
+        self.assertIsNone(_variant_number(float("-inf"), float))
+        self.assertIsNone(_variant_number(True, float))
+        self.assertIsNone(_variant_number(True, int, 1))
+        self.assertEqual(_variant_number("0.7", float), 0.7)
+        self.assertEqual(_variant_number(4096, int, 1), 4096)
+
     def test_flag_off_never_skips(self):
         client = self._client()
         client._skip_provider_on_transient_outage = False

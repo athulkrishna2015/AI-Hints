@@ -230,6 +230,16 @@ class VariantValueTests(unittest.TestCase):
     def test_invalid_numbers_are_dropped(self):
         self.assertEqual(collect_variant_values("abc", "-5", "x", "-1", "bad", "Yes"), {})
 
+    def test_non_finite_and_negative_temperature_dropped(self):
+        # float() parses "nan"/"inf", but those serialize as invalid JSON
+        # tokens (NaN/Infinity) in meta.json and providers reject them.
+        for bad in ("nan", "NaN", "inf", "-inf", "-0.5"):
+            self.assertEqual(
+                collect_variant_values(bad, "", "auto", "", "auto", "Yes"), {}, bad)
+        self.assertEqual(
+            collect_variant_values("0", "", "auto", "", "auto", "Yes"),
+            {"temperature": 0.0})
+
 
 class DialogVariantColumnTests(unittest.TestCase):
     @classmethod

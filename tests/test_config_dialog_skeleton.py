@@ -351,6 +351,18 @@ class OrphanScanNonBlockingTests(unittest.TestCase):
         self.assertIn("write_pretty_config_preserve_keys", source)
         self.assertNotIn("mw.addonManager.writeConfig", source)
 
+    def test_fetch_callbacks_guard_deleted_dialogs(self):
+        # Background fetch completions run on the main thread and touch
+        # widgets; if the dialog was closed mid-fetch those widgets are
+        # deleted and touching them raises RuntimeError. Every fetch
+        # completion callback must bail out via sip.isdeleted first.
+        for rel, minimum in (("widgets.py", 2), ("tab_providers.py", 4)):
+            path = os.path.join(PROJECT_ROOT, "addon", "config_ui", rel)
+            with open(path, encoding="utf-8") as fh:
+                source = fh.read()
+            self.assertGreaterEqual(
+                source.count("_sip.isdeleted(self)"), minimum, rel)
+
     def test_custom_provider_accept_fetch_is_background(self):
         path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "widgets.py")
         with open(path, encoding="utf-8") as fh:

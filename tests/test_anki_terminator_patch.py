@@ -73,6 +73,42 @@ class TestAnkiTerminatorPatch(unittest.TestCase):
         cloze_only = '{{c1::കരിം}} + {{c1::പുലി}} എന്ന് ചേർത്തെഴുതുമ്പോൾ ലഭിക്കുന്ന പദമാണ് കരിമ്പുലി'
         self.assertEqual(clean_ai_hints_from_text(cloze_only), cloze_only)
 
+    def test_clean_container_wrapped_block_no_leaked_close(self):
+        # Container wrapping the json div: balanced matching must consume
+        # both close tags, not leak the outer </div>.
+        wrapped = (
+            'Q<div class="ai-hints-container">'
+            '<div class="ai-hints-json" style="display:none">'
+            '{"hints": ["h1"], "options": ["A"]}</div></div>tail'
+        )
+        self.assertEqual(clean_ai_hints_from_text(wrapped), "Qtail")
+
+        # Literal nested divs inside the block content.
+        nested = (
+            'Q<div class="ai-hints-container"><div>hint <div>deep</div></div></div>tail'
+        )
+        self.assertEqual(clean_ai_hints_from_text(nested), "Qtail")
+
+        # Unbalanced markup: the block stripper bails (no swallowed text),
+        # then the raw-payload scan still removes the JSON payload itself.
+        unbalanced = 'Q<div class="ai-hints-json">{"hints": []}tail'
+        out = clean_ai_hints_from_text(unbalanced)
+        self.assertNotIn('{"hints": []}', out)
+        self.assertIn("tail", out)
+
+    def test_clean_cloze_containing_json_text_preserved(self):
+        # User content: a cloze whose answer is literally JSON-looking text
+        # must not be eaten by the tag-stripped payload scan.
+        cloze_json = 'Answer is {{c1::{"hints": ["x"]}}} today'
+        self.assertEqual(clean_ai_hints_from_text(cloze_json), cloze_json)
+
+        # A real stripped payload AFTER a cloze still strips.
+        mixed = (
+            '{{c1::word}} definition {\n  "c1": {\n'
+            '    "hints": ["H"], "options": ["O"]\n  }\n}'
+        )
+        self.assertEqual(clean_ai_hints_from_text(mixed), "{{c1::word}} definition")
+
     def test_clean_note_proxy_getitem(self):
         note = FakeNote({
             "Front": "What is alpha?<br><div class=\"ai-hints-json\" style=\"display:none\">payload</div>",
