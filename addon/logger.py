@@ -108,7 +108,11 @@ def rebind_file_logging():
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
     except Exception:
         pass
-    handler = _build_file_handler(log_file)
+    try:
+        handler = _build_file_handler(log_file)
+    except Exception as e:
+        logger.error(f"AI-Hints: could not attach file log handler at {log_file}: {e}")
+        return log_file
     logger.addHandler(handler)
 
     # Force a rotation on startup so each Anki session starts with a fresh ai_hints.log
@@ -159,15 +163,40 @@ def clear_log_file():
     try:
         logger.addHandler(_build_file_handler(base))
     except Exception:
-        pass
+        # Never leave the logger handler-less (all session logging lost):
+        # recreate the data dir and retry once before giving up.
+        try:
+            os.makedirs(os.path.dirname(base), exist_ok=True)
+            logger.addHandler(_build_file_handler(base))
+        except Exception:
+            pass
     logger.info("New session started. Log cleared." if removed else "New session started. Log rotated.")
 
 
 def info(msg, parent=None):
-    from aqt.utils import showInfo
-
     logger.info(f"Notification: {msg}")
-    showInfo(msg, parent=parent)
+    # Non-blocking notification: aqt's showInfo is modal and froze Anki
+    # behind every informational popup. Widgets may only be created on
+    # the main thread; background callers log only (their user-facing
+    # completions are marshalled via taskman at the call site).
+    if threading.current_thread() is not threading.main_thread():
+        return
+    try:
+        from aqt import mw
+        from aqt.qt import QMessageBox, Qt
+        box = QMessageBox(mw)
+        box.setWindowTitle("AI-Hints")
+        box.setText(msg)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setModal(False)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        box.show()
+    except Exception:
+        try:
+            from aqt.utils import showInfo
+            showInfo(msg, parent=parent)
+        except Exception:
+            pass
 
 
 def tooltip(msg, period=3000):

@@ -183,8 +183,12 @@ class GeneralTabMixin:
             self.pre_generate_next_cb.setEnabled(enabled)
             self.pre_generate_count_spin.setEnabled(enabled and self.pre_generate_next_cb.isChecked())
             self.pregen_direct_save_cb.setEnabled(enabled and self.pre_generate_next_cb.isChecked())
-            if not enabled:
-                self.pre_generate_next_cb.setChecked(False)
+            # NOTE: deliberately do NOT uncheck pre_generate_next_cb when the
+            # master switch turns off — that destroyed the user's saved
+            # preference (re-enabling Auto-Generate never restored it, and
+            # saving while off persisted the loss). The pregen trigger
+            # already gates on auto_generate_new, so a checked-but-disabled
+            # box is inert and its preference survives.
 
         self.pre_generate_next_cb.toggled.connect(
             lambda checked: self.pregen_direct_save_cb.setEnabled(

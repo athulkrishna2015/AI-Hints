@@ -123,5 +123,28 @@ class TestShortcuts(unittest.TestCase):
             bare_hints()
             trigger.assert_not_called()
 
+    def test_option_shortcut_not_rewrapped_on_repeat_state_change(self):
+        calls = []
+        def orig():
+            calls.append(1)
+        lst = [("1", orig), ("2", orig)]
+        self.mock_config["shortcuts"]["select-options-keys"] = "1-2"
+        import addon.reviewer_hooks as hooks
+        hooks.mw.addonManager.getConfig.return_value = self.mock_config
+
+        on_state_shortcuts_will_change("review", lst)
+        first_wrapper = dict(lst)["1"]
+        self.assertIsNot(first_wrapper, orig)
+
+        # Re-entering review with the same list must not wrap again.
+        on_state_shortcuts_will_change("review", lst)
+        self.assertIs(dict(lst)["1"], first_wrapper)
+
+        # Answer side still delegates to Anki's original action exactly once.
+        hooks.mw.reviewer.state = "answer"
+        dict(lst)["1"]()
+        self.assertEqual(calls, [1])
+
+
 if __name__ == "__main__":
     unittest.main()

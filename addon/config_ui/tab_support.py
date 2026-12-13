@@ -19,6 +19,24 @@ from aqt.qt import (
 from aqt.webview import AnkiWebView
 from .widgets import ADDON_PACKAGE
 
+
+class _LazyKoFiWebView(AnkiWebView):
+    """Loads the remote Ko-fi widget only when the Support tab is actually
+    shown, instead of fetching a third-party script on every config-dialog
+    open (all tabs are constructed eagerly)."""
+
+    def __init__(self, parent, html):
+        super().__init__(parent)
+        self._pending_html = html
+        self._loaded = False
+
+    def showEvent(self, event):
+        if not self._loaded:
+            self._loaded = True
+            self.setHtml(self._pending_html)
+        super().showEvent(event)
+
+
 class SupportTabMixin:
     def _create_support_tab(self):
         self.support_tab = QWidget()
@@ -52,8 +70,9 @@ class SupportTabMixin:
         scroll.setWidget(scroll_content)
         layout.addWidget(scroll)
 
-        # Ko-fi Widget (Embedded Script via AnkiWebView)
-        self.support_webview = AnkiWebView(self.support_tab)
+        # Ko-fi Widget (Embedded Script via AnkiWebView, loaded lazily on
+        # first show of the Support tab — see _LazyKoFiWebView)
+        self.support_webview = _LazyKoFiWebView(self.support_tab, "")
         self.support_webview.setFixedHeight(42)
         kofi_html = """
         <html>
@@ -72,7 +91,7 @@ class SupportTabMixin:
         </body>
         </html>
         """
-        self.support_webview.setHtml(kofi_html)
+        self.support_webview._pending_html = kofi_html
         layout.addWidget(self.support_webview)
 
         base_path = os.path.dirname(os.path.dirname(__file__))

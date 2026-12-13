@@ -233,6 +233,39 @@ GEMINI_PROVIDER_EXHAUSTED_STATUSES = {429}
 MODEL_COOLDOWN_SECONDS = 3600  # 1 hour
 TRANSIENT_PROVIDER_ERROR_CODES = {429, 503}
 
+
+def _coerce_skip_codes(value) -> set:
+    """Coerce a user-configured error-code collection to a set of ints.
+
+    Accepts a single int, a digit string ("503" or "429,503"), a dict of
+    code->truthy flags, or an iterable of ints/digit-strings. Junk elements
+    are skipped individually instead of discarding the whole set (and a
+    bare string must not become a set of per-character codes).
+    """
+    codes = set()
+    if value is None or isinstance(value, bool):
+        return codes
+    if isinstance(value, int):
+        return {value}
+    if isinstance(value, str):
+        for part in value.replace(";", ",").replace("\n", ",").replace("\r", ",").split(","):
+            part = part.strip()
+            if part.isdigit():
+                codes.add(int(part))
+        return codes
+    if isinstance(value, dict):
+        iterable = [k for k, v in value.items() if v]
+    elif isinstance(value, (list, tuple, set)):
+        iterable = value
+    else:
+        return codes
+    for c in iterable:
+        try:
+            codes.add(int(c))
+        except (TypeError, ValueError):
+            continue
+    return codes
+
 # A 429 whose body reports quota_limit_value "0" is not a rate spike: the
 # project has no quota for that model/region at all. Rotating keys and models
 # then just burns time and creates one blacklist entry per combo, so the
@@ -271,6 +304,8 @@ def _zero_quota_blocked(provider: str) -> bool:
 FAILED_MODELS_CACHE: Dict[Tuple[str, str], float] = {}  # Legacy stub
 FAILED_KEYS_CACHE: Dict[Tuple[str, str], float] = {}    # Legacy stub
 FAILED_COMBOS_CACHE: Dict[Tuple[str, str, str], float] = {}  # (provider, model, api_key) -> expiry_timestamp
+_READINESS_FETCH_CACHE: Dict[str, Tuple[float, bool]] = {}  # custom-provider readiness fetch outcome -> (monotonic_ts, ready)
+_READINESS_FETCH_TTL = 60.0
 RATE_LIMIT_STREAK: Dict[Tuple[str, str, str], int] = {}    # (provider, model, api_key) -> consecutive_hits
 _BLACKLIST_LOADED = False
 
@@ -491,6 +526,37 @@ def _model_id(item):
     return ""
 
 
+def _payload_items(result):
+    """Raw item list from a list-models payload in any common shape:
+    bare list, {"data": [...]}, or {"models": [...]}."""
+    if isinstance(result, list):
+        return result
+    if isinstance(result, dict):
+        for key in ("data", "models"):
+            val = result.get(key)
+            if isinstance(val, list):
+                return val
+    return []
+
+
+def _models_from_payload(result) -> List[str]:
+    """Model ids from a list-models payload (bare list, data/models keys,
+    dict or bare-string items); strips any Gemini-style models/ prefix."""
+    out = []
+    for m in _payload_items(result):
+        if isinstance(m, str):
+            mid = m.strip()
+        elif isinstance(m, dict):
+            mid = _model_id(m)
+        else:
+            continue
+        if mid.startswith("models/"):
+            mid = mid[7:]
+        if mid:
+            out.append(mid)
+    return out
+
+
 
 def _collect_deprecated_items(items):
     """Return the set of model IDs a provider API marked as deprecated.
@@ -537,7 +603,12 @@ class _LingerPool:
         self._prompt = prompt
 
     def spawn(self, order: int, provider: str, override_model: str = ""):
-        cfg = dict(self._base_config)
+        # Deep copy: the lingering call runs concurrently with the main
+        # fallback walk on other threads, and per-call config mutation
+        # (e.g. _global_model_overrides writing nested thinking/timeout
+        # dicts) must not leak into the main client's config.
+        import copy as _copy
+        cfg = _copy.deepcopy(self._base_config)
         # Long-deadline retry for both the review and pregen paths; per-model /
         # per-provider timeout overrides are neutralized so they cannot cut the
         # lingering attempt short.
@@ -678,10 +749,10 @@ class AIClient:
             return False
         cfg = self.config or {}
         codes = cfg.get("transient_skip_error_codes")
-        allowed = {int(c) for c in codes} if codes is not None else TRANSIENT_PROVIDER_ERROR_CODES
+        allowed = _coerce_skip_codes(codes) if codes is not None else TRANSIENT_PROVIDER_ERROR_CODES
         per_provider = (cfg.get("transient_skip_providers") or {}).get(provider)
         if per_provider is not None:
-            allowed = {int(c) for c in per_provider}
+            allowed = _coerce_skip_codes(per_provider)
         if code not in allowed:
             return False
         self._generation_skipped_providers.add(provider)
@@ -935,6 +1006,21 @@ class AIClient:
         # Check if we should use the advanced global priority list
         global_priority = self.config.get("global_model_priority", [])
         use_global = self.config.get("use_global_model_priority", False)
+        # Sanitize entries up front: malformed rows (hand-edited configs,
+        # legacy "provider:model" strings, short/None entries) must be
+        # skipped, not crash the whole generation on unpack.
+        if isinstance(global_priority, list):
+            _sanitized_priority = []
+            for _entry in global_priority:
+                if isinstance(_entry, (list, tuple)) and len(_entry) >= 2 and _entry[0] and _entry[1]:
+                    _sanitized_priority.append((str(_entry[0]), str(_entry[1])))
+                elif isinstance(_entry, str) and ":" in _entry:
+                    _p, _m = _entry.split(":", 1)
+                    if _p.strip() and _m.strip():
+                        _sanitized_priority.append((_p.strip(), _m.strip()))
+            global_priority = _sanitized_priority
+        else:
+            global_priority = []
         network_failed_providers = set()
         
         if use_global and global_priority and not override_provider and not is_test:
@@ -1266,14 +1352,21 @@ class AIClient:
                 return True
             if isinstance(fb, str) and fb.strip():
                 return True
-            # Fallback: attempt to fetch models from models_url / /models endpoint
+            # Fallback: attempt to fetch models from models_url / /models endpoint.
+            # Cache the outcome briefly per (provider, url): readiness is
+            # polled on every generation/batch pass, and an uncached fetch
+            # here turns every poll into a network request to the endpoint.
+            cache_key = f"{provider}|{url}|{str(custom_cfg.get('models_url', '') or '')}"
+            now = time.monotonic()
+            hit = _READINESS_FETCH_CACHE.get(cache_key)
+            if hit is not None and now - hit[0] < _READINESS_FETCH_TTL:
+                return hit[1]
             try:
-                fetched = self.fetch_models(provider)
-                if fetched:
-                    return True
+                ready = bool(self.fetch_models(provider))
             except Exception:
-                pass
-            return False
+                ready = False
+            _READINESS_FETCH_CACHE[cache_key] = (now, ready)
+            return ready
 
         keys = self._available_api_keys(provider)
         return bool(keys and keys[0])
@@ -2335,7 +2428,37 @@ class AIClient:
         val = str(val or "").strip()
         if not val:
             return []
-        
+
+        # JSON formats (e.g. pasted exports from other tools): a list of
+        # key strings, a list of {name, key, enabled} objects, or one such
+        # object. Without this the comma splitter shreds JSON into garbage
+        # "keys" that all fail auth.
+        if val.startswith("[") or val.startswith("{"):
+            try:
+                parsed_json = json.loads(val)
+            except Exception:
+                parsed_json = None
+            if isinstance(parsed_json, (list, dict)):
+                items = parsed_json if isinstance(parsed_json, list) else [parsed_json]
+                json_results = []
+                for entry in items:
+                    if isinstance(entry, str) and entry.strip():
+                        json_results.append({"key": entry.strip(), "name": "", "enabled": True})
+                    elif isinstance(entry, dict):
+                        k = entry.get("key") or entry.get("api_key") or entry.get("value") or entry.get("token")
+                        if not (isinstance(k, str) and k.strip()):
+                            continue
+                        enabled = entry.get("enabled", True)
+                        if isinstance(entry.get("disabled"), bool):
+                            enabled = not entry["disabled"]
+                        json_results.append({
+                            "key": k.strip(),
+                            "name": str(entry.get("name") or entry.get("label") or "").strip(),
+                            "enabled": bool(enabled),
+                        })
+                if json_results:
+                    return json_results
+
         raw_entries = [e.strip() for e in re.split(r'[,\;\n\r]+', val) if e.strip()]
         
         results = []
@@ -2925,10 +3048,18 @@ class AIClient:
             budget = variant.get("thinking_budget", 0)
             max_tokens = data.get("max_tokens", 0)
             # Anthropic requires max_tokens > budget_tokens and a minimum
-            # budget; ignore the override otherwise instead of sending a
-            # request the API would reject.
-            if budget >= 1024 and max_tokens > budget:
-                data["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            # budget. Previously a budget with the default max_tokens=1024
+            # was silently dropped; instead raise max_tokens to leave
+            # output headroom (capped), and only skip budgets too large
+            # to fit under that cap.
+            if budget >= 1024:
+                if max_tokens <= budget:
+                    raised = min(budget + 1024, 16384)
+                    if raised > budget:
+                        data["max_tokens"] = raised
+                        max_tokens = raised
+                if max_tokens > budget:
+                    data["thinking"] = {"type": "enabled", "budget_tokens": budget}
         return variant
 
     def _apply_variant_gemini(self, data: Dict[str, Any], provider: str, model: str) -> Dict[str, Any]:
@@ -3000,7 +3131,7 @@ class AIClient:
                     url = f"{base_url}/models"
                     headers = self._json_headers(str(local_cfg.get("api_key", "") or "").strip())
                     result = self._get_json(url, headers)
-                    models = [m.get("id") for m in result.get("data", []) if m.get("id")]
+                    models = _models_from_payload(result)
                     if models:
                         return models
                 except Exception as e:
@@ -3073,8 +3204,8 @@ class AIClient:
                     if isinstance(custom_headers, dict):
                         headers.update(custom_headers)
                     result = self._get_json(models_url, headers)
-                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(result.get("data", []))
-                    return self._chat_only_models([_model_id(m) for m in result.get("data", []) if _model_id(m)])
+                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(_payload_items(result))
+                    return self._chat_only_models(_models_from_payload(result))
 
                 if provider == "anthropic":
                     # Anthropic exposes GET /v1/models with cursor pagination
@@ -3108,8 +3239,8 @@ class AIClient:
                     headers = self._json_headers(api_key)
                     headers.update(self._builtin_override_headers(provider))
                     result = self._get_json(url, headers)
-                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(result.get("data", []))
-                    return self._chat_only_models([m.get("id") for m in result.get("data", []) if m.get("id")])
+                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(_payload_items(result))
+                    return self._chat_only_models(_models_from_payload(result))
 
                 elif provider == "gemini":
                     # Pass the key via header, never the URL query string —
@@ -3153,7 +3284,7 @@ class AIClient:
                     headers = self._json_headers(api_key)
                     headers.update(self._builtin_override_headers(provider))
                     result = self._get_json(url, headers)
-                    return self._chat_only_models([m.get("id") for m in result.get("data", []) if m.get("id")])
+                    return self._chat_only_models(_models_from_payload(result))
 
                 elif provider == "local":
                     local_cfg = self.config.get("local_endpoint") or {}
@@ -3161,7 +3292,7 @@ class AIClient:
                     url = f"{base_url}/models"
                     headers = self._json_headers(local_cfg.get("api_key", ""))
                     result = self._get_json(url, headers)
-                    return [m.get("id") for m in result.get("data", []) if m.get("id")]
+                    return _models_from_payload(result)
 
                 # Generic OpenAI-compatible providers
                 openai_style = ["openai", "deepseek", "mistral", "nvidia", "sambanova", "cerebras", "grok"]
@@ -3180,15 +3311,15 @@ class AIClient:
                         headers = self._json_headers(api_key)
                         headers.update(self._builtin_override_headers(provider))
                         result = self._get_json(url, headers)
-                        return self._chat_only_models([m.get("id") for m in result.get("data", []) if m.get("id")])
+                        return self._chat_only_models(_models_from_payload(result))
 
                 elif provider == "huggingface":
                     url = "https://router.huggingface.co/v1/models"
                     headers = self._json_headers(api_key)
                     headers.update(self._builtin_override_headers(provider))
                     result = self._get_json(url, headers)
-                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(result.get("data", []))
-                    return self._chat_only_models([_model_id(m) for m in result.get("data", []) if _model_id(m)])
+                    FETCHED_DEPRECATED_MODELS[provider] = _collect_deprecated_items(_payload_items(result))
+                    return self._chat_only_models(_models_from_payload(result))
 
             except urllib.error.HTTPError as e:
                 body = ""
@@ -3393,6 +3524,24 @@ class AIClient:
             ]
             if text_parts:
                 return "\n".join(text_parts)
+
+        # Interactions-style steps (also see _gemini_interaction_to_chat):
+        # join model_output step texts so steps-shaped payloads reaching
+        # this generic extractor still yield their text instead of a repr.
+        steps = result.get("steps")
+        if isinstance(steps, list) and steps:
+            texts = []
+            for step in steps:
+                if not isinstance(step, dict) or step.get("type") != "model_output":
+                    continue
+                for part in step.get("content") or []:
+                    if isinstance(part, dict) and part.get("text"):
+                        texts.append(part["text"])
+            if texts:
+                return "".join(texts)
+
+        if isinstance(result.get("output_text"), str) and result["output_text"]:
+            return result["output_text"]
 
         if "hints" in result or "options" in result:
             return json.dumps(result)

@@ -159,5 +159,121 @@ class TestNoUncachedGetConfigOnHotPaths(unittest.TestCase):
             self.assertEqual(hits, [], f"{rel} still reads config uncached: {len(hits)} site(s)")
 
 
+class TestScheduleGenerationDone(unittest.TestCase):
+    def tearDown(self):
+        reviewer_hooks.mw.taskman.run_on_main.side_effect = None
+        reviewer_hooks._generating_card_ids.discard(4242)
+        reviewer_hooks._generating_card_ids.discard(4243)
+        reviewer_hooks._generation_tokens.pop(4242, None)
+        reviewer_hooks._generation_tokens.pop(4243, None)
+
+    def test_schedule_failure_clears_generating_state(self):
+        reviewer_hooks._generating_card_ids.add(4242)
+        reviewer_hooks._generation_tokens[4242] = 7
+        reviewer_hooks.mw.taskman.run_on_main.side_effect = RuntimeError("no loop")
+        reviewer_hooks._schedule_generation_done(4242, lambda r: None, {"hints": []})
+        self.assertNotIn(4242, reviewer_hooks._generating_card_ids)
+        self.assertNotIn(4242, reviewer_hooks._generation_tokens)
+
+    def test_schedule_success_delivers_result(self):
+        captured = []
+        reviewer_hooks.mw.taskman.run_on_main.side_effect = lambda fn: captured.append(fn)
+        reviewer_hooks._schedule_generation_done(
+            4243, lambda r: captured.append(r), {"hints": ["h"]})
+        captured[0]()
+        self.assertEqual(captured[1], {"hints": ["h"]})
+
+
+class TestPregenCacheSaveRace(unittest.TestCase):
+    def test_superseded_save_does_not_overwrite_newer(self):
+        import json as _json
+        import os as _os
+        import tempfile as _tf
+        from unittest.mock import patch as _patch
+
+        targets = []
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                targets.append(self._target)
+
+        with _tf.TemporaryDirectory() as td:
+            path = _os.path.join(td, "pregen.json")
+            cache = reviewer_hooks.PregenCache(path)
+            with _patch("threading.Thread", FakeThread):
+                cache[1] = {"v": 1}
+                cache[2] = {"v": 2}
+            # Run newest writer first, then the superseded older one.
+            targets[1]()
+            targets[0]()
+            with open(path, encoding="utf-8") as f:
+                on_disk = _json.load(f)
+            self.assertEqual(set(on_disk.keys()), {"1", "2"})
+
+    def test_cache_is_capped(self):
+        import os as _os
+        import tempfile as _tf
+        from unittest.mock import patch as _patch
+
+        with _tf.TemporaryDirectory() as td:
+            cache = reviewer_hooks.PregenCache(_os.path.join(td, "pregen.json"))
+            with _patch.object(reviewer_hooks.PregenCache, "save", lambda self: None):
+                for i in range(505):
+                    cache[i] = {"hints": []}
+            self.assertLessEqual(len(cache), 500)
+            self.assertNotIn(0, cache)
+            self.assertIn(504, cache)
+
+
+class TestRedoNoOp(unittest.TestCase):
+    def tearDown(self):
+        reviewer_hooks._ai_redo_stack.clear()
+        reviewer_hooks._ai_undo_stack.clear()
+
+    def test_redo_noop_repushes_snap_without_polluting_undo(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch as _patch
+
+        class _Note:
+            fields = ["Front", "Back"]
+            id = 55
+
+            def values(self):
+                return list(self.fields)
+
+        snap = {"card_id": 777, "note_id": 55, "field_idx": 0, "block_html": "<div>x</div>"}
+        reviewer_hooks._ai_redo_stack[:] = [snap]
+        reviewer_hooks._ai_undo_stack.clear()
+        card = SimpleNamespace(id=777, note=lambda: _Note())
+        reviewer_hooks.mw.reviewer.card = card
+        with _patch.object(reviewer_hooks, "_apply_restore_to_fields",
+                           return_value=(["Front", "Back"], "nothing to redo", False)), \
+             _patch.object(reviewer_hooks, "_capture_ai_snapshot",
+                           return_value={"field_idx": 0, "block_html": "<div>y</div>"}):
+            reviewer_hooks.redo_last_ai_update()
+        self.assertEqual(reviewer_hooks._ai_redo_stack, [snap])
+        self.assertEqual(reviewer_hooks._ai_undo_stack, [])
+
+
+class TestVersionGate(unittest.TestCase):
+    def test_version_less_than_tolerates_suffixes(self):
+        vl = reviewer_hooks._version_less_than
+        self.assertFalse(vl("9.3.7-beta", "9.3.7"))
+        self.assertTrue(vl("9.3.7-beta", "9.3.8"))
+        self.assertTrue(vl("", "9.3.7"))
+        self.assertFalse(vl("v9.3.7", "9.3.7"))
+        self.assertTrue(vl("9.3", "9.3.1"))
+
+
+    def test_escape_search_quoted(self):
+        esc = config_io.escape_search_quoted
+        self.assertEqual(esc("Plain Deck"), "Plain Deck")
+        self.assertEqual(esc('My "Quoted" Deck'), 'My \\"Quoted\\" Deck')
+        self.assertEqual(esc("back\\slash"), "back\\\\slash")
+
+
 if __name__ == "__main__":
     unittest.main()

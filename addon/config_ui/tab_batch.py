@@ -7,7 +7,7 @@ from aqt.qt import *
 from ..logger import logger, info, tooltip
 from .widgets import ADDON_PACKAGE, NoWheelComboBox
 
-from ..config_io import atomic_write_json, read_json_file, _ADDON_DIR
+from ..config_io import atomic_write_json, read_json_file, _ADDON_DIR, escape_search_quoted
 
 ENTIRE_COLLECTION = "🗂️ Entire Collection"
 
@@ -674,10 +674,12 @@ class BatchTabMixin:
              try:
                   from ..batch_manager import batch_manager
                   from aqt.utils import askUser
-                  if askUser("Are you sure you want to clear all queued jobs?"):
-                       batch_manager.clear_all_queued_jobs()
-                       tooltip("🗑️ All queued jobs cleared.")
-                       self.update_batch_status_tab()
+                  from .main_dialog import _confirm_modeless
+                  def _proceed():
+                           batch_manager.clear_all_queued_jobs()
+                           tooltip("🗑️ All queued jobs cleared.")
+                           self.update_batch_status_tab()
+                  _confirm_modeless(self, "AI-Hints", "Are you sure you want to clear all queued jobs?", _proceed)
              except Exception as e:
                   logger.error(f"Failed to clear all queued jobs: {e}")
 
@@ -724,15 +726,16 @@ class BatchTabMixin:
         if has_pending and not batch_manager.local_queue_active and not batch_manager.local_queue:
              confirm_msg = "Discard the pending card selection from the browser?"
              
-        if askUser(confirm_msg):
-             batch_manager.stop_local_queue()
-             self.selected_card_ids = None
-             self.batch_deck_chooser.setEnabled(True)
-             self.batch_deck_chooser.setEditable(False)
-             self._refresh_deck_list()
-             self._refresh_batch_controls()
-             self.update_batch_status_tab()
-
+        from .main_dialog import _confirm_modeless
+        def _proceed():
+                 batch_manager.stop_local_queue()
+                 self.selected_card_ids = None
+                 self.batch_deck_chooser.setEnabled(True)
+                 self.batch_deck_chooser.setEditable(True)
+                 self._refresh_deck_list()
+                 self._refresh_batch_controls()
+                 self.update_batch_status_tab()
+        _confirm_modeless(self, "AI-Hints", confirm_msg, _proceed)
     def _refresh_deck_list(self):
         try:
             current_text = self.batch_deck_chooser.currentText()
@@ -751,20 +754,19 @@ class BatchTabMixin:
                 pass
             
             # 1. First, check if currentText is a valid deck name
+            #    (no early returns here: the searchable-state restore below
+            #    must run on every path, or the chooser stays a plain
+            #    non-editable dropdown after callers toggle it off)
+            saved_deck = getattr(self, "selected_deck_name", None)
             if current_text in all_decks:
                  self.batch_deck_chooser.setCurrentText(current_text)
-                 return
-                 
-            # 2. Otherwise, check if we have a valid saved selected_deck_name
-            saved_deck = getattr(self, "selected_deck_name", None)
-            if saved_deck in all_decks:
+            elif saved_deck in all_decks:
                  self.batch_deck_chooser.setCurrentText(saved_deck)
-                 return
-                 
-            # 3. Last fallback: Anki's current selected deck
-            curr = mw.col.decks.current().get('name', '')
-            if curr in all_decks:
-                 self.batch_deck_chooser.setCurrentText(curr)
+            else:
+                 # 3. Last fallback: Anki's current selected deck
+                 curr = mw.col.decks.current().get('name', '')
+                 if curr in all_decks:
+                     self.batch_deck_chooser.setCurrentText(curr)
         except: pass
         # Ensure searchable state is restored even after a clear
         try:
@@ -835,7 +837,7 @@ class BatchTabMixin:
         self.selected_card_ids = None
         
         self.batch_deck_chooser.setEnabled(True)
-        self.batch_deck_chooser.setEditable(False)
+        self.batch_deck_chooser.setEditable(True)
         self._refresh_deck_list()
         
         all_decks = []
@@ -868,26 +870,20 @@ class BatchTabMixin:
         self.update_batch_status_tab()
 
     def on_regen_by_model_clicked(self):
+        # While a scan is running, this button acts as Cancel.
+        if getattr(self, "_regen_scan_running", False):
+            self._regen_scan_cancelled = True
+            return
         from ..batch_manager import batch_manager
-        from ..reviewer_hooks import find_cards_by_stored_model, clear_ai_hints_for_cards
+        from ..reviewer_hooks import _iter_stored_model_matches, clear_ai_hints_for_cards
+        from .main_dialog import _confirm_modeless
+        from aqt.qt import QTimer
+        import time as _time
 
         model = self.regen_model_edit.text().strip()
         if not model:
             info("Type the model name used to generate the hints you want to regenerate.")
             return
-
-        self.regen_status_label.setText(f"Scanning collection for model '{model}'…")
-        self.regen_scan_btn.setEnabled(False)
-        self.regen_progress_bar.setVisible(True)
-        self.regen_progress_bar.setValue(0)
-
-        def _update_progress(scanned, total, matched):
-            # Keep the indeterminate bar animating and show live counts by
-            # pumping the event loop from within the synchronous scan.
-            self.regen_progress_bar.setMaximum(total)
-            self.regen_progress_bar.setValue(scanned)
-            self.regen_status_label.setText(f"Scanning for '{model}'… {scanned}/{total} (matched {matched})")
-            QApplication.processEvents()
 
         # Scope the scan to the chosen source: the browser selection, or the
         # deck selected in the Batch Generation deck chooser.
@@ -915,112 +911,145 @@ class BatchTabMixin:
                 scope_label = "entire collection"
             elif deck_name and deck_name in valid_decks:
                 try:
-                    scope_note_ids = mw.col.find_notes(f'deck:"{deck_name}"')
+                    scope_note_ids = mw.col.find_notes(f'deck:"{escape_search_quoted(deck_name)}"')
                 except Exception as e:
                     logger.error(f"AI-Hints: Deck lookup failed for scan scope: {e}")
                     scope_note_ids = None
                 scope_label = f'deck "{deck_name}"'
 
-        try:
-            card_ids = find_cards_by_stored_model(
-                model,
-                progress_cb=_update_progress,
-                update_every=10,
-                note_ids=scope_note_ids,
-                card_ids=scope_card_ids,
-            )
-        except Exception as e:
-            logger.error(f"AI-Hints: Regenerate-by-model scan failed: {e}")
-            card_ids = []
-        finally:
+
+        # Chunked scan: drive the match generator in QTimer slices so
+        # Anki stays usable while a collection-wide scan runs.
+        self._regen_scan_running = True
+        self._regen_scan_cancelled = False
+        self.regen_status_label.setText(f"Scanning collection for model '{model}'…")
+        self.regen_scan_btn.setText("Cancel Scan")
+        self.regen_progress_bar.setVisible(True)
+        self.regen_progress_bar.setMaximum(0)
+        self.regen_progress_bar.setValue(0)
+
+        gen = _iter_stored_model_matches(model, note_ids=scope_note_ids, card_ids=scope_card_ids)
+        scan_state = {"scanned": 0, "total": 0, "matched": 0}
+
+        def _finish_regen_scan(card_ids):
+            self._regen_scan_running = False
+            self.regen_scan_btn.setText("🔁 Scan & Queue Regeneration")
+            self.regen_scan_btn.setEnabled(True)
             self.regen_progress_bar.setVisible(False)
+            if card_ids is None:
+                self.regen_status_label.setText("Cancelled.")
+                return
+            if not card_ids:
+                self.regen_status_label.setText(f"No cards found generated with '{model}'.")
+                info(f"No cards found generated with model '{model}'.")
+                return
 
-        self.regen_scan_btn.setEnabled(True)
+            force_model = self.regen_force_model_edit.text().strip()
 
-        if not card_ids:
-            self.regen_status_label.setText(f"No cards found generated with '{model}'.")
-            info(f"No cards found generated with model '{model}'.")
-            return
+            limit = self.batch_limit_spin.value()
+            chunked = card_ids[:limit]
+            excess = len(card_ids) - limit
 
-        force_model = self.regen_force_model_edit.text().strip()
-
-        limit = self.batch_limit_spin.value()
-        chunked = card_ids[:limit]
-        excess = len(card_ids) - limit
-
-        confirm = (
-            f"Found <b>{len(card_ids)}</b> card(s) generated with model "
-            f"<b>{model}</b> (in {scope_label}).\n\n"
-            f"This will CLEAR their current AI hints and queue them for regeneration "
-            f"via the local background queue."
-        )
-        if force_model:
-            confirm += f"\n\nForce model: <b>{force_model}</b>"
-        else:
-            confirm += f"\n\nModel: leave the batch **Force Model** selection to decide."
-        if excess > 0:
-            confirm += f"\n\n(Note: only the first {limit} will be queued; {excess} skipped by the limit.)"
-        confirm += "\n\nProceed with scanning & queuing?"
-
-        if not askUser(confirm):
-            self.regen_status_label.setText("Cancelled.")
-            return
-
-        if hasattr(self, "save_config"):
-            try:
-                self.save_config(close=False)
-            except Exception:
-                pass
-
-        # 1. Clear the stored hints so the batch queue can write fresh data.
-        try:
-            cleared_res = clear_ai_hints_for_cards(chunked)
-        except Exception as e:
-            logger.error(f"AI-Hints: Failed to clear hints for regenerate-by-model: {e}")
-            info(f"Failed to clear AI hints: {e}")
-            return
-
-        # 2. Build config with an optional model override (mirrors the main batch path).
-        config = self.config.copy()
-        config["multithread_providers"] = self.batch_multithread_cb.isChecked()
-        config["batch_sync_after"] = self.batch_sync_after_cb.isChecked()
-        config["batch_prevent_sleep"] = self.batch_prevent_sleep_cb.isChecked()
-
-        combo_idx = self.batch_provider_cb.currentIndex()
-        prov_override = None
-        if combo_idx > 0:
-            prov_override = self.batch_provider_cb.itemData(combo_idx)
-        target_prov = prov_override or config.get("ai_provider", "openai")
-
-        chosen_force = force_model or (
-            self.batch_model_cb.currentText().strip()
-            if self.batch_model_cb.currentText().strip() and "⚡" not in self.batch_model_cb.currentText()
-            else ""
-        )
-        if chosen_force:
-            current_models = config.get("models", {})
-            if not isinstance(current_models, dict):
-                current_models = {}
+            confirm = (
+                f"Found <b>{len(card_ids)}</b> card(s) generated with model "
+                f"<b>{model}</b> (in {scope_label}).\n\n"
+                f"This will CLEAR their current AI hints and queue them for regeneration "
+                f"via the local background queue."
+            )
+            if force_model:
+                confirm += f"\n\nForce model: <b>{force_model}</b>"
             else:
-                current_models = current_models.copy()
-            current_models[target_prov] = chosen_force
-            config["models"] = current_models
-            logger.info(f"AI-Hints Regenerate-by-model: forcing {target_prov} -> {chosen_force}")
+                confirm += f"\n\nModel: leave the batch **Force Model** selection to decide."
+            if excess > 0:
+                confirm += f"\n\n(Note: only the first {limit} will be queued; {excess} skipped by the limit.)"
+            confirm += "\n\nProceed with scanning & queuing?"
 
-        from ..ai_client import AIClient
-        client = AIClient(config)
-        if not client.has_any_ready_provider():
-            info("No configured API Keys found! Visit Provider settings first.")
-            return
 
-        started = batch_manager.start_local_sequential_queue(
-            chunked, config, provider_override=prov_override
-        )
-        if started:
-            self.regen_status_label.setText("")
-            QTimer.singleShot(500, self._focus_batch_log)
-        else:
-            self.regen_status_label.setText("Failed to start the regeneration queue.")
+            def _proceed_regen():
+                if hasattr(self, "save_config"):
+                    try:
+                        self.save_config(close=False)
+                    except Exception:
+                        pass
+
+                # 1. Clear the stored hints so the batch queue can write fresh data.
+                try:
+                    cleared_res = clear_ai_hints_for_cards(chunked)
+                except Exception as e:
+                    logger.error(f"AI-Hints: Failed to clear hints for regenerate-by-model: {e}")
+                    info(f"Failed to clear AI hints: {e}")
+                    return
+
+                # 2. Build config with an optional model override (mirrors the main batch path).
+                config = self.config.copy()
+                config["multithread_providers"] = self.batch_multithread_cb.isChecked()
+                config["batch_sync_after"] = self.batch_sync_after_cb.isChecked()
+                config["batch_prevent_sleep"] = self.batch_prevent_sleep_cb.isChecked()
+
+                combo_idx = self.batch_provider_cb.currentIndex()
+                prov_override = None
+                if combo_idx > 0:
+                    prov_override = self.batch_provider_cb.itemData(combo_idx)
+                target_prov = prov_override or config.get("ai_provider", "openai")
+
+                chosen_force = force_model or (
+                    self.batch_model_cb.currentText().strip()
+                    if self.batch_model_cb.currentText().strip() and "⚡" not in self.batch_model_cb.currentText()
+                    else ""
+                )
+                if chosen_force:
+                    current_models = config.get("models", {})
+                    if not isinstance(current_models, dict):
+                        current_models = {}
+                    else:
+                        current_models = current_models.copy()
+                    current_models[target_prov] = chosen_force
+                    config["models"] = current_models
+                    logger.info(f"AI-Hints Regenerate-by-model: forcing {target_prov} -> {chosen_force}")
+
+                from ..ai_client import AIClient
+                client = AIClient(config)
+                if not client.has_any_ready_provider():
+                    info("No configured API Keys found! Visit Provider settings first.")
+                    return
+
+                started = batch_manager.start_local_sequential_queue(
+                    chunked, config, provider_override=prov_override
+                )
+                if started:
+                    self.regen_status_label.setText("")
+                    QTimer.singleShot(500, self._focus_batch_log)
+                else:
+                    self.regen_status_label.setText("Failed to start the regeneration queue.")
+
+            _confirm_modeless(
+                self, "Regenerate by model", confirm, _proceed_regen,
+                on_cancel=lambda: self.regen_status_label.setText("Cancelled."))
+
+        def _regen_chunk():
+            if getattr(self, "_regen_scan_cancelled", False):
+                gen.close()
+                _finish_regen_scan(None)
+                return
+            deadline = _time.monotonic() + 0.008
+            while _time.monotonic() < deadline:
+                try:
+                    scanned, total, matched = next(gen)
+                except StopIteration as done:
+                    _finish_regen_scan(done.value or [])
+                    return
+                except Exception as e:
+                    logger.error(f"AI-Hints: Regenerate-by-model scan failed: {e}")
+                    _finish_regen_scan([])
+                    return
+                scan_state.update(scanned=scanned, total=total, matched=matched)
+            self.regen_progress_bar.setMaximum(scan_state["total"] or 1)
+            self.regen_progress_bar.setValue(scan_state["scanned"])
+            self.regen_status_label.setText(
+                f"Scanning for '{model}'… {scan_state['scanned']}/{scan_state['total']} (matched {scan_state['matched']})")
+            QTimer.singleShot(0, _regen_chunk)
+
+        QTimer.singleShot(0, _regen_chunk)
 
     def _focus_batch_log(self):
         """Switch to the Batch tab and scroll its live log to the bottom so the
@@ -1061,295 +1090,399 @@ class BatchTabMixin:
         full_scan_done = False
 
         # 1. Handle selection from browser if present
-        if hasattr(self, "selected_card_ids") and self.selected_card_ids:
-            source_cids = list(self.selected_card_ids)
-            deck_name = "Selected Cards"
-        else:
-            # Traditional deck-based search
-            if not self.rb_native_async.isChecked() and not batch_manager.local_queue_active and batch_manager.local_queue:
-                 count = len(batch_manager.local_queue)
-                 res = askUser(
-                      f"💾 **UNFINISHED BATCH DETECTED**\n\n"
-                      f"Found {count} cards waiting from your previous session.\n\n"
-                      f"• Click 'Yes' to RESUME processing these cards.\n"
-                      f"• Click 'No' to DISCARD the old queue and start a fresh batch."
-                 )
-                 if res:
-                      started = batch_manager.start_local_sequential_queue(card_ids=None) 
-                      if started:
-                           QTimer.singleShot(500, self._focus_batch_log)
-                           self._on_batch_method_changed() 
-                      return
-                 else:
-                      batch_manager.stop_local_queue() 
+        _from_deck = False
 
-            deck_name = self.batch_deck_chooser.currentText().strip()
-            is_entire = deck_name == ENTIRE_COLLECTION
-            all_valid_decks = mw.col.decks.all_names()
-            if not is_entire and deck_name not in all_valid_decks:
-                 info(f"⚠️ Deck not found: '{deck_name}'\nPlease select a valid deck from the list.")
-                 return
+        def _fresh_start(from_deck_path):
+            nonlocal source_cids, deck_name, tag_filter_msg, full_scan_done
+            if from_deck_path:
+                deck_name = self.batch_deck_chooser.currentText().strip()
+                is_entire = deck_name == ENTIRE_COLLECTION
+                all_valid_decks = mw.col.decks.all_names()
+                if not is_entire and deck_name not in all_valid_decks:
+                     info(f"⚠️ Deck not found: '{deck_name}'\nPlease select a valid deck from the list.")
+                     return
 
-            if not deck_name:
-                 info("Please select a deck first.")
-                 return
+                if not deck_name:
+                     info("Please select a deck first.")
+                     return
                  
-            tag_filter_msg = ""
-            if is_entire:
-                try:
-                    source_cids = mw.col.find_cards("")
-                except Exception as e:
-                    logger.error(f"Full collection search failed: {e}")
-                    source_cids = []
-                tag_filter_msg = f" (entire collection: {len(source_cids)} cards)"
-            else:
-                try:
-                    source_cids = mw.col.find_cards(f"deck:\"{deck_name}\"")
-                except Exception as e:
-                    logger.error(f"Deck search failed: {e}")
-                    source_cids = []
+                tag_filter_msg = ""
+                if is_entire:
+                    try:
+                        source_cids = mw.col.find_cards("")
+                    except Exception as e:
+                        logger.error(f"Full collection search failed: {e}")
+                        source_cids = []
+                    tag_filter_msg = f" (entire collection: {len(source_cids)} cards)"
+                else:
+                    try:
+                        source_cids = mw.col.find_cards(f"deck:\"{escape_search_quoted(deck_name)}\"")
+                    except Exception as e:
+                        logger.error(f"Deck search failed: {e}")
+                        source_cids = []
 
-                # ⏱️ Incremental fast scan: skip notes created before this deck's last FULL batch scan.
-                # The cursor is tracked per-deck (and per-sub-deck), so sub-decks are never wrongly
-                # skipped by other deck's (or a global) scan timestamp.
-                #
-                # NOTE: Anki's search syntax only accepts exact numbers (or a comma-separated list)
-                # for `nid:` / `cid:` — operators like `nid:>` or `nid:1-5` are REJECTED with
-                # "expected only digits and commas in nid:". So we resolve the new note ids in
-                # Python and filter via the valid comma-list form.
-                try:
-                    cursors = _load_scan_cursors()
-                    cursor = int(cursors.get(deck_name, 0) or 0)
-                    want_full = hasattr(self, "batch_full_scan_cb") and self.batch_full_scan_cb.isChecked()
-                    if want_full:
-                        # Forced FULL pass: covers the whole deck, so it may advance the cursor.
-                        full_scan_done = True
-                        tag_filter_msg = ""
-                    elif cursor:
-                        new_nids = [n for n in mw.col.find_notes(f'deck:"{deck_name}"') if n > cursor]
-                        if new_nids:
-                            source_cids = mw.col.find_cards(f'deck:"{deck_name}" nid:{",".join(map(str, new_nids))}')
-                            tag_filter_msg = f" (fast scan: {len(source_cids)} candidates - notes created since the last full scan of this deck)"
+                    # ⏱️ Incremental fast scan: skip notes created before this deck's last FULL batch scan.
+                    # The cursor is tracked per-deck (and per-sub-deck), so sub-decks are never wrongly
+                    # skipped by other deck's (or a global) scan timestamp.
+                    #
+                    # NOTE: Anki's search syntax only accepts exact numbers (or a comma-separated list)
+                    # for `nid:` / `cid:` — operators like `nid:>` or `nid:1-5` are REJECTED with
+                    # "expected only digits and commas in nid:". So we resolve the new note ids in
+                    # Python and filter via the valid comma-list form.
+                    try:
+                        cursors = _load_scan_cursors()
+                        cursor = int(cursors.get(deck_name, 0) or 0)
+                        want_full = hasattr(self, "batch_full_scan_cb") and self.batch_full_scan_cb.isChecked()
+                        if want_full:
+                            # Forced FULL pass: covers the whole deck, so it may advance the cursor.
+                            full_scan_done = True
+                            tag_filter_msg = ""
+                        elif cursor:
+                            new_nids = [n for n in mw.col.find_notes(f'deck:"{escape_search_quoted(deck_name)}"') if n > cursor]
+                            if new_nids:
+                                source_cids = mw.col.find_cards(f'deck:"{escape_search_quoted(deck_name)}" nid:{",".join(map(str, new_nids))}')
+                                tag_filter_msg = f" (fast scan: {len(source_cids)} candidates - notes created since the last full scan of this deck)"
+                            else:
+                                source_cids = []
+                                tag_filter_msg = " (fast scan: no new notes since the last full scan of this deck)"
                         else:
-                            source_cids = []
-                            tag_filter_msg = " (fast scan: no new notes since the last full scan of this deck)"
-                    else:
-                        # No cursor yet (first scan of this deck): full pass, may advance the cursor.
-                        full_scan_done = True
-                        tag_filter_msg = ""
-                except Exception as e:
-                    logger.error(f"Cursor-based batch filtering failed, falling back to full scan: {e}")
-                    # Do NOT advance the cursor on a failed cursor read.
-                    tag_filter_msg = " (cursor read failed → full scan)"
+                            # No cursor yet (first scan of this deck): full pass, may advance the cursor.
+                            full_scan_done = True
+                            tag_filter_msg = ""
+                    except Exception as e:
+                        logger.error(f"Cursor-based batch filtering failed, falling back to full scan: {e}")
+                        # Do NOT advance the cursor on a failed cursor read.
+                        tag_filter_msg = " (cursor read failed → full scan)"
 
-        try:
-            if not source_cids:
-                logger.info(f"AI-Hints Batch Scan: deck='{deck_name}' total_scanned=0 found_for_generation=0 (no matching cards)")
-                info(f"No cards found for processing ({deck_name}).")
-                return
+            try:
+                if not source_cids:
+                    logger.info(f"AI-Hints Batch Scan: deck='{deck_name}' total_scanned=0 found_for_generation=0 (no matching cards)")
+                    info(f"No cards found for processing ({deck_name}).")
+                    return
                 
-            skipped_count = 0
-            if self.batch_skip_existing_cb.isChecked():
-                from aqt.qt import Qt, QProgressDialog, QApplication
-                from ..card_parser import CardParser
-
-                final_ids = []
-                use_ver_gate = self.batch_regen_version_cb.isChecked()
-                min_ver = self.batch_regen_min_version_edit.text().strip()
-
-                try:
-                    _cfg = self.config if isinstance(getattr(self, "config", None), dict) else {}
-                    _parser = CardParser(
-                        mathjax_format=_cfg.get("mathjax_format", "delimiters"),
-                        fix_latex=_cfg.get("fix_latex", False),
+                def _continue_after_scan(final_ids, skipped_count):
+                    logger.info(
+                        f"AI-Hints Batch Scan: deck='{deck_name}' total_scanned={len(source_cids)} "
+                        f"found_for_generation={len(final_ids)} skipped={skipped_count}"
+                        f"{tag_filter_msg}"
                     )
-                except Exception:
-                    from ..reviewer_hooks import card_has_hints as _fallback_has_hints
-                    _parser = None
 
-                progress = QProgressDialog("Scanning deck for eligible cards...", "Cancel", 0, len(source_cids), mw)
-                progress.setWindowTitle("AI Hints - Card Scanner")
-                # NonModal + main-window parent: the scan pumps the event
-                # loop on a throttle, so Anki stays usable meanwhile.
-                progress.setWindowModality(Qt.WindowModality.NonModal)
-                progress.setMinimumDuration(0)
-                # Prevent spurious wasCanceled() from window-close/ESC — handle
-                # only explicit Cancel clicks; keep dialog responsive via processEvents
-                try:
-                    progress.setCancelButton(None)
-                except Exception:
-                    pass
-                try:
-                    progress.setAutoClose(False)
-                    progress.setAutoReset(False)
-                except Exception:
-                    pass
+                    if not final_ids:
+                        # A full pass found nothing new to generate. The deck was still completely
+                        # scanned, so advance the per-deck cursor here too — otherwise the NEXT run
+                        # would re-scan the whole deck again (the deck never gets a cursor because
+                        # the early return below skips the normal post-queue cursor recording).
+                        if full_scan_done and deck_name not in ("Selected Cards", ENTIRE_COLLECTION):
+                            self._record_batch_scan_cursor(deck_name)
+                        info("No cards need hint generation (all selected have hints already).")
+                        return
 
-                # Fast path: group sibling cloze cards by note so each note is
-                # loaded and parsed once. Falls back to per-card checks on error.
-                try:
-                    # Build cid -> (nid, ord) via a single batched SQL query.
-                    cid_to_nid_ord = {}
-                    if source_cids:
-                        chunk_sz = 900
-                        for s in range(0, len(source_cids), chunk_sz):
-                            chunk = source_cids[s:s+chunk_sz]
-                            placeholders = ",".join("?" for _ in chunk)
-                            try:
-                                rows = mw.col.db.all(f"SELECT id, nid, ord FROM cards WHERE id IN ({placeholders})", *chunk)
-                            except Exception:
-                                rows = []
-                                for cid in chunk:
-                                    try:
-                                        c = mw.col.get_card(cid)
-                                        if c:
-                                            rows.append((c.id, c.nid, c.ord))
-                                    except Exception:
-                                        pass
-                            for r in rows:
-                                try:
-                                    cid_to_nid_ord[int(r[0])] = (int(r[1]), int(r[2]))
-                                except Exception:
-                                    pass
+                    limit = self.batch_limit_spin.value()
+                    chunked_ids = final_ids[:limit]
+                    excess = len(final_ids) - limit
 
-                    # Invert to nid -> [(cid, ord)]
-                    from collections import defaultdict
-                    nid_to_cids = defaultdict(list)
-                    orphan_cids = []
-                    for cid in source_cids:
-                        tup = cid_to_nid_ord.get(cid)
-                        if tup is None:
-                            orphan_cids.append(cid)
-                        else:
-                            nid_to_cids[tup[0]].append((cid, tup[1]))
+                    # Only a full, eligible pass advances the per-deck scan cursor: the deck is wholly
+                    # scanned (no cards dropped to the safety limit) and it is not a selection run.
+                    record_cursor = (excess <= 0) and deck_name not in ("Selected Cards", ENTIRE_COLLECTION)
 
-                    total_notes = len(nid_to_cids) + len(orphan_cids)
-                    processed_notes = 0
-                    processed_cards = 0
-                    last_pump = time.time()
+                    is_native = self.rb_native_async.isChecked()
+                    mode_str = "Native Cloud Batch" if is_native else "Local Background Queue"
 
-                    # Pre-import version helper lazily
-                    _need_version = bool(use_ver_gate and min_ver)
-                    if _need_version:
-                        from ..reviewer_hooks import _version_less_than as _v_lt
-                    else:
-                        _v_lt = None
+                    confirm_msg = f"Ready to process {len(chunked_ids)} cards using **{mode_str}**."
+                    if tag_filter_msg:
+                        confirm_msg += f"\n\n{tag_filter_msg}."
+                    if excess > 0:
+                        confirm_msg += f"\n\n(Note: {excess} remaining skipped due to safety limits.)"
+                    confirm_msg += "\n\nProceed with execution?"
+                    if getattr(self, "_batch_force", False):
+                        confirm_msg += "\n\n⚡ Forced: readiness + offline checks bypassed for this run."
 
-                    for nid, cid_ord_list in list(nid_to_cids.items()):
-                        if processed_notes % 10 == 0:
-                            now = time.time()
-                            if now - last_pump > 0.08:
-                                progress.setValue(min(processed_cards, len(source_cids)))
-                                progress.setLabelText(f"Scanning notes {processed_notes+1} of {total_notes} ({len(source_cids)} cards)...")
-                                QApplication.processEvents()
-                                if progress.wasCanceled():
-                                    logger.info("AI-Hints Batch: Scanning canceled by user.")
-                                    progress.close()
-                                    return
-                                last_pump = now
-                        processed_notes += 1
-                        processed_cards += len(cid_ord_list)
-
+                    # 3-way confirm: Proceed / View in Browser / Cancel so the user can
+                    # inspect the exact queued cards before running. Modeless + NonModal:
+                    # Anki stays fully usable while it is open, the dialog never closes
+                    # on View, and the scan result is kept in self._pending_batch —
+                    # no rescan to Proceed.
+                    self._pending_batch = {
+                        "chunked_ids": list(chunked_ids),
+                        "deck_name": deck_name,
+                        "record_cursor": record_cursor,
+                        "is_native": is_native,
+                        "force": getattr(self, "_batch_force", False),
+                    }
+                    self._batch_force = False
+                    try:
+                        from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+                        dlg = QDialog(self)
+                        dlg.setWindowTitle("AI Hints - Confirm Batch")
+                        # NonModal: never blocks Anki input and never yanks focus.
                         try:
-                            note = mw.col.get_note(nid)
-                        except Exception:
-                            # Note missing -> all its cards are eligible (nothing to skip)
-                            for cid, _ in cid_ord_list:
-                                final_ids.append(cid)
-                            continue
-
-                        # Fast prefilter: if no ai-hints marker at all, skip parsing
-                        try:
-                            fields = getattr(note, "fields", None)
-                            if fields is None and hasattr(note, "values"):
-                                fields = list(note.values())
-                            has_marker = False
-                            if isinstance(fields, (list, tuple)):
-                                for f in fields:
-                                    if isinstance(f, str) and "ai-hints-json" in f:
-                                        has_marker = True
-                                        break
-                            if not has_marker:
-                                for cid, _ in cid_ord_list:
-                                    final_ids.append(cid)
-                                continue
+                            dlg.setWindowModality(Qt.WindowModality.NonModal)
                         except Exception:
                             pass
+                        lay = QVBoxLayout(dlg)
+                        lbl = QLabel(confirm_msg)
+                        lbl.setWordWrap(True)
+                        lay.addWidget(lbl)
+                        row = QHBoxLayout()
+                        proceed_btn = QPushButton("Proceed")
+                        proceed_btn.setDefault(True)
+                        view_btn = QPushButton("View in Browser")
+                        cancel_btn = QPushButton("Cancel")
+                        row.addWidget(proceed_btn)
+                        row.addWidget(view_btn)
+                        row.addWidget(cancel_btn)
+                        lay.addLayout(row)
+                        dlg.setLayout(lay)
+                        # Keep a ref so the modeless dialog isn't garbage-collected.
+                        self._batch_confirm_dlg = dlg
+                        view_btn.clicked.connect(lambda _checked=False: self._open_batch_cards_in_browser(
+                            (self._pending_batch or {}).get("chunked_ids", [])))
+                        cancel_btn.clicked.connect(dlg.reject)
+                        proceed_btn.clicked.connect(dlg.accept)
+                        dlg.accepted.connect(self._finish_batch_start)
+                        dlg.rejected.connect(lambda: setattr(self, "_pending_batch", None))
+                        dlg.show()
+                        return
+                    except Exception:
+                        from .main_dialog import _confirm_modeless
 
-                        # Per-card check reusing the same note object
-                        for cid, ord_ in cid_ord_list:
-                            # Lightweight fake card for parser matching
-                            class _FC:
-                                __slots__ = ("id","ord","nid","_note")
-                                def __init__(self, _id,_ord,_nid,_note):
-                                    self.id=_id; self.ord=_ord; self.nid=_nid; self._note=_note
-                                def note(self): return self._note
-                            fc = _FC(cid, ord_, nid, note)
-                            try:
-                                block = _parser.find_hints_block(note, fc) if _parser else None
-                                has_hints = bool(block)
-                            except Exception:
-                                # Fallback to legacy helper
-                                try:
-                                    from ..reviewer_hooks import card_has_hints as _ch
-                                    has_hints = bool(_ch(fc))
-                                except Exception:
-                                    has_hints = False
+                        def _finish_after_confirm():
+                            self._finish_batch_start()
 
-                            should_process = not has_hints
-                            if should_process:
-                                # Already marked skipped (manual or auto): not
-                                # missing, so don't re-queue it every bulk run.
-                                try:
-                                    if _parser is not None and _parser.is_card_skipped(note, fc):
-                                        should_process = False
-                                except Exception:
-                                    pass
-                            if has_hints and _need_version:
-                                try:
-                                    # Inline version extraction without extra DB hop
-                                    import re as _re, html as _html
-                                    from ..card_parser import _safe_loads
-                                    saved_ver = ""
-                                    for fval in (fields or []):
-                                        if not isinstance(fval, str):
-                                            continue
-                                        for m in _re.finditer(r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>', fval, _re.DOTALL | _re.IGNORECASE):
-                                            raw = _html.unescape(m.group(1) or "")
-                                            try:
-                                                parsed = _safe_loads(raw)
-                                            except Exception:
-                                                continue
-                                            if isinstance(parsed, dict):
-                                                card_key = f"c{ord_+1}"
-                                                if card_key in parsed and isinstance(parsed[card_key], dict):
-                                                    saved_ver = str(parsed[card_key].get("_version",""))
-                                                    break
-                                                elif "_version" in parsed:
-                                                    saved_ver = str(parsed.get("_version",""))
-                                                    break
-                                        if saved_ver:
-                                            break
-                                    if _v_lt and _v_lt(saved_ver, min_ver):
-                                        should_process = True
-                                except Exception:
-                                    pass
+                        def _cancel_after_confirm():
+                            self._pending_batch = None
 
-                            if should_process:
-                                final_ids.append(cid)
+                        _confirm_modeless(self, "AI-Hints", confirm_msg,
+                                           _finish_after_confirm,
+                                           on_cancel=_cancel_after_confirm)
+                        return
+
+
+                if self.batch_skip_existing_cb.isChecked():
+                    from aqt.qt import Qt, QProgressDialog, QApplication
+                    from ..card_parser import CardParser
+
+                    final_ids = []
+                    use_ver_gate = self.batch_regen_version_cb.isChecked()
+                    min_ver = self.batch_regen_min_version_edit.text().strip()
+
+                    try:
+                        _cfg = self.config if isinstance(getattr(self, "config", None), dict) else {}
+                        _parser = CardParser(
+                            mathjax_format=_cfg.get("mathjax_format", "delimiters"),
+                            fix_latex=_cfg.get("fix_latex", False),
+                        )
+                    except Exception:
+                        from ..reviewer_hooks import card_has_hints as _fallback_has_hints
+                        _parser = None
+
+                    progress = QProgressDialog("Scanning deck for eligible cards...", "Cancel", 0, len(source_cids), mw)
+                    progress.setWindowTitle("AI Hints - Card Scanner")
+                    # NonModal + main-window parent: the scan pumps the event
+                    # loop on a throttle, so Anki stays usable meanwhile.
+                    progress.setWindowModality(Qt.WindowModality.NonModal)
+                    progress.setMinimumDuration(0)
+                    # Prevent spurious wasCanceled() from window-close/ESC — handle
+                    # only explicit Cancel clicks; keep dialog responsive via processEvents
+                    try:
+                        progress.setCancelButton(None)
+                    except Exception:
+                        pass
+                    try:
+                        progress.setAutoClose(False)
+                        progress.setAutoReset(False)
+                    except Exception:
+                        pass
+
+                    def _fast_scan_gen():
+                        final_ids = []
+                        skipped_count = 0
+                    # Fast path: group sibling cloze cards by note so each note is
+                    # loaded and parsed once. Falls back to per-card checks on error.
+                        # Build cid -> (nid, ord) via a single batched SQL query.
+                        cid_to_nid_ord = {}
+                        if source_cids:
+                            chunk_sz = 900
+                            for s in range(0, len(source_cids), chunk_sz):
+                                chunk = source_cids[s:s+chunk_sz]
+                                placeholders = ",".join("?" for _ in chunk)
+                                try:
+                                    rows = mw.col.db.all(f"SELECT id, nid, ord FROM cards WHERE id IN ({placeholders})", *chunk)
+                                except Exception:
+                                    rows = []
+                                    for cid in chunk:
+                                        try:
+                                            c = mw.col.get_card(cid)
+                                            if c:
+                                                rows.append((c.id, c.nid, c.ord))
+                                        except Exception:
+                                            pass
+                                for r in rows:
+                                    try:
+                                        cid_to_nid_ord[int(r[0])] = (int(r[1]), int(r[2]))
+                                    except Exception:
+                                        pass
+
+                        # Invert to nid -> [(cid, ord)]
+                        from collections import defaultdict
+                        nid_to_cids = defaultdict(list)
+                        orphan_cids = []
+                        for cid in source_cids:
+                            tup = cid_to_nid_ord.get(cid)
+                            if tup is None:
+                                orphan_cids.append(cid)
                             else:
-                                skipped_count += 1
-                                if skipped_count < 5:
-                                    logger.debug(f"AI-Hints Batch: Skipping card {cid} (already has hints).")
+                                nid_to_cids[tup[0]].append((cid, tup[1]))
 
-                    # Orphan cids that had no cards row (deleted) - treat via fallback
-                    for cid in orphan_cids:
-                        processed_cards += 1
-                        # Let legacy path decide (will be skipped if card missing)
-                        try:
-                            from ..reviewer_hooks import _get_card_from_collection, card_has_hints
+                        total_notes = len(nid_to_cids) + len(orphan_cids)
+                        processed_notes = 0
+                        processed_cards = 0
+                        last_pump = time.time()
+
+                        # Pre-import version helper lazily
+                        _need_version = bool(use_ver_gate and min_ver)
+                        if _need_version:
+                            from ..reviewer_hooks import _version_less_than as _v_lt
+                        else:
+                            _v_lt = None
+
+                        for nid, cid_ord_list in list(nid_to_cids.items()):
+                            processed_notes += 1
+                            processed_cards += len(cid_ord_list)
+
+                            try:
+                                note = mw.col.get_note(nid)
+                            except Exception:
+                                # Note missing -> all its cards are eligible (nothing to skip)
+                                for cid, _ in cid_ord_list:
+                                    final_ids.append(cid)
+                                yield ("note", 0, 0)
+                                continue
+
+                            # Fast prefilter: if no ai-hints marker at all, skip parsing
+                            try:
+                                fields = getattr(note, "fields", None)
+                                if fields is None and hasattr(note, "values"):
+                                    fields = list(note.values())
+                                has_marker = False
+                                if isinstance(fields, (list, tuple)):
+                                    for f in fields:
+                                        if isinstance(f, str) and "ai-hints-json" in f:
+                                            has_marker = True
+                                            break
+                                if not has_marker:
+                                    for cid, _ in cid_ord_list:
+                                        final_ids.append(cid)
+                                    yield ("note", 0, 0)
+                                    continue
+                            except Exception:
+                                pass
+
+                            # Per-card check reusing the same note object
+                            for cid, ord_ in cid_ord_list:
+                                # Lightweight fake card for parser matching
+                                class _FC:
+                                    __slots__ = ("id","ord","nid","_note")
+                                    def __init__(self, _id,_ord,_nid,_note):
+                                        self.id=_id; self.ord=_ord; self.nid=_nid; self._note=_note
+                                    def note(self): return self._note
+                                fc = _FC(cid, ord_, nid, note)
+                                try:
+                                    block = _parser.find_hints_block(note, fc) if _parser else None
+                                    has_hints = bool(block)
+                                except Exception:
+                                    # Fallback to legacy helper
+                                    try:
+                                        from ..reviewer_hooks import card_has_hints as _ch
+                                        has_hints = bool(_ch(fc))
+                                    except Exception:
+                                        has_hints = False
+
+                                should_process = not has_hints
+                                if should_process:
+                                    # Already marked skipped (manual or auto): not
+                                    # missing, so don't re-queue it every bulk run.
+                                    try:
+                                        if _parser is not None and _parser.is_card_skipped(note, fc):
+                                            should_process = False
+                                    except Exception:
+                                        pass
+                                if has_hints and _need_version:
+                                    try:
+                                        # Inline version extraction without extra DB hop
+                                        import re as _re, html as _html
+                                        from ..card_parser import _safe_loads
+                                        saved_ver = ""
+                                        for fval in (fields or []):
+                                            if not isinstance(fval, str):
+                                                continue
+                                            for m in _re.finditer(r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>', fval, _re.DOTALL | _re.IGNORECASE):
+                                                raw = _html.unescape(m.group(1) or "")
+                                                try:
+                                                    parsed = _safe_loads(raw)
+                                                except Exception:
+                                                    continue
+                                                if isinstance(parsed, dict):
+                                                    card_key = f"c{ord_+1}"
+                                                    if card_key in parsed and isinstance(parsed[card_key], dict):
+                                                        saved_ver = str(parsed[card_key].get("_version",""))
+                                                        break
+                                                    elif "_version" in parsed:
+                                                        saved_ver = str(parsed.get("_version",""))
+                                                        break
+                                            if saved_ver:
+                                                break
+                                        if _v_lt and _v_lt(saved_ver, min_ver):
+                                            should_process = True
+                                    except Exception:
+                                        pass
+
+                                if should_process:
+                                    final_ids.append(cid)
+                                else:
+                                    skipped_count += 1
+                                    if skipped_count < 5:
+                                        logger.debug(f"AI-Hints Batch: Skipping card {cid} (already has hints).")
+
+                            yield ("note", processed_notes, processed_cards)
+                        # Orphan cids that had no cards row (deleted) - treat via fallback
+                        for cid in orphan_cids:
+                            processed_cards += 1
+                            # Let legacy path decide (will be skipped if card missing)
+                            try:
+                                from ..reviewer_hooks import _get_card_from_collection, card_has_hints
+                                c = _get_card_from_collection(cid)
+                                if not c:
+                                    yield ("note", 0, 0)
+                                    continue
+                                has_hints = card_has_hints(c)
+                                should_process = not has_hints
+                                if should_process:
+                                    try:
+                                        if _parser is not None and _parser.is_card_skipped(c.note(), c):
+                                            should_process = False
+                                    except Exception:
+                                        pass
+                                if has_hints and _need_version:
+                                    from ..reviewer_hooks import _card_saved_version, _version_less_than
+                                    if _version_less_than(_card_saved_version(c), min_ver):
+                                        should_process = True
+                                if should_process:
+                                    final_ids.append(cid)
+                                else:
+                                    skipped_count += 1
+                            except Exception:
+                                final_ids.append(cid)
+
+                            yield ("card", processed_cards, processed_cards)
+                        return (final_ids, skipped_count)
+                    def _fallback_scan_gen():
+                        final_ids = []
+                        skipped_count = 0
+                        for i, cid in enumerate(source_cids):
                             c = _get_card_from_collection(cid)
                             if not c:
+                                yield ("note", 0, 0)
                                 continue
                             has_hints = card_has_hints(c)
                             should_process = not has_hints
@@ -1359,165 +1492,95 @@ class BatchTabMixin:
                                         should_process = False
                                 except Exception:
                                     pass
-                            if has_hints and _need_version:
-                                from ..reviewer_hooks import _card_saved_version, _version_less_than
-                                if _version_less_than(_card_saved_version(c), min_ver):
+                            if has_hints and use_ver_gate and min_ver:
+                                saved_ver = _card_saved_version(c)
+                                if _version_less_than(saved_ver, min_ver):
                                     should_process = True
                             if should_process:
                                 final_ids.append(cid)
                             else:
                                 skipped_count += 1
-                        except Exception:
-                            final_ids.append(cid)
+                            yield ("card", len(source_cids), len(source_cids))
+                        return (final_ids, skipped_count)
+                    scan_gen = _fast_scan_gen()
+                    scan_mode = {"mode": "fast"}
 
-                    progress.setValue(len(source_cids))
-                    try:
-                        progress.close()
-                    except Exception:
-                        try:
-                            progress.hide()
-                        except Exception:
-                            pass
-                    logger.info(f"AI-Hints Batch Filtering: Filtered {len(source_cids)} cards -> {len(final_ids)} cards to process ({skipped_count} skipped).")
-                except Exception as e:
-                    logger.warning(f"AI-Hints Batch fast scan failed ({e}), falling back to per-card scan.")
-                    # Fallback: original per-card loop
-                    from ..reviewer_hooks import card_has_hints, _get_card_from_collection, _card_saved_version, _version_less_than
-                    final_ids = []
-                    skipped_count = 0
-                    for i, cid in enumerate(source_cids):
-                        if i % 10 == 0:
-                            progress.setValue(i)
-                            progress.setLabelText(f"Scanning card {i+1} of {len(source_cids)}...")
-                            QApplication.processEvents()
-                            if progress.wasCanceled():
-                                logger.info("AI-Hints Batch: Scanning canceled by user.")
-                                progress.close()
-                                return
-                        c = _get_card_from_collection(cid)
-                        if not c:
-                            continue
-                        has_hints = card_has_hints(c)
-                        should_process = not has_hints
-                        if should_process:
+                    def _scan_chunk():
+                        nonlocal scan_gen
+                        if progress.wasCanceled():
+                            logger.info("AI-Hints Batch: Scanning canceled by user.")
+                            progress.close()
+                            return
+                        deadline = time.monotonic() + 0.008
+                        while time.monotonic() < deadline:
                             try:
-                                if _parser is not None and _parser.is_card_skipped(c.note(), c):
-                                    should_process = False
-                            except Exception:
-                                pass
-                        if has_hints and use_ver_gate and min_ver:
-                            saved_ver = _card_saved_version(c)
-                            if _version_less_than(saved_ver, min_ver):
-                                should_process = True
-                        if should_process:
-                            final_ids.append(cid)
-                        else:
-                            skipped_count += 1
-                    progress.setValue(len(source_cids))
-                    try:
-                        progress.close()
-                    except Exception:
-                        try:
-                            progress.hide()
-                        except Exception:
-                            pass
-                    logger.info(f"AI-Hints Batch Filtering: Filtered {len(source_cids)} cards -> {len(final_ids)} cards to process ({skipped_count} skipped).")
-            else:
-                final_ids = list(source_cids)
+                                _kind, _a, _b = next(scan_gen)
+                            except StopIteration as _done:
+                                progress.setValue(len(source_cids))
+                                try:
+                                    progress.close()
+                                except Exception:
+                                    pass
+                                _fid, _skip = _done.value
+                                logger.info(f"AI-Hints Batch Filtering: Filtered {len(source_cids)} cards -> {len(_fid)} cards to process ({_skip} skipped).")
+                                _continue_after_scan(_fid, _skip)
+                                return
+                            except Exception as _e:
+                                if scan_mode["mode"] == "fast":
+                                    logger.warning(f"AI-Hints Batch fast scan failed ({_e}), falling back to per-card scan.")
+                                    scan_gen = _fallback_scan_gen()
+                                    scan_mode["mode"] = "fallback"
+                                    break
+                                logger.error(f"Config UI Batch Start Master Error: {_e}")
+                                try:
+                                    progress.close()
+                                except Exception:
+                                    pass
+                                info(f"Launch failed: {_e}")
+                                return
+                            progress.setValue(min(_b, len(source_cids)))
+                        progress.setLabelText(f"Scanning deck for eligible cards... ({min(_b, len(source_cids))}/{len(source_cids)} cards)")
+                        QTimer.singleShot(0, _scan_chunk)
 
-            logger.info(
-                f"AI-Hints Batch Scan: deck='{deck_name}' total_scanned={len(source_cids)} "
-                f"found_for_generation={len(final_ids)} skipped={skipped_count}"
-                f"{tag_filter_msg}"
-            )
-
-            if not final_ids:
-                # A full pass found nothing new to generate. The deck was still completely
-                # scanned, so advance the per-deck cursor here too — otherwise the NEXT run
-                # would re-scan the whole deck again (the deck never gets a cursor because
-                # the early return below skips the normal post-queue cursor recording).
-                if full_scan_done and deck_name not in ("Selected Cards", ENTIRE_COLLECTION):
-                    self._record_batch_scan_cursor(deck_name)
-                info("No cards need hint generation (all selected have hints already).")
-                return
-                
-            limit = self.batch_limit_spin.value()
-            chunked_ids = final_ids[:limit]
-            excess = len(final_ids) - limit
-
-            # Only a full, eligible pass advances the per-deck scan cursor: the deck is wholly
-            # scanned (no cards dropped to the safety limit) and it is not a selection run.
-            record_cursor = (excess <= 0) and deck_name not in ("Selected Cards", ENTIRE_COLLECTION)
-
-            is_native = self.rb_native_async.isChecked()
-            mode_str = "Native Cloud Batch" if is_native else "Local Background Queue"
-
-            confirm_msg = f"Ready to process {len(chunked_ids)} cards using **{mode_str}**."
-            if tag_filter_msg:
-                confirm_msg += f"\n\n{tag_filter_msg}."
-            if excess > 0:
-                confirm_msg += f"\n\n(Note: {excess} remaining skipped due to safety limits.)"
-            confirm_msg += "\n\nProceed with execution?"
-            if getattr(self, "_batch_force", False):
-                confirm_msg += "\n\n⚡ Forced: readiness + offline checks bypassed for this run."
-
-            # 3-way confirm: Proceed / View in Browser / Cancel so the user can
-            # inspect the exact queued cards before running. Modeless + NonModal:
-            # Anki stays fully usable while it is open, the dialog never closes
-            # on View, and the scan result is kept in self._pending_batch —
-            # no rescan to Proceed.
-            self._pending_batch = {
-                "chunked_ids": list(chunked_ids),
-                "deck_name": deck_name,
-                "record_cursor": record_cursor,
-                "is_native": is_native,
-                "force": getattr(self, "_batch_force", False),
-            }
-            self._batch_force = False
-            try:
-                from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
-                dlg = QDialog(self)
-                dlg.setWindowTitle("AI Hints - Confirm Batch")
-                # NonModal: never blocks Anki input and never yanks focus.
-                try:
-                    dlg.setWindowModality(Qt.WindowModality.NonModal)
-                except Exception:
-                    pass
-                lay = QVBoxLayout(dlg)
-                lbl = QLabel(confirm_msg)
-                lbl.setWordWrap(True)
-                lay.addWidget(lbl)
-                row = QHBoxLayout()
-                proceed_btn = QPushButton("Proceed")
-                proceed_btn.setDefault(True)
-                view_btn = QPushButton("View in Browser")
-                cancel_btn = QPushButton("Cancel")
-                row.addWidget(proceed_btn)
-                row.addWidget(view_btn)
-                row.addWidget(cancel_btn)
-                lay.addLayout(row)
-                dlg.setLayout(lay)
-                # Keep a ref so the modeless dialog isn't garbage-collected.
-                self._batch_confirm_dlg = dlg
-                view_btn.clicked.connect(lambda _checked=False: self._open_batch_cards_in_browser(
-                    (self._pending_batch or {}).get("chunked_ids", [])))
-                cancel_btn.clicked.connect(dlg.reject)
-                proceed_btn.clicked.connect(dlg.accept)
-                dlg.accepted.connect(self._finish_batch_start)
-                dlg.rejected.connect(lambda: setattr(self, "_pending_batch", None))
-                dlg.show()
-                return
-            except Exception:
-                if not askUser(confirm_msg):
-                    self._pending_batch = None
+                    QTimer.singleShot(0, _scan_chunk)
                     return
-                self._finish_batch_start()
-                return
-            
-        except Exception as e:
-            logger.error(f"Config UI Batch Start Master Error: {e}")
-            info(f"Launch failed: {e}")
+                else:
+                    final_ids = list(source_cids)
+                    _continue_after_scan(final_ids, 0)
+            except Exception as e:
+                logger.error(f"Config UI Batch Start Master Error: {e}")
+                info(f"Launch failed: {e}")
 
+
+        if hasattr(self, "selected_card_ids") and self.selected_card_ids:
+            source_cids = list(self.selected_card_ids)
+            deck_name = "Selected Cards"
+        else:
+            # Traditional deck-based search
+            if not self.rb_native_async.isChecked() and not batch_manager.local_queue_active and batch_manager.local_queue:
+                count = len(batch_manager.local_queue)
+
+                def _resume_old():
+                    started = batch_manager.start_local_sequential_queue(card_ids=None)
+                    if started:
+                        QTimer.singleShot(500, self._focus_batch_log)
+                        self._on_batch_method_changed()
+
+                def _discard_and_fresh():
+                    batch_manager.stop_local_queue()
+                    _fresh_start(True)
+
+                from .main_dialog import _confirm_modeless
+                _confirm_modeless(
+                    self, "AI-Hints",
+                    f"💾 **UNFINISHED BATCH DETECTED**\n\n"
+                    f"Found {count} cards waiting from your previous session.\n\n"
+                    f"Proceed to RESUME processing these cards.\n"
+                    f"Cancel to DISCARD the old queue and start a fresh batch.",
+                    _resume_old, on_cancel=_discard_and_fresh)
+                return
+            _from_deck = True
+        _fresh_start(_from_deck)
     def _open_batch_cards_in_browser(self, card_ids):
         """Show the exact queued cards in Anki's Browser. Never touches the
         confirm dialog or the pending scan, so no rescan is needed."""
@@ -1619,7 +1682,7 @@ class BatchTabMixin:
                         self._record_batch_scan_cursor(deck_name)
                     self.selected_card_ids = None
                     self.batch_deck_chooser.setEnabled(True)
-                    self.batch_deck_chooser.setEditable(False)
+                    self.batch_deck_chooser.setEditable(True)
                     self._refresh_deck_list()
                     QTimer.singleShot(500, self._focus_batch_log)
                 return
@@ -1655,7 +1718,8 @@ class BatchTabMixin:
                             "user_prompt": f"FRONT:\n{f}\n\nBACK:\n{b}"
                         })
                         actual_cids.append(cid)
-                    except: pass
+                    except Exception as e:
+                        logger.debug(f"AI-Hints: Native batch payload assembly skipped card {cid}: {e}")
 
                 if not items:
                     info("Failed to assemble content payload.")
@@ -1663,7 +1727,7 @@ class BatchTabMixin:
 
                 def _bg_run():
                     try:
-                        tooltip("Transmitting payload to Google...")
+                        mw.taskman.run_on_main(lambda: tooltip("Transmitting payload to Google..."))
                         resp = client.submit_gemini_batch(items)
                         jname = resp.get("name")
                         if jname:
@@ -1673,7 +1737,7 @@ class BatchTabMixin:
                                     self._record_batch_scan_cursor(deck_name)
                                 self.selected_card_ids = None
                                 self.batch_deck_chooser.setEnabled(True)
-                                self.batch_deck_chooser.setEditable(False)
+                                self.batch_deck_chooser.setEditable(True)
                                 self._refresh_deck_list()
                                 self.update_batch_status_tab()
                                 info(f"✅ Cloud Batch Initiated: {jname}\nMonitoring setup.")

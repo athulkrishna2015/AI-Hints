@@ -832,6 +832,24 @@ const staleWithRealHints = staleWithRealData.querySelector('.ai-hints-hint-list'
 if (!staleWithRealHints.includes("Ladakh hint")) throw new Error("Authoritative data should render for the current card");
 if (staleWithRealHints.includes("Dementia hint")) throw new Error("Stale raw c2 data must never render when authoritative data is present");
 
+console.log("\n--- TEST 32: RAPID CARD TRANSITIONS DO NOT BLEED ---");
+const rapidTest = createMockDOM({ isAddonActive: true, hasData: false });
+eval(scriptContent);
+window.aiHintsSetup({ id: 'card_a', ord: 0 }, { hints: ["A hint"], options: ["A opt"], correct_answer: "A opt" }, { is_generating: false }, true);
+let rapidA = rapidTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!rapidA || !rapidA.querySelector('.ai-hints-hint-list')) throw new Error("Card A should render its hints");
+window.aiHintsSetup({ id: 'card_b', ord: 0 }, { hints: ["B hint"], options: ["B opt"], correct_answer: "B opt" }, { is_generating: false }, true);
+const rapidB = rapidTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!rapidB || rapidB === rapidA) throw new Error("Card B should replace card A's container");
+const rapidBHints = rapidB.querySelector('.ai-hints-hint-list').querySelectorAll('li').map(li => li.innerHTML || li.textContent);
+if (!rapidBHints.includes("B hint") || rapidBHints.includes("A hint")) throw new Error("Card B must show only its own hints");
+window.aiHintsSetup({ id: 'card_a', ord: 0 }, null, { is_generating: false }, true);
+const rapidA2 = rapidTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!rapidA2) throw new Error("Edited card A should render an empty/generate container");
+if (rapidA2.querySelector('.ai-hints-hint-list')) throw new Error("Edited card A must not keep stale hints");
+const rapidLabels = rapidA2.querySelector('.ai-hints-btn-box').querySelectorAll('button').map(b => b.textContent);
+if (!rapidLabels.includes("Generate AI Hints")) throw new Error("Edited card A with no data should offer Generate");
+
 (async () => {
 console.log("\n--- TEST 31: SETUP WHILE EDITING IS DEFERRED, NOT DROPPED ---");
 const deferredTest = createMockDOM({ isAddonActive: true, hasData: false });

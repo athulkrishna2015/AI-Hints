@@ -149,7 +149,11 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
 
         providers = _providers_to_update(config)
         changed = False
-        changed_keys = set()
+        # Models pruned per provider. The save step applies these removals
+        # onto the freshly re-read config instead of copying whole pruned
+        # lists over it, so settings saved during the (minutes-long) fetch
+        # loop survive for the same keys.
+        removed_by_provider = {}
         removed_total = 0
         for provider in providers:
             try:
@@ -179,7 +183,7 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
                     fb[provider] = new_list
                     config["model_fallbacks"] = fb
                     changed = True
-                    changed_keys.add("model_fallbacks")
+                    removed_by_provider.setdefault(provider, set()).update(set(before) - set(new_list))
                     removed_total += len(before) - len(new_list)
 
             # Per-provider disabled fallbacks
@@ -193,7 +197,8 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
                     dfb[provider] = new_list
                     config["disabled_fallback_models"] = dfb
                     changed = True
-                    changed_keys.add("disabled_fallback_models")
+                    removed_by_provider.setdefault(provider, set()).update(set(before) - set(new_list))
+                    removed_total += len(before) - len(new_list)
 
             # Global fallback priority (list of [provider, model] pairs)
             for key in ("global_model_priority", "disabled_global_model_priority"):
@@ -208,7 +213,10 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
                     if new_list != before:
                         config[key] = new_list
                         changed = True
-                        changed_keys.add(key)
+                        removed_by_provider.setdefault(provider, set()).update(
+                            e[1] for e in before
+                            if isinstance(e, (list, tuple)) and len(e) >= 2
+                            and e[0] == provider and e[1] not in keep)
                         removed_total += len(before) - len(new_list)
 
             summary["providers"] += 1
@@ -225,11 +233,28 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
         def _save():
             try:
                 # Re-read the on-disk config: this fetch loop can take minutes,
-                # and the user may have saved settings while it ran. Only the
-                # keys this updater actually changed may be overwritten.
+                # and the user may have saved settings while it ran. Apply
+                # only this updater's prunings onto the fresh config instead
+                # of copying whole stale lists over it, so concurrent edits
+                # to the same keys (new models added, other settings) survive.
                 fresh = read_meta_config() or {}
-                for key in changed_keys:
-                    fresh[key] = config[key]
+                for _provider, _removed in removed_by_provider.items():
+                    if not _removed:
+                        continue
+                    for _key in ("model_fallbacks", "disabled_fallback_models"):
+                        _section = fresh.get(_key)
+                        if isinstance(_section, dict) and isinstance(_section.get(_provider), list):
+                            _section = dict(_section)
+                            _section[_provider] = [m for m in _section[_provider] if m not in _removed]
+                            fresh[_key] = _section
+                    for _key in ("global_model_priority", "disabled_global_model_priority"):
+                        _entries = fresh.get(_key)
+                        if isinstance(_entries, list):
+                            fresh[_key] = [
+                                e for e in _entries
+                                if not (isinstance(e, (list, tuple)) and len(e) >= 2
+                                        and e[0] == _provider and e[1] in _removed)
+                            ]
                 if "last_model_update" in config:
                     fresh["last_model_update"] = config["last_model_update"]
                 # write_pretty_config_preserve_keys swallows exceptions

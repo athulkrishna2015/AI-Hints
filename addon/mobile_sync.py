@@ -177,11 +177,20 @@ def auto_update_mobile_setup():
     pattern = r"<!-- AI-HINTS-BEGIN -->.*?<!-- AI-HINTS-END -->"
 
     try:
-        # Make the bulk template mutation undoable in one step.
-        try:
-            mw.checkpoint("AI-Hints: Update Mobile Templates")
-        except Exception:
-            pass
+        # Checkpoint lazily, just before the first actual template change,
+        # so routine config saves (which call this on every save) don't
+        # pollute Anki's undo stack when nothing needs updating.
+        checkpoint_done = False
+
+        def _checkpoint_once():
+            nonlocal checkpoint_done
+            if checkpoint_done:
+                return
+            checkpoint_done = True
+            try:
+                mw.checkpoint("AI-Hints: Update Mobile Templates")
+            except Exception:
+                pass
 
         updated_count = 0
 
@@ -204,6 +213,7 @@ def auto_update_mobile_setup():
                         )
                         new_html = _insert_template_block(clean_html, new_block, is_cloze=is_cloze, is_front=(side == 'qfmt'))
                         if new_html != old_html:
+                            _checkpoint_once()
                             tmpl[side] = new_html
                             model_changed = True
             

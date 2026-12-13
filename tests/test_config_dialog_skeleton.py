@@ -337,6 +337,57 @@ class OrphanScanNonBlockingTests(unittest.TestCase):
                         offenders.append(os.path.relpath(path, PROJECT_ROOT))
         self.assertEqual(offenders, [])
 
+    def test_support_tab_loads_kofi_lazily(self):
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "tab_support.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertIn("def showEvent", source)
+        self.assertNotIn("support_webview.setHtml", source)
+
+    def test_lifecycle_migration_uses_delta_write(self):
+        path = os.path.join(PROJECT_ROOT, "addon", "__init__.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertIn("write_pretty_config_preserve_keys", source)
+        self.assertNotIn("mw.addonManager.writeConfig", source)
+
+    def test_custom_provider_accept_fetch_is_background(self):
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "widgets.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index("    def validate_and_accept(self):")
+        seg = source[start:source.index("\n    def ", start + 1)]
+        self.assertIn("threading.Thread", seg)
+        self.assertIn("run_on_main", seg)
+
+    def test_no_modal_askuser_gates(self):
+        """Long-operation confirmations must use _confirm_modeless, not askUser."""
+        addon_dir = os.path.join(PROJECT_ROOT, "addon")
+        offenders = []
+        for root, _dirs, files in os.walk(addon_dir):
+            for fname in files:
+                if not fname.endswith(".py"):
+                    continue
+                path = os.path.join(root, fname)
+                with open(path, encoding="utf-8") as fh:
+                    if "askUser(" in fh.read():
+                        offenders.append(os.path.relpath(path, PROJECT_ROOT))
+        self.assertEqual(offenders, [])
+
+    def test_no_modal_exec_dialogs(self):
+        """Editor dialogs must be modeless show()+finished, never exec()."""
+        addon_dir = os.path.join(PROJECT_ROOT, "addon")
+        offenders = []
+        for root, _dirs, files in os.walk(addon_dir):
+            for fname in files:
+                if not fname.endswith(".py"):
+                    continue
+                path = os.path.join(root, fname)
+                with open(path, encoding="utf-8") as fh:
+                    if ".exec()" in fh.read():
+                        offenders.append(os.path.relpath(path, PROJECT_ROOT))
+        self.assertEqual(offenders, [])
+
     def test_maintenance_scans_use_chunked_helper(self):
         for name in ("on_convert_unicode_escapes", "on_tag_all_hinted",
                      "on_clean_naked_json"):
@@ -344,6 +395,31 @@ class OrphanScanNonBlockingTests(unittest.TestCase):
             self.assertIn("_run_chunked_progress", seg, name)
             self.assertNotIn("processEvents", seg, name)
             self.assertNotIn("get_orphaned_hints", seg, name)
+            self.assertNotIn("askUser(", seg, name)
+            self.assertIn("_confirm_modeless", seg, name)
+
+    def test_mobile_collection_waiter_survives_dialog_close(self):
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "tab_mobile.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index("def _run_when_collection_ready")
+        seg = source[start:source.index("\n    def ", start + 1)]
+        self.assertIn("RuntimeError", seg)
+        self.assertIn("_collection_wait_active", seg)
+
+    def test_batch_and_regen_scans_are_chunked(self):
+        path = os.path.join(PROJECT_ROOT, "addon", "config_ui", "tab_batch.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        # No synchronous event-pumping scan loops remain in the batch tab.
+        self.assertNotIn("QApplication.processEvents()", source)
+        self.assertIn("def _fast_scan_gen():", source)
+        self.assertIn("def _fallback_scan_gen():", source)
+        self.assertIn("QTimer.singleShot(0, _scan_chunk)", source)
+        # Regen-by-model drives the generator in slices, not the sync scan.
+        self.assertIn("_iter_stored_model_matches", source)
+        self.assertNotIn("find_cards_by_stored_model(", source)
+        self.assertIn("_confirm_modeless", source)
 
     def test_both_entry_points_delegate_to_shared_driver(self):
         seg = self._segment(self.ast.method("on_scan_orphans"))
@@ -356,6 +432,28 @@ class OrphanScanNonBlockingTests(unittest.TestCase):
         self.assertIn("_start_orphaned_hints_scan", standalone)
         self.assertNotIn("get_orphaned_hints", standalone)
         self.assertNotIn("find_notes", standalone)
+
+
+class FetchNonBlockingTests(unittest.TestCase):
+    """Provider fetch buttons must not run network calls on the UI thread."""
+
+    def _segment(self, path, start_marker):
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        start = source.index(start_marker)
+        nxt = source.find("\n    def ", start + 1)
+        return source[start:nxt if nxt != -1 else len(source)]
+
+    def test_custom_provider_fetch_runs_in_background(self):
+        seg = self._segment(
+            os.path.join(PROJECT_ROOT, "addon", "config_ui", "widgets.py"),
+            "    def on_fetch(self):")
+        self.assertIn("threading.Thread", seg)
+        self.assertIn("run_on_main", seg)
+
+    def test_main_fetch_completion_has_no_undefined_last_err(self):
+        seg = self._segment(DIALOG_PATH, "    def on_fetch_models(self")
+        self.assertNotIn("last_err", seg)
 
 
 if __name__ == "__main__":

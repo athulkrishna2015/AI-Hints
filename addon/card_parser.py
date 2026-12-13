@@ -1346,7 +1346,17 @@ class CardParser:
         # Clean up any HTML line breaks, divs, p tags, or styling tags that Anki's editor might have inserted
         cleaned = raw_payload.replace("&nbsp;", " ").replace("\xa0", " ")
         cleaned = re.sub(r'</?[a-zA-Z][a-zA-Z0-9]*\b[^>]*>', '\n', cleaned)
-        parsed = _loads_or_none(html.unescape(cleaned))
+        unescaped = html.unescape(cleaned)
+        parsed = _loads_or_none(unescaped)
+        if not isinstance(parsed, dict):
+            # Retry once with invalid JSON escapes repaired (e.g. a
+            # hand-edited or externally written block containing a bare
+            # \alpha). Without this the block looks hint-less forever:
+            # find_hints_block never matches and format migration skips it.
+            repaired = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', unescaped)
+            repaired = re.sub(r'\\(?![\"\\/bfnrtu])', r'\\\\', repaired)
+            if repaired != unescaped:
+                parsed = _loads_or_none(repaired)
         if not isinstance(parsed, dict):
             return {}
 

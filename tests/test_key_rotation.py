@@ -372,5 +372,30 @@ class TestKeyRotation(unittest.TestCase):
         self.assertEqual(headers.get("api-revision"), "2026-05-20")
 
 
+    def test_json_list_and_object_key_formats(self):
+        client = AIClient({"api_keys": {"gemini": '[{"name": "n1", "key": "kk1"}, {"key": "kk2"}, {"api_key": "kk3", "disabled": true}, "plain"]'}})
+        self.assertEqual(client._api_keys_for("gemini"), ["kk1", "kk2", "plain"])
+        self.assertEqual(client._key_identifier("gemini", "kk1"), "'n1' (ending in ...kk1)")
+
+        single = AIClient({"api_keys": {"gemini": '{"name": "solo", "key": "only"}'}})
+        self.assertEqual(single._api_keys_for("gemini"), ["only"])
+
+    def test_custom_readiness_fetch_is_cached(self):
+        """Readiness polls must not turn into a network fetch per check."""
+        import addon.ai_client as ai_mod
+        ai_mod._READINESS_FETCH_CACHE.clear()
+        self.addCleanup(ai_mod._READINESS_FETCH_CACHE.clear)
+        cfg = {
+            "custom_providers": {"myprov": {"url": "http://localhost:9/v1", "api_key": "k"}},
+            "api_keys": {}, "models": {}, "model_fallbacks": {},
+        }
+        client = AIClient(cfg)
+        calls = []
+        client.fetch_models = lambda p: calls.append(p) or []
+        for _ in range(3):
+            self.assertFalse(client._is_provider_ready("myprov"))
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

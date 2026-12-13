@@ -294,10 +294,11 @@ class LogTabMixin:
         return tab
 
     def emergency_stop(self):
-        if askUser("Are you sure you want to stop all active generations? This will clear the current queue."):
-            batch_manager.stop_all()
-            self.load_log()
-
+        from .main_dialog import _confirm_modeless
+        def _proceed():
+                batch_manager.stop_all()
+                self.load_log()
+        _confirm_modeless(self, "AI-Hints", "Are you sure you want to stop all active generations? This will clear the current queue.", _proceed)
     def load_log(self):
         log_file = self._current_log_path()
         self.log_path_edit.setText(os.path.abspath(log_file))

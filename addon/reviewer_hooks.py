@@ -7,6 +7,7 @@ from anki.errors import NotFoundError
 from aqt import mw, gui_hooks
 from aqt.qt import QMessageBox, QMenu, QAction, QPoint, Qt, QDialog, QVBoxLayout, QTimer
 from .logger import logger, info, tooltip, state
+from .config_io import escape_search_quoted
 from .card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
 from .card_parser import _json_size_depth_guard as _cp_json_guard
 
@@ -79,6 +80,21 @@ def _generation_is_current(card_id, token):
     return _generation_tokens.get(card_id) == token
 
 
+def _schedule_generation_done(card_id, on_done, result):
+    """Deliver a finished generation to the main thread.
+
+    If scheduling itself fails (e.g. profile closing), clear the
+    generating/token state here — otherwise the card stays in
+    _generating_card_ids forever and every later generation attempt
+    for it early-returns as "already generating".
+    """
+    try:
+        mw.taskman.run_on_main(lambda: on_done(result))
+    except Exception:
+        _generating_card_ids.discard(card_id)
+        _generation_tokens.pop(card_id, None)
+
+
 def _pregen_data_matches_card(card, data, parser):
     """Validate disk-cache entries against the exact prompt source when known."""
     if not isinstance(data, dict) or "_pregen_front" not in data or "_pregen_back" not in data:
@@ -115,9 +131,14 @@ from collections import UserDict
 
 class PregenCache(UserDict):
     """Disk-backed dictionary to persist pre-generated data across Anki sessions."""
+    _MAX_ENTRIES = 500
+
     def __init__(self, filepath):
         super().__init__()
         self.filepath = filepath
+        import threading as _threading
+        self._save_lock = _threading.Lock()
+        self._save_gen = 0
         self.load()
 
     def load(self):
@@ -132,21 +153,32 @@ class PregenCache(UserDict):
 
     def save(self):
         import threading as _threading
+        with self._save_lock:
+            self._save_gen += 1
+            my_gen = self._save_gen
         snapshot = {str(k): v for k, v in self.data.items()}
         path = self.filepath
         def _write():
-            try:
-                from .config_io import atomic_write_json
-                atomic_write_json(path, snapshot)
-            except Exception as e:
-                from .logger import logger
-                logger.error(f"Failed to save pregen cache: {e}")
+            # Serialize writers and skip superseded snapshots: without the
+            # generation check, a delayed older save thread could overwrite
+            # a newer cache file with stale contents.
+            with self._save_lock:
+                if my_gen != self._save_gen:
+                    return
+                try:
+                    from .config_io import atomic_write_json
+                    atomic_write_json(path, snapshot)
+                except Exception as e:
+                    from .logger import logger
+                    logger.error(f"Failed to save pregen cache: {e}")
         t = _threading.Thread(target=_write, daemon=True)
         t.start()
         return t
 
     def __setitem__(self, key, value):
         super().__setitem__(key, value)
+        while len(self.data) > self._MAX_ENTRIES:
+            del self.data[next(iter(self.data))]
         self.save()
 
     def __delitem__(self, key):
@@ -831,6 +863,16 @@ def redo_last_ai_update():
         note = card.note()
         fields = list(note.values()) if hasattr(note, "values") else getattr(note, "fields", [])
         card._snap_note = note
+        new_fields, msg, changed = _apply_restore_to_fields(fields, card, snap)
+        if new_fields is None:
+            aqt_tooltip(f"AI-Hints: {msg}")
+            return
+        if not changed:
+            aqt_tooltip(msg)
+            # Re-push so the redo stack isn't consumed by a no-op (mirrors
+            # undo_last_ai_update), and don't pollute the undo stack.
+            _ai_redo_stack.append(snap)
+            return
         # The current (pre-redo) state becomes undoable again.
         cur = _capture_ai_snapshot(card)
         _push_ai_undo({
@@ -839,13 +881,6 @@ def redo_last_ai_update():
             "field_idx": (cur or {}).get("field_idx", snap.get("field_idx", 0)),
             "block_html": (cur or {}).get("block_html"),
         })
-        new_fields, msg, changed = _apply_restore_to_fields(fields, card, snap)
-        if new_fields is None:
-            aqt_tooltip(f"AI-Hints: {msg}")
-            return
-        if not changed:
-            aqt_tooltip(msg)
-            return
         if hasattr(note, "fields"):
             note.fields[:] = new_fields
         _invalidate_hints_block_cache(note)
@@ -2524,25 +2559,26 @@ def on_sidebar_context_menu(sidebar, menu, item, index) -> None:
     # Action 4: Clear AI-Hints
     act_clear = ai_menu.addAction("Clear AI-Hints")
     def on_clear_triggered() -> None:
-        if not askUser(f"Are you sure you want to clear AI Hints from all {len(card_ids)} cards in this group?"):
-            return
-        mw.checkpoint("Clear AI Hints")
-        res = clear_ai_hints_for_cards(card_ids)
-        changed_cards = res[1]
+        from .config_ui.main_dialog import _confirm_modeless
+        def _proceed():
+            mw.checkpoint("Clear AI Hints")
+            res = clear_ai_hints_for_cards(card_ids)
+            changed_cards = res[1]
         
-        browser = getattr(sidebar, "browser", None)
-        if browser:
-            refresh_browser = getattr(browser, "onReset", None)
-            if callable(refresh_browser):
-                try:
-                    refresh_browser()
-                except Exception as e:
-                    logger.error(f"Failed to refresh browser after clearing: {e}")
+            browser = getattr(sidebar, "browser", None)
+            if browser:
+                refresh_browser = getattr(browser, "onReset", None)
+                if callable(refresh_browser):
+                    try:
+                        refresh_browser()
+                    except Exception as e:
+                        logger.error(f"Failed to refresh browser after clearing: {e}")
                     
-        if changed_cards:
-            tooltip(f"AI-Hints: Cleared cached data from {changed_cards} cards.")
-        else:
-            tooltip("AI-Hints: No cached data found on the selected cards.")
+            if changed_cards:
+                tooltip(f"AI-Hints: Cleared cached data from {changed_cards} cards.")
+            else:
+                tooltip("AI-Hints: No cached data found on the selected cards.")
+        _confirm_modeless(mw, "AI-Hints", f"Are you sure you want to clear AI Hints from all {len(card_ids)} cards in this group?", _proceed)
     act_clear.triggered.connect(on_clear_triggered)
 
 def on_deck_browser_context_menu(menu, did) -> None:
@@ -2588,7 +2624,7 @@ def on_deck_browser_context_menu(menu, did) -> None:
         
         def run_skip(col) -> tuple[str, list[int]]:
             deck_name = get_deck_name(col)
-            card_ids = col.find_cards(f'\"deck:{deck_name}\"')
+            card_ids = col.find_cards(f'"deck:{escape_search_quoted(deck_name)}"')
             return deck_name, card_ids
             
         def on_success(res) -> None:
@@ -2596,25 +2632,25 @@ def on_deck_browser_context_menu(menu, did) -> None:
             if not card_ids:
                 tooltip("AI-Hints: No cards found in this deck.")
                 return
-            if not askUser(f"Are you sure you want to mark all {len(card_ids)} cards in deck '{deck_name}' as skipped for AI hints?"):
-                return
+            from .config_ui.main_dialog import _confirm_modeless
+            def _proceed():
             
-            def do_skip(col):
-                return skip_ai_hints_for_cards(card_ids)
+                def do_skip(col):
+                    return skip_ai_hints_for_cards(card_ids)
                 
-            def on_skip_done(skip_res):
-                total, changed, changed_notes = skip_res
-                if changed > 0:
-                    tooltip(f"AI-Hints: Marked {changed} cards as skipped.")
-                else:
-                    tooltip("AI-Hints: Cards were already skipped or couldn't be updated.")
+                def on_skip_done(skip_res):
+                    total, changed, changed_notes = skip_res
+                    if changed > 0:
+                        tooltip(f"AI-Hints: Marked {changed} cards as skipped.")
+                    else:
+                        tooltip("AI-Hints: Cards were already skipped or couldn't be updated.")
                     
-            QueryOp(
-                parent=mw,
-                op=do_skip,
-                success=on_skip_done,
-            ).run_in_background()
-            
+                QueryOp(
+                    parent=mw,
+                    op=do_skip,
+                    success=on_skip_done,
+                ).run_in_background()
+            _confirm_modeless(mw, "AI-Hints", f"Are you sure you want to mark all {len(card_ids)} cards in deck '{deck_name}' as skipped for AI hints?", _proceed)
         QueryOp(
             parent=mw,
             op=run_skip,
@@ -2631,7 +2667,7 @@ def on_deck_browser_context_menu(menu, did) -> None:
         
         def run_unskip(col) -> tuple[str, list[int], int]:
             deck_name = get_deck_name(col)
-            card_ids = col.find_cards(f'\"deck:{deck_name}\"')
+            card_ids = col.find_cards(f'"deck:{escape_search_quoted(deck_name)}"')
             config = _get_config() or {}
             parser = CardParser(
                 mathjax_format=config.get("mathjax_format", "delimiters"),
@@ -2699,28 +2735,26 @@ def on_deck_browser_context_menu(menu, did) -> None:
             if skipped_count == 0:
                 tooltip("AI-Hints: No skipped cards found in this deck.")
                 return
-            if not askUser(
-                f"Are you sure you want to re-enable AI hints for {skipped_count} "
-                f"skipped card{'s' if skipped_count != 1 else ''} in deck '{deck_name}'?"
-            ):
-                return
+            from .config_ui.main_dialog import _confirm_modeless
+            def _proceed():
             
-            def do_unskip(col):
-                return unskip_ai_hints_for_cards(card_ids)
+                def do_unskip(col):
+                    return unskip_ai_hints_for_cards(card_ids)
                 
-            def on_unskip_done(unskip_res):
-                total, changed, changed_notes = unskip_res
-                if changed > 0:
-                    tooltip(f"AI-Hints: Re-enabled AI generation for {changed} cards.")
-                else:
-                    tooltip("AI-Hints: Selected cards were not in skipped status.")
+                def on_unskip_done(unskip_res):
+                    total, changed, changed_notes = unskip_res
+                    if changed > 0:
+                        tooltip(f"AI-Hints: Re-enabled AI generation for {changed} cards.")
+                    else:
+                        tooltip("AI-Hints: Selected cards were not in skipped status.")
                     
-            QueryOp(
-                parent=mw,
-                op=do_unskip,
-                success=on_unskip_done,
-            ).run_in_background()
-            
+                QueryOp(
+                    parent=mw,
+                    op=do_unskip,
+                    success=on_unskip_done,
+                ).run_in_background()
+            _confirm_modeless(mw, "AI-Hints", f"Are you sure you want to re-enable AI hints for {skipped_count} "
+                f"skipped card{'s' if skipped_count != 1 else ''} in deck '{deck_name}'?", _proceed)
         QueryOp(
             parent=mw,
             op=run_unskip,
@@ -2737,7 +2771,7 @@ def on_deck_browser_context_menu(menu, did) -> None:
         
         def run_clear(col) -> tuple[str, list[int]]:
             deck_name = get_deck_name(col)
-            card_ids = col.find_cards(f'\"deck:{deck_name}\"')
+            card_ids = col.find_cards(f'"deck:{escape_search_quoted(deck_name)}"')
             return deck_name, card_ids
             
         def on_success(res) -> None:
@@ -2745,25 +2779,25 @@ def on_deck_browser_context_menu(menu, did) -> None:
             if not card_ids:
                 tooltip("AI-Hints: No cards found in this deck.")
                 return
-            if not askUser(f"Are you sure you want to clear AI hints from all {len(card_ids)} cards in deck '{deck_name}'? This cannot be undone."):
-                return
+            from .config_ui.main_dialog import _confirm_modeless
+            def _proceed():
                 
-            def do_clear(col):
-                return clear_ai_hints_for_cards(card_ids)
+                def do_clear(col):
+                    return clear_ai_hints_for_cards(card_ids)
                 
-            def on_clear_done(clear_res):
-                total, changed, changed_notes = clear_res
-                if changed > 0:
-                    tooltip(f"AI-Hints: Cleared data from {changed} cards.")
-                else:
-                    tooltip("AI-Hints: No data found to clear.")
+                def on_clear_done(clear_res):
+                    total, changed, changed_notes = clear_res
+                    if changed > 0:
+                        tooltip(f"AI-Hints: Cleared data from {changed} cards.")
+                    else:
+                        tooltip("AI-Hints: No data found to clear.")
                     
-            QueryOp(
-                parent=mw,
-                op=do_clear,
-                success=on_clear_done,
-            ).run_in_background()
-            
+                QueryOp(
+                    parent=mw,
+                    op=do_clear,
+                    success=on_clear_done,
+                ).run_in_background()
+            _confirm_modeless(mw, "AI-Hints", f"Are you sure you want to clear AI hints from all {len(card_ids)} cards in deck '{deck_name}'? This cannot be undone.", _proceed)
         QueryOp(
             parent=mw,
             op=run_clear,
@@ -3424,7 +3458,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
         import urllib.error
         try:
             res = client.generate_options(front, back, override_provider=override_provider, only_this_provider=bool(override_provider), override_model=override_model)
-            mw.taskman.run_on_main(lambda: on_done(res))
+            _schedule_generation_done(card_id, on_done, res)
         except Exception as e:
             logger.error(f"AI-Hints generation error: {e}")
             
@@ -3440,7 +3474,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
                 "_ai_error_type": "Offline" if is_network else "Failed",
                 "_ai_error_msg": str(e)
             }
-            mw.taskman.run_on_main(lambda: on_done(payload))
+            _schedule_generation_done(card_id, on_done, payload)
 
     threading.Thread(target=run_async, daemon=True).start()
 
@@ -3509,15 +3543,11 @@ def collect_stored_models() -> list:
         return []
     return sorted(models.keys(), key=str.lower)
 
-def find_cards_by_stored_model(model_filter, progress_cb=None, update_every=50, note_ids=None, card_ids=None) -> list:
-    """Return card ids whose stored AI _model matches model_filter (case-insensitive).
+def _iter_stored_model_matches(model_filter, note_ids=None, card_ids=None):
+    """Yield (scanned, total, matched) after each note; return matched card ids.
 
-    By default the whole collection is scanned. Pass `note_ids` to limit the
-    scan to a set of note ids (e.g. a deck), and/or `card_ids` to further
-    restrict matches to a set of card ids (e.g. a browser selection).
-
-    progress_cb(scanned, total, matched) is invoked roughly every `update_every`
-    notes so the caller can keep the UI responsive / animate a progress indicator.
+    Generator form of find_cards_by_stored_model so callers can drive the
+    scan in non-blocking timer slices instead of one synchronous loop.
     """
     target = (model_filter or "").strip().lower()
     if not target:
@@ -3542,8 +3572,10 @@ def find_cards_by_stored_model(model_filter, progress_cb=None, update_every=50, 
                 note = mw.col.get_note(nid)
                 cards = note.cards()
             except Exception:
+                yield (idx + 1, total, len(matches))
                 continue
             if not cards:
+                yield (idx + 1, total, len(matches))
                 continue
             multi = len(cards) > 1
             for entry in parser._extract_all_hints_from_fields(note):
@@ -3575,11 +3607,30 @@ def find_cards_by_stored_model(model_filter, progress_cb=None, update_every=50, 
                         seen.add(marker)
                         matches.append(c.id)
                     break
-            if progress_cb and (idx % update_every == 0 or idx == total - 1):
-                progress_cb(idx + 1, total, len(matches))
+            yield (idx + 1, total, len(matches))
     except Exception as e:
         logger.error(f"AI-Hints: Failed to scan cards by stored model: {e}")
     return matches
+
+
+def find_cards_by_stored_model(model_filter, progress_cb=None, update_every=50, note_ids=None, card_ids=None) -> list:
+    """Return card ids whose stored AI _model matches model_filter (case-insensitive).
+
+    By default the whole collection is scanned. Pass `note_ids` to limit the
+    scan to a set of note ids (e.g. a deck), and/or `card_ids` to further
+    restrict matches to a set of card ids (e.g. a browser selection).
+
+    progress_cb(scanned, total, matched) is invoked roughly every `update_every`
+    notes so the caller can keep the UI responsive / animate a progress indicator.
+    """
+    gen = _iter_stored_model_matches(model_filter, note_ids=note_ids, card_ids=card_ids)
+    try:
+        while True:
+            scanned, total, matched = next(gen)
+            if progress_cb and ((scanned - 1) % update_every == 0 or scanned == total):
+                progress_cb(scanned, total, matched)
+    except StopIteration as done:
+        return done.value or []
 
 def _card_saved_version(card) -> str:
     """Return the addon version string stored inside the card's JSON block.
@@ -3633,7 +3684,16 @@ def _version_less_than(v1: str, v2: str) -> bool:
     """
     def _parse(v: str):
         try:
-            parts = [int(x) for x in str(v).strip().lstrip("v").split(".")]
+            parts = []
+            for piece in str(v).strip().lstrip("v").split("."):
+                # Tolerate suffixes like "7-beta": take the leading integer.
+                digits = ""
+                for ch in piece.strip():
+                    if ch.isdigit():
+                        digits += ch
+                    else:
+                        break
+                parts.append(int(digits) if digits else 0)
             # Pad to 3 components
             while len(parts) < 3:
                 parts.append(0)
@@ -3820,6 +3880,10 @@ def on_state_shortcuts_will_change(state: str, shortcuts: list) -> None:
         for pos, (existing_key, existing_action) in enumerate(shortcuts):
             if existing_key != key:
                 continue
+            if getattr(existing_action, "_ai_hints_option_wrapper", False):
+                # Already wrapped by a previous state change; wrapping again
+                # would grow the call chain on every review entry.
+                return
 
             # Anki already owns 1-4 for answer ratings. Preserve that action
             # on the answer side while taking priority on the question side.
@@ -3833,6 +3897,7 @@ def on_state_shortcuts_will_change(state: str, shortcuts: list) -> None:
                 else:
                     original()
 
+            option_or_anki_rating._ai_hints_option_wrapper = True
             shortcuts[pos] = (key, option_or_anki_rating)
             return
 

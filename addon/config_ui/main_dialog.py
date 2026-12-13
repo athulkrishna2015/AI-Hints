@@ -1149,10 +1149,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                     else:
                         if not silent:
                             from ..ai_client import LAST_FETCH_ERROR
-                            reason = LAST_FETCH_ERROR.get(provider)
-                            if not reason and last_err is not None:
-                                reason = str(last_err)
-                            reason = reason or "check connection / API key"
+                            reason = LAST_FETCH_ERROR.get(provider) or "check connection / API key"
                             info(f"Could not fetch models for {provider.capitalize()}: {reason}.")
                 mw.taskman.run_on_main(_done)
             except Exception as e:
@@ -1241,8 +1238,13 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
 
     def on_add_custom(self):
         dlg = CustomProviderDialog(self, config=self.config)
-        if dlg.exec():
-            self._save_custom_dialog(dlg)
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                self._save_custom_dialog(dlg)
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def on_edit_custom(self):
         item = self.custom_list.currentItem()
@@ -1250,8 +1252,13 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         name = item.text()
         data = self.custom_providers_data.get(name, {})
         dlg = CustomProviderDialog(self, name=name, data=data, config=self.config)
-        if dlg.exec():
-            self._save_custom_dialog(dlg, old_name=name)
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                self._save_custom_dialog(dlg, old_name=name)
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def on_remove_custom(self):
         item = self.custom_list.currentItem()
@@ -1264,31 +1271,28 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         if not self.default_config: return
         tab_text = self.tabs.tabText(self.tabs.currentIndex())
         if tab_text == "General":
-            if askUser("⚠️ WARNING: This will immediately restore all General settings. Continue?"):
-                self.on_restore_general()
+            _confirm_modeless(self, "AI-Hints", "⚠️ WARNING: This will immediately restore all General settings. Continue?", self.on_restore_general)
         elif tab_text == "AI Providers":
-            if askUser("⚠️ WARNING: This will immediately restore all model names and priorities. Continue?"):
-                self.on_restore_providers()
+            _confirm_modeless(self, "AI-Hints", "⚠️ WARNING: This will immediately restore all model names and priorities. Continue?", self.on_restore_providers)
         elif tab_text == "Advanced":
-            if askUser("⚠️ WARNING: This will immediately restore system prompt and field settings. Continue?"):
-                self.on_restore_advanced()
+            _confirm_modeless(self, "AI-Hints", "⚠️ WARNING: This will immediately restore system prompt and field settings. Continue?", self.on_restore_advanced)
         else:
             tooltip("No defaults to restore for this tab.")
 
     def on_restore_models_only(self):
         if not self.default_config: return
-        if not askUser("⚠️ WARNING: This will restore model selections. Continue?"): return
-        c = self.default_config
-        models = c.get("models", {}) or {}
-        for p, edit in self.model_edits.items():
-            model_name = models.get(p, DEFAULT_MODELS.get(p, ""))
-            if edit.findText(model_name) == -1: edit.addItem(model_name)
-            edit.setCurrentText(model_name)
-        local_model = c.get("local_endpoint", {}).get("model", "")
-        if self.local_model_edit.findText(local_model) == -1: self.local_model_edit.addItem(local_model)
-        self.local_model_edit.setCurrentText(local_model)
-        tooltip("Default models restored.")
-
+        def _proceed():
+            c = self.default_config
+            models = c.get("models", {}) or {}
+            for p, edit in self.model_edits.items():
+                model_name = models.get(p, DEFAULT_MODELS.get(p, ""))
+                if edit.findText(model_name) == -1: edit.addItem(model_name)
+                edit.setCurrentText(model_name)
+            local_model = c.get("local_endpoint", {}).get("model", "")
+            if self.local_model_edit.findText(local_model) == -1: self.local_model_edit.addItem(local_model)
+            self.local_model_edit.setCurrentText(local_model)
+            tooltip("Default models restored.")
+        _confirm_modeless(self, "AI-Hints", "⚠️ WARNING: This will restore model selections. Continue?", _proceed)
     def on_restore_general(self):
         if not self.default_config: return
         c = self.default_config
@@ -1611,6 +1615,15 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         raw_models = config.get("models", {}) or {}
         if isinstance(raw_models, dict): models.update(raw_models)
         for provider, model in list(models.items()):
+            # Hand-edited configs may carry non-string model values (list,
+            # number, null); coercing here keeps the legacy-replacement
+            # lookup (which needs a hashable key) from crashing save/load.
+            if isinstance(model, (list, tuple)):
+                model = next((str(m) for m in model if m), "")
+            elif model is None:
+                model = ""
+            elif not isinstance(model, str):
+                model = str(model)
             models[provider] = LEGACY_MODEL_REPLACEMENTS.get((provider, model), model)
         config["models"] = models
         model_fallbacks = {p: list(f) for p, f in MODEL_FALLBACKS.items()}
@@ -1623,11 +1636,28 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         priority = config.get("provider_priority", [])
         if not isinstance(priority, list): priority = PROVIDER_ORDER + custom_names
         available = set(PROVIDER_ORDER + custom_names)
-        priority = [p for p in priority if p in available]
+        _seen_priority = set()
+        _deduped_priority = []
+        for p in priority:
+            if p in available and p not in _seen_priority:
+                _seen_priority.add(p)
+                _deduped_priority.append(p)
+        priority = _deduped_priority
         for p in PROVIDER_ORDER + custom_names:
             if p not in priority: priority.append(p)
         config["provider_priority"] = priority
-        config.setdefault("disabled_providers", [])
+        # Coerce alternative hand-edited shapes to a list: a bare string
+        # would otherwise be treated as a set of characters by
+        # derive_active_provider (silently not disabling anything), and a
+        # dict form should keep only its truthy keys.
+        _disabled = config.get("disabled_providers", [])
+        if isinstance(_disabled, str):
+            _disabled = [p.strip() for p in _disabled.replace(";", ",").replace("\n", ",").replace("\r", ",").split(",") if p.strip()]
+        elif isinstance(_disabled, dict):
+            _disabled = [str(k) for k, v in _disabled.items() if v]
+        elif not isinstance(_disabled, (list, tuple)):
+            _disabled = []
+        config["disabled_providers"] = [str(p) for p in _disabled if p]
         derived = derive_active_provider(config)
         if derived:
             config["ai_provider"] = derived
@@ -1731,52 +1761,52 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         query = self._get_maint_search_query()
         scope_str = "your entire collection" if not query else f"the deck '{self.maint_deck_cb.currentText()}'"
 
-        if not askUser(f"This will scan {scope_str} and convert any legacy AI hints JSON data with hex escape codes (like \\uXXXX) into readable text and apply pretty formatting.\n\nContinue?"):
-            return
+        def _proceed():
 
-        mw.checkpoint("Convert Unicode Escapes")
+            mw.checkpoint("Convert Unicode Escapes")
 
-        parser = CardParser(
-            mathjax_format=self.config.get("mathjax_format", "delimiters"),
-            fix_latex=self.config.get("fix_latex", False)
-        )
-
-        nids = mw.col.find_notes(query)
-        total = len(nids)
-        if total == 0:
-            _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
-            return
-
-        # Non-blocking scan: runs in QTimer slices behind a modeless
-        # progress dialog so Anki stays usable while it converts.
-        changed = {"count": 0}
-        logger.info(f"AI-Hints: Starting Unicode conversion for {scope_str}.")
-
-        def _convert_one(i):
-            nid = nids[i]
-            try:
-                note = mw.col.get_note(nid)
-                if parser.format_unformatted_blocks_in_note(note):
-                    mw.col.update_note(note)
-                    changed["count"] += 1
-            except Exception as note_err:
-                logger.error(f"Error converting note {nid} Unicode escapes: {note_err}")
-
-        def _convert_done(cancelled, processed):
-            mw.reset()
-            if cancelled:
-                logger.info(f"AI-Hints: Unicode conversion CANCELLED by user. Processed {processed} notes, updated {changed['count']}.")
-            logger.info(f"AI-Hints: Unicode conversion COMPLETED. Successfully updated and pretty-printed AI hints in {changed['count']} notes.")
-            _show_info_nonmodal(
-                self, "AI-Hints",
-                f"🎉 Conversion Complete!\n\n"
-                f"Successfully updated and pretty-printed AI hints in {changed['count']} notes.",
+            parser = CardParser(
+                mathjax_format=self.config.get("mathjax_format", "delimiters"),
+                fix_latex=self.config.get("fix_latex", False)
             )
 
-        _run_chunked_progress(
-            self, f"Converting Unicode escapes in {scope_str}...", total,
-            _convert_one, _convert_done, scan_key="unicode_convert")
+            nids = mw.col.find_notes(query)
+            total = len(nids)
+            if total == 0:
+                _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
+                return
 
+            # Non-blocking scan: runs in QTimer slices behind a modeless
+            # progress dialog so Anki stays usable while it converts.
+            changed = {"count": 0}
+            logger.info(f"AI-Hints: Starting Unicode conversion for {scope_str}.")
+
+            def _convert_one(i):
+                nid = nids[i]
+                try:
+                    note = mw.col.get_note(nid)
+                    if parser.format_unformatted_blocks_in_note(note):
+                        mw.col.update_note(note)
+                        changed["count"] += 1
+                except Exception as note_err:
+                    logger.error(f"Error converting note {nid} Unicode escapes: {note_err}")
+
+            def _convert_done(cancelled, processed):
+                mw.reset()
+                if cancelled:
+                    logger.info(f"AI-Hints: Unicode conversion CANCELLED by user. Processed {processed} notes, updated {changed['count']}.")
+                logger.info(f"AI-Hints: Unicode conversion COMPLETED. Successfully updated and pretty-printed AI hints in {changed['count']} notes.")
+                _show_info_nonmodal(
+                    self, "AI-Hints",
+                    f"🎉 Conversion Complete!\n\n"
+                    f"Successfully updated and pretty-printed AI hints in {changed['count']} notes.",
+                )
+
+            _run_chunked_progress(
+                self, f"Converting Unicode escapes in {scope_str}...", total,
+                _convert_one, _convert_done, scan_key="unicode_convert")
+
+        _confirm_modeless(self, "AI-Hints", f"This will scan {scope_str} and convert any legacy AI hints JSON data with hex escape codes (like \\uXXXX) into readable text and apply pretty formatting.\n\nContinue?", _proceed)
     def on_scan_orphans(self):
         """Scans the entire collection to find and list orphaned AI hints in JSON blocks."""
 
@@ -1821,59 +1851,57 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         query = self._get_maint_search_query()
         scope_str = "your entire collection" if not query else f"the deck '{self.maint_deck_cb.currentText()}'"
 
-        if not askUser(
-            f"This will scan {scope_str} and tag every note that already contains saved AI-Hints "
+        def _proceed():
+
+            nids = mw.col.find_notes(query)
+            total = len(nids)
+            if total == 0:
+                _show_info_nonmodal(self, "Tag All", "No notes found in the selected scope!")
+                return
+
+            # Non-blocking scan in QTimer slices (see _run_chunked_progress).
+            tagged = {"count": 0}
+
+            def _tag_one(i):
+                nid = nids[i]
+                try:
+                    note = mw.col.get_note(nid)
+                    if hint_tag in note.tags:
+                        return
+                    has_hint_data = any(
+                        "ai-hints-json" in value or "ai-hints-container" in value
+                        for value in note.values()
+                    )
+                    if not has_hint_data:
+                        return
+                    if _note_set_tag(note, hint_tag, True):
+                        mw.col.update_note(note)
+                        tagged["count"] += 1
+                except Exception as e:
+                    logger.error(f"AI-Hints: Error tagging note {nid}: {e}")
+
+            def _tag_done(cancelled, processed):
+                mw.reset()
+                if tagged["count"]:
+                    logger.info(f"AI-Hints: Tagged {tagged['count']} notes with '{hint_tag}'.")
+                    _show_info_nonmodal(
+                        self, "Tagging Complete",
+                        f"🏷️ Tagged {tagged['count']} existing notes with '{hint_tag}'."
+                        "\n\nFast batch scanning can now skip these cards.",
+                    )
+                else:
+                    _show_info_nonmodal(
+                        self, "Tagging Complete",
+                        "No notes with existing AI-Hints data needed tagging.",
+                    )
+
+            _run_chunked_progress(
+                self, f"Scanning {scope_str} for existing AI-Hints data...", total,
+                _tag_one, _tag_done, scan_key="tag_all_hinted")
+
+        _confirm_modeless(self, "AI-Hints", f"This will scan {scope_str} and tag every note that already contains saved AI-Hints "
             f"data with the tag '{hint_tag}'. Skipped and cleared notes are NOT tagged.\n\n"
-            f"Run this once to enable fast batch scanning on cards created before tagging was on.\n\nContinue?"
-        ):
-            return
-
-        nids = mw.col.find_notes(query)
-        total = len(nids)
-        if total == 0:
-            _show_info_nonmodal(self, "Tag All", "No notes found in the selected scope!")
-            return
-
-        # Non-blocking scan in QTimer slices (see _run_chunked_progress).
-        tagged = {"count": 0}
-
-        def _tag_one(i):
-            nid = nids[i]
-            try:
-                note = mw.col.get_note(nid)
-                if hint_tag in note.tags:
-                    return
-                has_hint_data = any(
-                    "ai-hints-json" in value or "ai-hints-container" in value
-                    for value in note.values()
-                )
-                if not has_hint_data:
-                    return
-                if _note_set_tag(note, hint_tag, True):
-                    mw.col.update_note(note)
-                    tagged["count"] += 1
-            except Exception as e:
-                logger.error(f"AI-Hints: Error tagging note {nid}: {e}")
-
-        def _tag_done(cancelled, processed):
-            mw.reset()
-            if tagged["count"]:
-                logger.info(f"AI-Hints: Tagged {tagged['count']} notes with '{hint_tag}'.")
-                _show_info_nonmodal(
-                    self, "Tagging Complete",
-                    f"🏷️ Tagged {tagged['count']} existing notes with '{hint_tag}'."
-                    "\n\nFast batch scanning can now skip these cards.",
-                )
-            else:
-                _show_info_nonmodal(
-                    self, "Tagging Complete",
-                    "No notes with existing AI-Hints data needed tagging.",
-                )
-
-        _run_chunked_progress(
-            self, f"Scanning {scope_str} for existing AI-Hints data...", total,
-            _tag_one, _tag_done, scan_key="tag_all_hinted")
-
+            f"Run this once to enable fast batch scanning on cards created before tagging was on.\n\nContinue?", _proceed)
     def on_clean_naked_json(self):
         """Scans all notes and safely removes raw, naked JSON blocks not wrapped in AI div containers."""
         from aqt.qt import Qt, QProgressDialog, QApplication, QMessageBox
@@ -1885,104 +1913,104 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         query = self._get_maint_search_query()
         scope_str = "your entire collection" if not query else f"the deck '{self.maint_deck_cb.currentText()}'"
 
-        if not askUser(f"This will scan {scope_str} and safely remove only legacy, un-wrapped ('naked/raw') JSON text blocks, while keeping the proper wrapped AI data completely untouched.\n\nContinue?"):
-            return
+        def _proceed():
 
-        mw.checkpoint("Purge Naked JSON Blocks")
+            mw.checkpoint("Purge Naked JSON Blocks")
 
-        nids = mw.col.find_notes(query)
-        total = len(nids)
-        if total == 0:
-            _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
-            return
+            nids = mw.col.find_notes(query)
+            total = len(nids)
+            if total == 0:
+                _show_info_nonmodal(self, "AI-Hints", f"No notes found in the selected scope ({scope_str})!")
+                return
 
-        # Non-blocking scan in QTimer slices (see _run_chunked_progress).
-        changed = {"count": 0}
-        logger.info(f"AI-Hints: Starting purge of naked JSON blocks in {scope_str}.")
-        div_pattern = re.compile(
-            r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>.*?</div>',
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-
-        from ..card_parser import find_json_candidates
-
-        def _purge_one(i):
-            nid = nids[i]
-            try:
-                note = mw.col.get_note(nid)
-                note_changed = False
-
-                for f_name in note.keys():
-                    field_val = note[f_name]
-                    if not isinstance(field_val, str) or '{' not in field_val:
-                        continue
-
-                    wrapped_ranges = [(m.start(), m.end()) for m in div_pattern.finditer(field_val)]
-                    candidates = find_json_candidates(field_val)
-                    if not candidates:
-                        continue
-
-                    field_changed = False
-                    for start_idx, end_idx, candidate in reversed(candidates):
-                        # Verify if this candidate is wrapped inside any ai-hints divs
-                        is_wrapped = any(w_start <= start_idx and end_idx <= w_end for w_start, w_end in wrapped_ranges)
-                        if is_wrapped:
-                            continue
-
-                        # Clean candidate of HTML tags and unescape for validation
-                        clean_candidate = re.sub(r'<[^>]+>', '', candidate)
-                        clean_candidate = html.unescape(clean_candidate).strip()
-
-                        try:
-                            parsed = json.loads(clean_candidate)
-                            if isinstance(parsed, dict):
-                                is_ai_hints = False
-                                if "hints" in parsed or "options" in parsed or "correct_answer" in parsed:
-                                    is_ai_hints = True
-                                elif any(isinstance(val, dict) and ("hints" in val or "options" in val) for val in parsed.values()):
-                                    is_ai_hints = True
-
-                                if is_ai_hints:
-                                    # Purge the naked JSON block and its surrounding whitespace/BR tags
-                                    left_str = field_val[:start_idx]
-                                    right_str = field_val[end_idx:]
-
-                                    left_str = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', left_str, flags=re.IGNORECASE)
-                                    right_str = re.sub(r'^(?:<br\s*/?>|\s|&nbsp;)+', '', right_str, flags=re.IGNORECASE)
-
-                                    field_val = left_str + right_str
-                                    field_changed = True
-                        except Exception:
-                            pass
-
-                    if field_changed:
-                        field_val = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', field_val, flags=re.IGNORECASE)
-                        note[f_name] = field_val.strip()
-                        note_changed = True
-
-                if note_changed:
-                    mw.col.update_note(note)
-                    changed["count"] += 1
-
-            except Exception as note_err:
-                logger.error(f"Error purging naked JSON from note {nid}: {note_err}")
-
-
-        def _purge_done(cancelled, processed):
-            mw.reset()
-            if cancelled:
-                logger.info(f"AI-Hints: Naked JSON purge CANCELLED by user. Processed {processed} notes, cleaned {changed['count']}.")
-            logger.info(f"AI-Hints: Naked JSON purge COMPLETED. Successfully cleaned naked JSON blocks from {changed['count']} notes.")
-            _show_info_nonmodal(
-                self, "AI-Hints",
-                f"🎉 Purge Complete!\n\n"
-                f"Successfully scanned your collection and cleaned naked JSON blocks from {changed['count']} notes.",
+            # Non-blocking scan in QTimer slices (see _run_chunked_progress).
+            changed = {"count": 0}
+            logger.info(f"AI-Hints: Starting purge of naked JSON blocks in {scope_str}.")
+            div_pattern = re.compile(
+                r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>.*?</div>',
+                flags=re.DOTALL | re.IGNORECASE,
             )
 
-        _run_chunked_progress(
-            self, f"Scanning and purging naked JSON in {scope_str}...", total,
-            _purge_one, _purge_done, scan_key="purge_naked_json")
+            from ..card_parser import find_json_candidates
 
+            def _purge_one(i):
+                nid = nids[i]
+                try:
+                    note = mw.col.get_note(nid)
+                    note_changed = False
+
+                    for f_name in note.keys():
+                        field_val = note[f_name]
+                        if not isinstance(field_val, str) or '{' not in field_val:
+                            continue
+
+                        wrapped_ranges = [(m.start(), m.end()) for m in div_pattern.finditer(field_val)]
+                        candidates = find_json_candidates(field_val)
+                        if not candidates:
+                            continue
+
+                        field_changed = False
+                        for start_idx, end_idx, candidate in reversed(candidates):
+                            # Verify if this candidate is wrapped inside any ai-hints divs
+                            is_wrapped = any(w_start <= start_idx and end_idx <= w_end for w_start, w_end in wrapped_ranges)
+                            if is_wrapped:
+                                continue
+
+                            # Clean candidate of HTML tags and unescape for validation
+                            clean_candidate = re.sub(r'<[^>]+>', '', candidate)
+                            clean_candidate = html.unescape(clean_candidate).strip()
+
+                            try:
+                                parsed = json.loads(clean_candidate)
+                                if isinstance(parsed, dict):
+                                    is_ai_hints = False
+                                    if "hints" in parsed or "options" in parsed or "correct_answer" in parsed:
+                                        is_ai_hints = True
+                                    elif any(isinstance(val, dict) and ("hints" in val or "options" in val) for val in parsed.values()):
+                                        is_ai_hints = True
+
+                                    if is_ai_hints:
+                                        # Purge the naked JSON block and its surrounding whitespace/BR tags
+                                        left_str = field_val[:start_idx]
+                                        right_str = field_val[end_idx:]
+
+                                        left_str = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', left_str, flags=re.IGNORECASE)
+                                        right_str = re.sub(r'^(?:<br\s*/?>|\s|&nbsp;)+', '', right_str, flags=re.IGNORECASE)
+
+                                        field_val = left_str + right_str
+                                        field_changed = True
+                            except Exception:
+                                pass
+
+                        if field_changed:
+                            field_val = re.sub(r'(?:<br\s*/?>|\s|&nbsp;)+$', '', field_val, flags=re.IGNORECASE)
+                            note[f_name] = field_val.strip()
+                            note_changed = True
+
+                    if note_changed:
+                        mw.col.update_note(note)
+                        changed["count"] += 1
+
+                except Exception as note_err:
+                    logger.error(f"Error purging naked JSON from note {nid}: {note_err}")
+
+
+            def _purge_done(cancelled, processed):
+                mw.reset()
+                if cancelled:
+                    logger.info(f"AI-Hints: Naked JSON purge CANCELLED by user. Processed {processed} notes, cleaned {changed['count']}.")
+                logger.info(f"AI-Hints: Naked JSON purge COMPLETED. Successfully cleaned naked JSON blocks from {changed['count']} notes.")
+                _show_info_nonmodal(
+                    self, "AI-Hints",
+                    f"🎉 Purge Complete!\n\n"
+                    f"Successfully scanned your collection and cleaned naked JSON blocks from {changed['count']} notes.",
+                )
+
+            _run_chunked_progress(
+                self, f"Scanning and purging naked JSON in {scope_str}...", total,
+                _purge_one, _purge_done, scan_key="purge_naked_json")
+
+        _confirm_modeless(self, "AI-Hints", f"This will scan {scope_str} and safely remove only legacy, un-wrapped ('naked/raw') JSON text blocks, while keeping the proper wrapped AI data completely untouched.\n\nContinue?", _proceed)
     def on_clear_pregen_cache(self):
         """Clears the transient pre-generation disk cache."""
         try:
@@ -1992,11 +2020,11 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 tooltip("Pregen cache is already empty.")
                 return
             
-            if not askUser(f"Are you sure you want to clear {count} pre-generated hints from the disk cache?"):
-                return
+            def _proceed():
                 
-            _pregenerated_data.clear()
-            tooltip(f"Successfully cleared {count} items from pregen cache.")
+                _pregenerated_data.clear()
+                tooltip(f"Successfully cleared {count} items from pregen cache.")
+            _confirm_modeless(self, "AI-Hints", f"Are you sure you want to clear {count} pre-generated hints from the disk cache?", _proceed)
         except Exception as e:
             logger.error(f"Failed to clear pregen cache: {e}")
             info(f"Failed to clear pregen cache: {e}")
@@ -2326,6 +2354,45 @@ def _live_widget(widget):
         return widget
     except Exception:
         return mw
+
+
+def _confirm_modeless(parent, title, text, on_proceed, on_cancel=None):
+    """Show a Proceed/Cancel confirmation without blocking Anki.
+
+    Replacement for askUser gates on long operations: nothing runs
+    until Proceed is clicked, but the reviewer/browser stay usable
+    while the confirmation sits open.
+    """
+    from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+    dlg = QDialog(_live_widget(parent))
+    dlg.setWindowTitle(title)
+    dlg.setModal(False)
+    layout = QVBoxLayout(dlg)
+    lbl = QLabel(text)
+    lbl.setWordWrap(True)
+    layout.addWidget(lbl)
+    row = QHBoxLayout()
+    cancel_btn = QPushButton("Cancel")
+    proceed_btn = QPushButton("Proceed")
+    proceed_btn.setDefault(True)
+    row.addWidget(cancel_btn)
+    row.addWidget(proceed_btn)
+    layout.addLayout(row)
+    dlg.setLayout(layout)
+
+    def _proceed_clicked():
+        dlg.close()
+        on_proceed()
+
+    def _cancel_clicked():
+        dlg.close()
+        if on_cancel is not None:
+            on_cancel()
+
+    proceed_btn.clicked.connect(_proceed_clicked)
+    cancel_btn.clicked.connect(_cancel_clicked)
+    dlg.show()
+    return dlg
 
 
 def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",

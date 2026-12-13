@@ -342,12 +342,12 @@ class TestBatchManager(unittest.TestCase):
         self.assertEqual(manager.local_queue_jobs[1]["queue"], [201, 202, 203])
         self.assertEqual(manager.local_queue_jobs[1]["total"], 3)
         
-        # Discard the current paused/active job
+        # Stop discards ALL jobs (matches the Stop confirmation text);
+        # previously it only popped the head job, so queued/parallel
+        # jobs kept running and Stop appeared to do nothing.
         manager.stop_local_queue()
-        # Verify second job is now the active one
-        self.assertEqual(len(manager.local_queue_jobs), 1)
-        self.assertEqual(manager.local_queue, [201, 202, 203])
-        self.assertEqual(manager.local_queue_total, 3)
+        self.assertEqual(manager.local_queue_jobs, [])
+        self.assertFalse(manager.local_queue_active)
 
     def test_save_state_preserves_regular_config_but_strips_secrets_and_blacklist_snapshot(self):
         manager = BatchManager()
@@ -524,6 +524,328 @@ class TestBatchManager(unittest.TestCase):
         spawned_providers = [c.args[0] for c in mock_run_thread.call_args_list]
         self.assertEqual(set(spawned_providers), set(candidates))
         self.assertNotIn("anthropic", spawned_providers)
+
+    def test_thread_aware_properties_use_thread_local_job(self):
+        """Parallel drivers must read/write their OWN job's stats, not jobs[0]."""
+        manager = BatchManager()
+        job1 = {"id": "job1", "queue": [1], "total": 3, "failed_cards": [9],
+                "config": {"ai_provider": "openai"}, "provider": None, "pass": 2, "errors": 1}
+        job2 = {"id": "job2", "queue": [2, 3], "total": 5, "failed_cards": [8],
+                "config": {"ai_provider": "gemini"}, "provider": None, "pass": 4, "errors": 2}
+        manager.local_queue_jobs = [job1, job2]
+        try:
+            manager._thread_local.job = job2
+            self.assertEqual(manager.local_queue_total, 5)
+            self.assertEqual(manager.local_queue_pass, 4)
+            self.assertEqual(manager.local_queue_errors, 2)
+            self.assertEqual(manager.local_queue_failed_cards, [8])
+            self.assertEqual(manager.saved_config, {"ai_provider": "gemini"})
+            self.assertEqual(manager.local_queue, [2, 3])
+            # Main-thread (no thread-local job) still sees the head job.
+            del manager._thread_local.job
+            self.assertEqual(manager.local_queue_total, 3)
+            self.assertEqual(manager.local_queue_pass, 2)
+        finally:
+            if hasattr(manager._thread_local, "job"):
+                del manager._thread_local.job
+
+    def test_handle_card_failure_records_attempts_per_job(self):
+        manager = BatchManager()
+        job1 = {"id": "job1", "queue": [100], "total": 1, "failed_cards": [],
+                "config": {}, "provider": None, "pass": 1, "errors": 0}
+        job2 = {"id": "job2", "queue": [200], "total": 1, "failed_cards": [],
+                "config": {}, "provider": None, "pass": 1, "errors": 0,
+                "_providers": ["gemini", "openai"]}
+        manager.local_queue_jobs = [job1, job2]
+        manager._save_state_throttled = lambda *a, **k: None
+        try:
+            manager._thread_local.job = job2
+            manager._handle_card_failure(777, "gemini")
+            self.assertEqual(job2.get("card_attempts", {}).get(777), ["gemini"])
+            self.assertFalse(job1.get("card_attempts"))
+            # Not all providers failed on job2 -> card requeued on job2 only.
+            self.assertEqual(job2["queue"][0], 777)
+            self.assertEqual(job1["queue"], [100])
+        finally:
+            if hasattr(manager._thread_local, "job"):
+                del manager._thread_local.job
+
+    @patch('addon.batch_manager.threading.Thread')
+    def test_second_queued_job_spawns_parallel_driver_immediately(self, mock_thread):
+        """A job queued while another runs starts its own driver at once,
+        even with the same provider (previously it waited for job 1)."""
+        manager = BatchManager()
+        manager.local_queue_jobs = []
+        manager.local_queue_active = False
+        self.assertTrue(manager.start_local_sequential_queue(
+            card_ids=[101], config={"ai_provider": "gemini"}, provider_override="gemini"))
+        threads_after_first = mock_thread.call_count
+        self.assertTrue(manager.start_local_sequential_queue(
+            card_ids=[201, 202], config={"ai_provider": "gemini"}, provider_override="gemini"))
+        self.assertGreater(mock_thread.call_count, threads_after_first)
+        job2_id = manager.local_queue_jobs[1]["id"]
+        self.assertIn(job2_id, manager._job_threads)
+        self.assertEqual(manager.local_queue_jobs[1]["queue"], [201, 202])
+
+    @patch('time.sleep')
+    @patch.object(BatchManager, '_run_local_queue_thread')
+    @patch('addon.batch_manager.CardParser')
+    @patch('addon.batch_manager.AIClient')
+    @patch('addon.reviewer_hooks._get_card_from_collection')
+    @patch('addon.reviewer_hooks.card_has_hints')
+    def test_parallel_job_starts_on_idle_providers_only(self, mock_card_has_hints,
+            mock_get_card, mock_aiclient_class, mock_card_parser_class,
+            mock_run_thread, mock_sleep):
+        """Job 2 must start on idle (waiting) providers now, excluding ones
+        still Processing in job 1, instead of waiting for job 1 to drain."""
+        manager = BatchManager()
+        candidates = ["openai", "gemini", "anthropic"]
+        mock_client = MagicMock()
+        mock_client._candidate_providers.return_value = candidates
+        mock_aiclient_class.return_value = mock_client
+        mock_card_parser_class.return_value = MagicMock()
+        mock_get_card.return_value = MagicMock()
+        mock_card_has_hints.return_value = True
+
+        config = {
+            "multithread_providers": True,
+            "ai_provider": "openai",
+            "provider_priority": candidates,
+            "api_keys": {p: f"key-{p}" for p in candidates},
+        }
+        job_busy = {"id": "job_busy", "queue": [900], "total": 1, "failed_cards": [],
+                    "config": config, "provider": None, "pass": 1, "errors": 0}
+        job_idle = {"id": "job_idle", "queue": [50, 51], "total": 2, "failed_cards": [],
+                    "config": config, "provider": None, "pass": 1, "errors": 0}
+        manager.local_queue_jobs = [job_busy, job_idle]
+        manager.local_queue_active = True
+        # openai is mid-request on job_busy; gemini is merely waiting for peers.
+        manager.active_threads_status = {
+            "job_busy\x00openai": {"job_id": "job_busy", "model": "m1", "cid": 999, "status": "Processing"},
+            "job_busy\x00gemini": {"job_id": "job_busy", "model": "m2", "cid": None, "status": "⏳ Waiting for peers"},
+        }
+        try:
+            manager._run_local_queue(config, None, target_job_id="job_idle")
+        finally:
+            if hasattr(manager._thread_local, "job"):
+                del manager._thread_local.job
+
+        spawned = [c.args[0] for c in mock_run_thread.call_args_list]
+        self.assertEqual(set(spawned), {"gemini", "anthropic"})
+        self.assertNotIn("openai", spawned)
+        self.assertEqual(set(manager.active_providers), {"gemini", "anthropic"})
+        # Job 1 untouched and still queued; job 2 finished and was removed.
+        self.assertIn(job_busy, manager.local_queue_jobs)
+        self.assertNotIn(job_idle, manager.local_queue_jobs)
+        self.assertTrue(manager.local_queue_active)
+
+
+    def test_succeeded_batch_with_empty_dest_cleans_up_job(self):
+        """A SUCCEEDED native batch with no usable payload must not wedge
+        in self.jobs and re-poll forever."""
+        from addon import batch_manager as bm_mod
+        for payload in ({"dest": {}}, {"dest": None}, {}):
+            manager = BatchManager()
+            manager.jobs = {"job_empty": {"card_ids": [1, 2]}}
+            manager.save_state = lambda: None
+            captured = []
+            with patch.object(bm_mod.mw.taskman, "run_on_main",
+                              side_effect=lambda fn: captured.append(fn)):
+                manager._process_completed_batch("job_empty", payload)
+            self.assertEqual(len(captured), 1, payload)
+            captured[0]()
+            self.assertNotIn("job_empty", manager.jobs)
+
+    @patch('addon.batch_manager.AIClient')
+    def test_failed_batch_with_null_error_is_cleaned_up(self, mock_aiclient_class):
+        manager = BatchManager()
+        manager.jobs = {"job_bad": {"card_ids": [1]}}
+        mock_client = MagicMock()
+        mock_client.get_gemini_batch_status.return_value = {
+            "state": "JOB_STATE_FAILED", "error": None}
+        mock_aiclient_class.return_value = mock_client
+        manager._background_poll()
+        self.assertNotIn("job_bad", manager.jobs)
+
+    @patch('addon.batch_manager.QTimer')
+    def test_batch_timer_is_reused_not_recreated(self, mock_qtimer_class):
+        manager = BatchManager()
+        manager.jobs = {"job1": {"card_ids": [1]}}
+        existing = MagicMock()
+        existing.isActive.return_value = False
+        manager.timer = existing
+        manager.start_timer_if_needed()
+        mock_qtimer_class.assert_not_called()
+        existing.start.assert_called_once()
+
+
+    def test_stop_signals_abort_for_all_jobs(self):
+        import threading as _threading
+        manager = BatchManager()
+        ev1, ev2 = _threading.Event(), _threading.Event()
+        manager.local_queue_jobs = [
+            {"id": "j1", "queue": [1], "total": 1, "failed_cards": [], "config": {},
+             "provider": None, "pass": 1, "errors": 0, "_abort_event": ev1},
+            {"id": "j2", "queue": [2], "total": 1, "failed_cards": [], "config": {},
+             "provider": None, "pass": 1, "errors": 0, "_abort_event": ev2},
+        ]
+        manager.local_queue_active = True
+        manager.local_queue_paused = True
+        manager.save_state = lambda: None
+        manager.stop_local_queue()
+        self.assertTrue(ev1.is_set())
+        self.assertTrue(ev2.is_set())
+        self.assertEqual(manager.local_queue_jobs, [])
+        self.assertFalse(manager.local_queue_active)
+        self.assertFalse(manager.local_queue_paused)
+
+    def test_await_workers_settled_returns_promptly_when_job_discarded(self):
+        import threading as _threading
+        import time as _time
+        manager = BatchManager()
+        manager.local_queue_jobs = []  # job already discarded
+        release = _threading.Event()
+
+        def _wait():
+            release.wait(timeout=30)
+
+        t = _threading.Thread(target=_wait, daemon=True)
+        t.start()
+        try:
+            started = _time.monotonic()
+            manager._await_workers_settled([t], wait=30, job_id="gone")
+            elapsed = _time.monotonic() - started
+        finally:
+            release.set()
+            t.join(timeout=5)
+        self.assertLess(elapsed, 5)
+
+
+    @patch('addon.batch_manager.AIClient')
+    def test_poll_removes_gone_server_job_but_keeps_transient_failures(self, mock_aiclient_class):
+        manager = BatchManager()
+        manager.jobs = {"gone": {"card_ids": [1]}, "flaky": {"card_ids": [2]}}
+        mock_client = MagicMock()
+
+        def _status(job_name):
+            if job_name == "gone":
+                raise Exception("HTTP Error 404: Not Found")
+            raise Exception("HTTP Error 503: Service Unavailable")
+
+        mock_client.get_gemini_batch_status.side_effect = _status
+        mock_aiclient_class.return_value = mock_client
+        manager._background_poll()
+        self.assertNotIn("gone", manager.jobs)
+        self.assertIn("flaky", manager.jobs)
+
+
+    def test_state_file_path_uses_data_dir_and_restores(self):
+        """Regression: _state_file_path used a double-dot import that always
+        fell back to the addon-folder path, so profile-bin state (where the
+        startup migration moves the file) was never read back."""
+        import json as _json
+        import os as _os
+        import tempfile as _tf
+        from unittest.mock import patch as _patch
+
+        with _tf.TemporaryDirectory() as td:
+            with _patch.dict(_os.environ, {"AIHINTS_DATA_DIR": td}):
+                manager = BatchManager()
+                path = manager._state_file_path()
+                self.assertTrue(path.startswith(td), path)
+                self.assertTrue(path.endswith(os.path.join("ai_hints_bin", "ai_hints_batch_state.json")))
+
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    _json.dump({
+                        "native_jobs": {"batches/1": {"card_ids": [1]}},
+                        "local_cache": {
+                            "active": True, "paused": False,
+                            "jobs": [{"id": "job_x", "queue": [7, 8], "total": 2,
+                                      "failed_cards": [], "config": {},
+                                      "provider": None, "pass": 1, "errors": 0}],
+                        },
+                    }, f)
+                manager.load_state()
+                self.assertIn("batches/1", manager.jobs)
+                self.assertEqual(manager.local_queue_jobs[0]["queue"], [7, 8])
+                self.assertTrue(manager.local_queue_active)
+
+
+    @patch('addon.batch_manager.AIClient')
+    def test_native_batch_poll_applies_results_end_to_end(self, mock_aiclient_class):
+        """SUCCEEDED poll -> parse inlinedResponses -> apply to notes -> cleanup.
+
+        Drives the real _background_poll/_process_completed_batch/_apply_results_to_db
+        with a real AIClient (only the status fetch is stubbed) and fake notes.
+        """
+        import json as _json
+        from addon.ai_client import AIClient as _RealAIClient
+        from addon import batch_manager as bm_mod
+
+        class _FakeNote(dict):
+            def __init__(self, nid, fields):
+                super().__init__(fields)
+                self.id = nid
+
+            def model(self):
+                return {"name": "Basic", "tmpls": [{"qfmt": "", "afmt": ""}]}
+
+            def cards(self):
+                return []
+
+        class _FakeCard:
+            def __init__(self, cid, note):
+                self.id = cid
+                self.ord = 0
+                self.nid = note.id
+                self._note = note
+
+            def note(self):
+                return self._note
+
+        notes = {
+            501: _FakeNote(501, {"Front": "Q1", "Back": "A1"}),
+            502: _FakeNote(502, {"Front": "Q2", "Back": "A2"}),
+        }
+        cards = {cid: _FakeCard(cid, notes[cid]) for cid in notes}
+
+        def _candidates(text):
+            return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+
+        payload = {"state": "JOB_STATE_SUCCEEDED", "dest": {"inlinedResponses": [
+            {"metadata": {"key": "501"},
+             "response": _candidates('{"hints": ["h1"], "options": ["A", "B"], "correct_answer": "A"}')},
+            {"metadata": {"key": "502"},
+             "response": _candidates('{"hints": ["h2"], "options": ["C"], "correct_answer": "C"}')},
+            {"metadata": {"key": "503"}, "response": None},
+            {"response": _candidates('{"hints": ["orphan"]}')},
+        ]}}
+
+        real_client = _RealAIClient({
+            "api_keys": {"gemini": "k"}, "models": {"gemini": "gemini-2.5-flash"}})
+        real_client.get_gemini_batch_status = lambda job: payload
+        mock_aiclient_class.return_value = real_client
+
+        manager = BatchManager()
+        manager.jobs = {"batches/1": {"card_ids": [501, 502]}}
+        manager.timer = MagicMock()
+        manager.save_state = lambda: None
+        updated = []
+        bm_mod.mw.col.update_note.side_effect = lambda note: updated.append(note.id)
+
+        with patch.object(bm_mod, "get_cached_config", return_value={}), \
+             patch("addon.reviewer_hooks._get_card_from_collection",
+                   side_effect=lambda cid: cards.get(cid)), \
+             patch("addon.reviewer_hooks.refresh_current_card", lambda *a, **k: None):
+            manager._background_poll()
+
+        self.assertNotIn("batches/1", manager.jobs)
+        self.assertIn("ai-hints-json", notes[501]["Front"] + notes[501]["Back"])
+        self.assertIn("h1", notes[501]["Front"] + notes[501]["Back"])
+        self.assertIn("h2", notes[502]["Front"] + notes[502]["Back"])
+        self.assertTrue(manager.timer.stop.called)
+
 
 if __name__ == "__main__":
     unittest.main()

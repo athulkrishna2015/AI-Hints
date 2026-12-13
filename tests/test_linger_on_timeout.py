@@ -402,5 +402,28 @@ class LingerOnTimeoutTests(unittest.TestCase):
         self.assertTrue(any("gemini/m1" in s and "request took" in s for s in infos), infos)
 
 
+    def test_linger_config_is_deep_copied(self):
+        """Lingering calls must not mutate the main client's nested config
+        (per-call overrides write into nested thinking/timeout dicts)."""
+        base = base_config(thinking_levels={"openai": {"m-a": "low"}})
+        pool = _LingerPool(base, 30, "sys", "prompt")
+
+        def mutating_call(client_self, provider, system_prompt, prompt, override_model=""):
+            client_self.config["thinking_levels"]["openai"]["m-a"] = "high"
+            client_self.config["model_fallbacks"] = {"openai": ["hacked"]}
+            return dict(GOOD)
+
+        with patch.object(AIClient, "_call_provider", mutating_call):
+            pool.spawn(0, "openai", "m-a")
+            deadline = time.time() + 5
+            while pool.has_pending() and time.time() < deadline:
+                time.sleep(0.05)
+
+        self.assertEqual(base["thinking_levels"], {"openai": {"m-a": "low"}})
+        self.assertNotIn("model_fallbacks", base)
+        self.assertIsNotNone(pool.claim_ready())
+        pool.cancel()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

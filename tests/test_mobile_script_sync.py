@@ -163,5 +163,76 @@ class InsertTemplateBlockPlacementTests(unittest.TestCase):
         self.assertTrue(out.endswith(self.BLOCK))
 
 
+class AutoUpdateCheckpointTests(unittest.TestCase):
+    """auto_update_mobile_setup runs on every config save; it must only
+    create an undo checkpoint (and save models) when a template actually
+    changes, not on every routine save."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod, _sync, cls.mock_mw = _load_sync_fn()
+
+    def test_checkpoint_only_when_template_changes(self):
+        old_block = "<!-- AI-HINTS-BEGIN -->OLD<!-- AI-HINTS-END -->"
+        model = {
+            "flds": [{"name": "Front"}],
+            "type": 0,
+            "tmpls": [{
+                "qfmt": "{{Front}}<br>" + old_block,
+                "afmt": "{{FrontSide}}<hr id=answer>{{Back}}" + old_block,
+            }],
+        }
+        mw = self.mock_mw
+        mw.addonManager.getConfig.return_value = {"mobile_setup_completed": True}
+        mw.col = MagicMock()
+        mw.col.models.all.return_value = [model]
+        mw.checkpoint.reset_mock()
+        mw.col.models.save.reset_mock()
+
+        self.mod.auto_update_mobile_setup()
+        self.assertEqual(mw.checkpoint.call_count, 1)
+        self.assertEqual(mw.col.models.save.call_count, 1)
+        self.assertNotIn("OLD", model["tmpls"][0]["qfmt"])
+
+        # Second run with already-current templates: no checkpoint, no save.
+        mw.checkpoint.reset_mock()
+        mw.col.models.save.reset_mock()
+        self.mod.auto_update_mobile_setup()
+        self.assertEqual(mw.checkpoint.call_count, 0)
+        self.assertEqual(mw.col.models.save.call_count, 0)
+
+
+class InstallIdempotenceTests(unittest.TestCase):
+    """Re-running install/auto-update must not grow or duplicate blocks."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _load_sync_fn()[0]
+
+    def _install(self, tpl, field, cloze, front):
+        import re
+        clean = re.sub(r"<!-- AI-HINTS-BEGIN -->.*?<!-- AI-HINTS-END -->",
+                       "", tpl, flags=re.DOTALL)
+        block = self.mod._get_full_template_block(
+            field, clean, "window.aiHintsMobileConfig = {};",
+            is_cloze=cloze, is_front=front)
+        return self.mod._insert_template_block(
+            clean, block, is_cloze=cloze, is_front=front)
+
+    def test_reinstall_is_stable_across_template_shapes(self):
+        cases = [
+            ("{{FrontSide}}<hr id=answer>{{Back}}", "Front", False, False),
+            ("{{Front}} {{Back}}", "Front", False, True),
+            ("{{cloze:Text}}", "Text", True, True),
+            ("{{cloze:Text}}<hr id=answer>{{Back}}", "Text", True, False),
+            ("", "Front", False, True),
+        ]
+        for tpl, field, cloze, front in cases:
+            once = self._install(tpl, field, cloze, front)
+            twice = self._install(once, field, cloze, front)
+            self.assertEqual(once, twice, tpl)
+            self.assertEqual(twice.count("AI-HINTS-BEGIN"), 1, tpl)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

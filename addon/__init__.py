@@ -52,27 +52,34 @@ if mw is not None and getattr(mw, "addonManager", None) is not None:
         #  v5: options now render above hints by default ("Show Options Above Hints").
         try:
             stored_version = int(config.get("config_version", 1) or 1)
-            changed = False
+            # Delta-only write: writing the full merged getConfig() blob
+            # would bake every default into meta.json and could clobber a
+            # concurrent save. (The v3 obsolete-key removal is local-only;
+            # preserve-merge cannot delete keys, and the stale key is
+            # ignored by current code.)
+            delta = {}
             if stored_version < 2:
-                config["auto_show_hints"] = True
-                config["auto_show_options"] = True
-                config["auto_show_hints_answer"] = True
-                config["auto_show_options_answer"] = True
-                changed = True
-            if stored_version < 3:
-                config.pop("do_not_auto_collapse", None)
-                changed = True
+                for _k in ("auto_show_hints", "auto_show_options",
+                           "auto_show_hints_answer", "auto_show_options_answer"):
+                    delta[_k] = True
             if stored_version < 4:
-                config["request_timeout"] = 60
-                config["pregen_request_timeout"] = 120
-                changed = True
+                delta["request_timeout"] = 60
+                delta["pregen_request_timeout"] = 120
             if stored_version < 5:
-                config["options_before_hints"] = True
-                changed = True
-            if changed:
-                config["config_version"] = max(stored_version, 5)
-                mw.addonManager.writeConfig(ADDON_PACKAGE, config)
-                logger.info(f"AI-Hints: Migrated config (config_version {stored_version} -> {config['config_version']}). meta.json written via addonManager.")
+                delta["options_before_hints"] = True
+            if delta:
+                delta["config_version"] = max(stored_version, 5)
+                from .config_io import write_pretty_config_preserve_keys
+                if write_pretty_config_preserve_keys(ADDON_PACKAGE, delta):
+                    logger.info(f"AI-Hints: Migrated config (config_version {stored_version} -> {delta['config_version']}).")
+                else:
+                    logger.error("AI-Hints: Config migration write failed.")
+            elif stored_version < 5:
+                # Only the v3 obsolete-key removal was pending; bump the
+                # version marker so migration doesn't re-run every startup.
+                from .config_io import write_pretty_config_preserve_keys
+                write_pretty_config_preserve_keys(
+                    ADDON_PACKAGE, {"config_version": max(stored_version, 5)})
         except Exception as mig_err:
             logger.error(f"AI-Hints: Failed to migrate config: {mig_err}")
 

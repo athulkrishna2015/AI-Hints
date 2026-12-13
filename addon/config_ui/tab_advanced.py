@@ -246,7 +246,8 @@ class AdvancedTabMixin:
         selected = self.maint_deck_cb.currentText().strip()
         if not selected or "Entire Collection" in selected:
             return ""
-        return f'deck:"{selected}"'
+        from ..config_io import escape_search_quoted
+        return f'deck:"{escape_search_quoted(selected)}"'
 
     def refresh_blacklist_list(self):
         if not hasattr(self, "blacklist_list"):

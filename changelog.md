@@ -2,6 +2,18 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.0.0 (2026-12-14)
+Major reliability + responsiveness release from a full area-by-area audit:
+
+- **Parallel batch jobs:** queued jobs now start immediately on their own driver threads, beginning on idle providers instead of waiting for the running job to drain (busy providers join on the next pass). Stop/discard/clear now reliably halt every job, with prompt driver exit.
+- **Nothing blocks Anki anymore:** all scan/progress popups (orphan hunt, Unicode conversion, tagging, JSON purge, batch deck scan, regenerate-by-model, fallback-table restore) run in timer slices behind modeless dialogs; every editor dialog and confirmation is modeless; informational notices no longer freeze the UI; provider fetches run off the UI thread.
+- **Black/blank card fixes:** renders requested while editing are deferred instead of dropped (desktop + AnkiDroid); init errors restore card content; deck chooser stays a type-to-filter combo with Entire Collection on top.
+- **Performance:** card-show paths use a stat-validated cached config instead of re-parsing `meta.json` 10+ times per card; hint-block format checks run once per note content; custom-provider readiness fetches are cached.
+- **Batch state persistence fixed:** a wrong relative import sent state to the addon folder (wiped on update, orphaned by startup migration); state now round-trips through the profile bin dir and restores paused after restart.
+- **Parser/data robustness:** invalid-escape JSON blocks are repaired and migrated; global-priority generation no longer crashes on malformed entries; JSON key exports parse correctly; skip-code collections coerce safely; model-list fetches handle bare-list/`models`-keyed/string payloads.
+- **Native batch:** empty-result and server-deleted (404) jobs are cleaned up instead of wedging forever; concurrent settings saves survive model-list pruning.
+- **Assorted fixes:** TTS bulk-save double sound-tag on retry, linger-thread config isolation, shortcut re-wrap accumulation, mobile template checkpoint only on real changes, deck-name search escaping, pregen cache save races/cap, redo no-op stack pollution, generation delivery cleanup on scheduling failure.
+
 ## 9.3.9 (2026-12-13)
 - **All scan/progress popups are now non-blocking.** The orphaned-hints, Unicode-escape conversion, tag-all-hinted, naked-JSON purge, batch deck scan, and fallback-table restore progress dialogs now run in short timer slices behind modeless dialogs, so Anki (reviewer, deck browser, config dialog) stays fully usable while they run. Scan completion notices are also non-modal.
 - **Fix: "no provider configured" warning no longer blocks.** The reviewer warning box is now modeless; Open Config still launches from it on click.

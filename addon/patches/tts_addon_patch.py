@@ -104,6 +104,7 @@ def setup_tts_addon_patch():
 
         def patched_bulk_add_audio_to_card(col, undo_entry_id, note, target_field, audio_path):
             """Wrapper that preserves the ai-hints div during bulk TTS note saves."""
+            hints_div = ""
             try:
                 # Re-read the freshest version of this note from the DB so we have the
                 # most up-to-date field value (in case our batch writer saved it after
@@ -123,31 +124,37 @@ def setup_tts_addon_patch():
                     # so we don't duplicate it after re-appending below.
                     current_val = note[target_field] if target_field in note.keys() else ""
                     note[target_field] = _strip_ai_hints_divs(current_val)
-
-                # Run the original save logic (appends [sound:...] and calls col.update_note)
-                result = original_bulk_add_audio(col, undo_entry_id, note, target_field, audio_path)
-
-                if hints_div:
-                    # Re-read the note (original save may have committed it), re-attach hints div.
-                    try:
-                        saved_note = col.get_note(note.id)
-                        saved_val = saved_note[target_field] if target_field in saved_note.keys() else ""
-                        # Only re-append if the div is still missing (defensive).
-                        if hints_div not in saved_val:
-                            saved_note[target_field] = _strip_ai_hints_divs(saved_val) + hints_div
-                            col.update_note(saved_note)
-                            col.merge_undo_entries(undo_entry_id)
-                            logger.debug(
-                                f"AI-Hints bulk TTS patch: Re-attached hints div to note {note.id}."
-                            )
-                    except Exception as ex:
-                        logger.error(f"AI-Hints: Failed to re-attach hints div after bulk TTS save: {ex}")
-
-                return result
-
             except Exception as ex:
-                logger.error(f"AI-Hints: patched_bulk_add_audio_to_card failed, falling back: {ex}")
-                return original_bulk_add_audio(col, undo_entry_id, note, target_field, audio_path)
+                # Prep failed before the original ran: proceed without
+                # preservation rather than retrying anything. Never fall
+                # back to calling the original a second time below — it
+                # appends [sound:...] to the note in place, so a retry
+                # after a mid-save failure would duplicate the sound tag.
+                logger.error(f"AI-Hints: bulk TTS prep failed ({ex}); saving without hints preservation.")
+                hints_div = ""
+
+            # Run the original save logic exactly once (appends [sound:...]
+            # and calls col.update_note). Its exceptions propagate to the
+            # bulk caller instead of being retried here.
+            result = original_bulk_add_audio(col, undo_entry_id, note, target_field, audio_path)
+
+            if hints_div:
+                # Re-read the note (original save may have committed it), re-attach hints div.
+                try:
+                    saved_note = col.get_note(note.id)
+                    saved_val = saved_note[target_field] if target_field in saved_note.keys() else ""
+                    # Only re-append if the div is still missing (defensive).
+                    if hints_div not in saved_val:
+                        saved_note[target_field] = _strip_ai_hints_divs(saved_val) + hints_div
+                        col.update_note(saved_note)
+                        col.merge_undo_entries(undo_entry_id)
+                        logger.debug(
+                            f"AI-Hints bulk TTS patch: Re-attached hints div to note {note.id}."
+                        )
+                except Exception as ex:
+                    logger.error(f"AI-Hints: Failed to re-attach hints div after bulk TTS save: {ex}")
+
+            return result
 
         bulk_to_notes_mod.add_audio_to_card = patched_bulk_add_audio_to_card
         logger.info("AI-Hints: Successfully patched PiperTTS bulk_to_notes.add_audio_to_card to preserve hints div.")

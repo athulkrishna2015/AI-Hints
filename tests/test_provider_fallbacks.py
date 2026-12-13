@@ -221,6 +221,19 @@ class TestProviderModelFallbacks(unittest.TestCase):
         self.assertEqual(client._candidate_providers("mycustom"), ["mycustom"])
 
 
+    def test_extract_content_steps_and_output_text(self):
+        """Interactions-style steps and Responses-style output_text must yield
+        their text, not a repr() of the whole payload."""
+        client = AIClient(self.base_config)
+        steps_shape = {"steps": [
+            {"type": "reasoning", "content": [{"text": "thinking"}]},
+            {"type": "model_output", "content": [{"text": '{"hints": '}]},
+            {"type": "model_output", "content": [{"text": '["h"]}' }]},
+        ]}
+        self.assertEqual(client._extract_content(steps_shape), '{"hints": ["h"]}')
+        self.assertEqual(client._extract_content({"output_text": "direct"}), "direct")
+
+
 class TestGlobalModelOverrides(unittest.TestCase):
 
     def setUp(self):
@@ -333,6 +346,26 @@ class TestTransientProviderOutageConfig(unittest.TestCase):
         self.assertFalse(client._skip_transient_provider_error("anthropic", 429))
         self.assertTrue(client._skip_transient_provider_error("anthropic", 503))
 
+    def test_transient_skip_string_codes_coerced(self):
+        # Hand-edited scalar/string code collections must coerce to the
+        # intended codes, not per-character ints or empty sets.
+        client = AIClient({"api_keys": {"openai": "k"},
+                           "transient_skip_error_codes": "503"})
+        client._skip_provider_on_transient_outage = True
+        self.assertTrue(client._skip_transient_provider_error("openai", 503))
+        client._generation_skipped_providers.clear()
+        self.assertFalse(client._skip_transient_provider_error("openai", 429))
+
+        client2 = AIClient({
+            "api_keys": {"openai": "k"},
+            "transient_skip_error_codes": [429],
+            "transient_skip_providers": {"openai": 500},
+        })
+        client2._skip_provider_on_transient_outage = True
+        self.assertTrue(client2._skip_transient_provider_error("openai", 500))
+        client2._generation_skipped_providers.clear()
+        self.assertFalse(client2._skip_transient_provider_error("openai", 429))
+
     def test_flag_off_never_skips(self):
         client = self._client()
         client._skip_provider_on_transient_outage = False
@@ -401,6 +434,30 @@ class TestTransientProviderOutageConfig(unittest.TestCase):
         self.assertEqual(result, {"hints": [], "options": []})
         self.assertEqual(mock_post.call_count, 1)
         self.assertTrue(client._is_combo_failed("openai", "gpt-4o", "k1"))
+
+
+class TestAnthropicVariantBudget(unittest.TestCase):
+    def test_thinking_budget_raises_max_tokens_when_needed(self):
+        """Default max_tokens=1024 must not silently drop a valid budget."""
+        client = AIClient({
+            "api_keys": {"anthropic": "k"},
+            "models": {"anthropic": "claude-x"},
+            "model_variants": {"anthropic|claude-x": {"thinking_budget": 2048}},
+        })
+        data = {"max_tokens": 1024}
+        client._apply_variant_anthropic(data, "anthropic", "claude-x")
+        self.assertEqual(data["thinking"], {"type": "enabled", "budget_tokens": 2048})
+        self.assertGreater(data["max_tokens"], 2048)
+
+    def test_oversized_budget_still_skipped(self):
+        client = AIClient({
+            "api_keys": {"anthropic": "k"},
+            "models": {"anthropic": "claude-x"},
+            "model_variants": {"anthropic|claude-x": {"thinking_budget": 100000}},
+        })
+        data = {"max_tokens": 1024}
+        client._apply_variant_anthropic(data, "anthropic", "claude-x")
+        self.assertNotIn("thinking", data)
 
 
 if __name__ == "__main__":

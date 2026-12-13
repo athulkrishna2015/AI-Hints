@@ -86,93 +86,133 @@ class BatchManager:
             return self.local_queue_jobs[0]
         return None
 
+    def _effective_job(self):
+        """The job dict for the calling thread: its thread-local job while
+        a driver/worker runs (parallel jobs each drive their own), else
+        the head job for main-thread/UI callers."""
+        job = getattr(self._thread_local, "job", None)
+        if isinstance(job, dict):
+            return job
+        self._ensure_current_job()
+        return self.local_queue_jobs[0]
+
+    def _attempts_map(self, job=None):
+        """Per-job card->failed-providers map (never shared between jobs)."""
+        j = job if isinstance(job, dict) else getattr(self._thread_local, "job", None)
+        if isinstance(j, dict):
+            return j.setdefault("card_attempts", {})
+        return self.card_attempts
+
+    def _abort_event(self, job=None):
+        """Per-job watchdog abort event (parallel drivers must not share one)."""
+        j = job if isinstance(job, dict) else getattr(self._thread_local, "job", None)
+        if isinstance(j, dict):
+            ev = j.get("_abort_event")
+            if ev is None:
+                ev = threading.Event()
+                j["_abort_event"] = ev
+            return ev
+        ev = getattr(self, "_abort_threads", None)
+        if ev is None:
+            ev = threading.Event()
+            self._abort_threads = ev
+        return ev
+
+    @staticmethod
+    def _status_job_id(key, info=None):
+        if isinstance(info, dict) and info.get("job_id"):
+            return info["job_id"]
+        if isinstance(key, str) and "\x00" in key:
+            return key.split("\x00", 1)[0]
+        return None
+
+    @staticmethod
+    def _status_provider(key, info=None):
+        if isinstance(info, dict) and info.get("provider"):
+            return info["provider"]
+        if isinstance(key, str) and "\x00" in key:
+            return key.split("\x00", 1)[1]
+        return key
+
+    def _clear_job_statuses(self, job_id):
+        for k in [k for k, v in list(self.active_threads_status.items())
+                  if self._status_job_id(k, v) in (None, job_id)]:
+            del self.active_threads_status[k]
+
     @property
     def local_queue(self) -> List[int]:
-        job = getattr(self._thread_local, "job", None)
-        if job is not None:
-            return job.setdefault("queue", [])
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("queue", [])
+        return self._effective_job().setdefault("queue", [])
 
     @local_queue.setter
     def local_queue(self, val: List[int]):
-        job = getattr(self._thread_local, "job", None)
-        if job is not None:
-            job["queue"] = val
-            return
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["queue"] = val
+        self._effective_job()["queue"] = val
 
     @property
     def local_queue_total(self) -> int:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("total", 0)
+        return self._effective_job().setdefault("total", 0)
 
     @local_queue_total.setter
     def local_queue_total(self, val: int):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["total"] = val
+        self._effective_job()["total"] = val
 
     @property
     def local_queue_failed_cards(self) -> List[int]:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("failed_cards", [])
+        return self._effective_job().setdefault("failed_cards", [])
 
     @local_queue_failed_cards.setter
     def local_queue_failed_cards(self, val: List[int]):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["failed_cards"] = val
+        self._effective_job()["failed_cards"] = val
 
     @property
     def saved_config(self) -> Dict[str, Any]:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("config", {})
+        return self._effective_job().setdefault("config", {})
 
     @saved_config.setter
     def saved_config(self, val: Dict[str, Any]):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["config"] = val
+        self._effective_job()["config"] = val
 
     @property
     def saved_provider(self) -> Optional[str]:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].get("provider", None)
+        return self._effective_job().get("provider", None)
 
     @saved_provider.setter
     def saved_provider(self, val: Optional[str]):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["provider"] = val
+        self._effective_job()["provider"] = val
 
     @property
     def local_queue_pass(self) -> int:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("pass", 1)
+        return self._effective_job().setdefault("pass", 1)
 
     @local_queue_pass.setter
     def local_queue_pass(self, val: int):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["pass"] = val
+        self._effective_job()["pass"] = val
 
     @property
     def local_queue_errors(self) -> int:
-        self._ensure_current_job()
-        return self.local_queue_jobs[0].setdefault("errors", 0)
+        return self._effective_job().setdefault("errors", 0)
 
     @local_queue_errors.setter
     def local_queue_errors(self, val: int):
-        self._ensure_current_job()
-        self.local_queue_jobs[0]["errors"] = val
+        self._effective_job()["errors"] = val
 
     def _state_file_path(self) -> str:
-        """Use the canonical data-dir path (honours AIHINTS_DATA_DIR in tests)."""
+        """Use the canonical data-dir path (honours AIHINTS_DATA_DIR in tests).
+
+        NOTE: single-dot import — this module lives in the top-level addon
+        package, so ``..config_io`` always raises ImportError and silently
+        fell back to the addon-folder path (wiped on addon update, and
+        deleted by the startup migration that moves state to the profile
+        bin dir this path never read).
+        """
         try:
-            from ..config_io import resolve_data_file
+            from .config_io import resolve_data_file
             return resolve_data_file("ai_hints_batch_state.json")
         except Exception:
             return os.path.join(ADDON_PATH, "batch_state.json")
 
     def load_state(self):
         state_file = self._state_file_path()
+        self._loaded_state_path = state_file
         if not os.path.exists(state_file):
             self.jobs = {}
             return
@@ -251,6 +291,10 @@ class BatchManager:
                 for job in getattr(self, "local_queue_jobs", []):
                     job_copy = dict(job)
                     job_copy["config"] = self._strip_volatile_config(job.get("config", {}))
+                    # Transient per-job runtime state: never persisted
+                    # (the abort Event is not JSON-serializable either).
+                    for _transient in ("card_attempts", "_abort_event", "_providers"):
+                        job_copy.pop(_transient, None)
                     serialized_jobs.append(job_copy)
 
                 # Get active job fields for top-level backward compatibility
@@ -361,8 +405,11 @@ class BatchManager:
                       if info.get("cid") is not None and since is not None:
                            elapsed = time.monotonic() - float(since)
                            status_txt = f"{status_txt} ({_fmt_elapsed(elapsed)})"
+                      _prov_name = self._status_provider(prov, info)
+                      _job_id = self._status_job_id(prov, info)
+                      _job_tag = f" [{_job_id}]" if _job_id and len(getattr(self, "local_queue_jobs", []) or []) > 1 else ""
                       html_parts.append(
-                          f"• 🔌 <b>{_html.escape(str(prov).capitalize())}</b> "
+                          f"• 🔌 <b>{_html.escape(str(_prov_name).capitalize())}{_html.escape(_job_tag)}</b> "
                           f"({_html.escape(str(info.get('model', '?')))}): "
                           f"{_html.escape(status_txt)} {cid_link}<br/>"
                       )
@@ -527,6 +574,7 @@ class BatchManager:
         with self._db_lock:
              for idx, job in enumerate(self.local_queue_jobs):
                   if job.get("id") == job_id:
+                       self._signal_job_abort(job)
                        self.local_queue_jobs.pop(idx)
                        if idx == 0:
                             # We discarded the active job!
@@ -564,6 +612,8 @@ class BatchManager:
     def clear_all_queued_jobs(self) -> bool:
         """Discards all jobs in the queue."""
         with self._db_lock:
+             for job in list(getattr(self, "local_queue_jobs", []) or []):
+                 self._signal_job_abort(job)
              self.local_queue_jobs = []
              self.local_queue_active = False
              self.local_queue_paused = False
@@ -582,14 +632,18 @@ class BatchManager:
     def start_timer_if_needed(self):
         if not self.jobs:
             return
-        if self.timer and self.timer.isActive():
+        if self.timer is not None:
+            # Reuse the existing QTimer (parented to mw) instead of
+            # leaking a new one on every poll cycle.
+            if not self.timer.isActive():
+                self.timer.start(10 * 60 * 1000)
             return
-        
+
         # Start dynamic polling
         self.timer = QTimer(mw)
         self.timer.timeout.connect(self.poll_all_jobs_async)
         # Poll every 10 minutes (Batch is slow, no need to spam)
-        self.timer.start(10 * 60 * 1000) 
+        self.timer.start(10 * 60 * 1000)
         logger.info("AI-Hints: Activated Batch Timer.")
 
     def poll_all_jobs_async(self):
@@ -612,6 +666,9 @@ class BatchManager:
             for job_name in list(self.jobs.keys()):
                 try:
                     status = client.get_gemini_batch_status(job_name)
+                    if not isinstance(status, dict):
+                        logger.warning(f"AI-Hints Batch {job_name} returned a malformed status payload; skipping this poll.")
+                        continue
                     state = status.get("state", "UNKNOWN")
                     logger.debug(f"AI-Hints Batch {job_name} current state: {state}")
 
@@ -619,30 +676,43 @@ class BatchManager:
                         logger.info(f"AI-Hints Batch {job_name} has succeeded! Loading data...")
                         self._process_completed_batch(job_name, status)
                     elif state in ("JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"):
-                        err = status.get("error", {}).get("message", "Unknown error")
+                        err = (status.get("error") or {}).get("message", "Unknown error")
                         logger.error(f"AI-Hints Batch {job_name} ended with failure: {state}. Detail: {err}")
                         mw.taskman.run_on_main(lambda j=job_name, st=state: tooltip(f"AI-Hints Batch Job {j} {st.replace('JOB_STATE_', '')}"))
                         del self.jobs[job_name]
                         mw.taskman.run_on_main(self.save_state)
                 except Exception as e:
-                    logger.error(f"AI-Hints Error during polling batch {job_name}: {e}")
+                    if "404" in str(e):
+                        # Job no longer exists server-side (deleted/expired
+                        # beyond retention): unregister instead of failing
+                        # every poll forever.
+                        logger.error(f"AI-Hints Batch {job_name} not found on server (404); removing from tracking.")
+                        self.jobs.pop(job_name, None)
+                        mw.taskman.run_on_main(self.save_state)
+                    else:
+                        logger.error(f"AI-Hints Error during polling batch {job_name}: {e}")
         finally:
             self._polling_lock.release()
 
     def _process_completed_batch(self, job_name: str, full_payload: Dict):
         # Dest contains results array
-        dest = full_payload.get("dest", {})
+        dest = (full_payload or {}).get("dest") or {}
         # In REST API, field is inlinedResponses (or nested depending on raw map)
         # The web search confirm it's inlinedResponses. Let's be robust to case
         raw_responses = dest.get("inlinedResponses") or dest.get("inlined_responses", [])
-        
+
         if not raw_responses:
+            # Succeeded with no payload: clean the job up through the same
+            # empty-results path instead of leaving it in self.jobs to be
+            # re-polled (and re-warned) every 10 minutes forever.
             logger.warning(f"AI-Hints Batch {job_name} had SUCCEEDED state but no inlinedResponses payload found in dest.")
+            mw.taskman.run_on_main(lambda: self._apply_results_to_db(job_name, {}, {}))
             return
             
         logger.info(f"AI-Hints processing {len(raw_responses)} raw response elements from batch.")
-        
+
         parsed_results = {} # Map str(CardID) -> data_dict
+        _batch_model = None  # resolved lazily once, not per response item
         
         from .config_ui import ADDON_PACKAGE
         config = get_cached_config(ADDON_PACKAGE) or {}
@@ -653,7 +723,7 @@ class BatchManager:
         )
         
         for item in raw_responses:
-            metadata = item.get("metadata", {})
+            metadata = item.get("metadata") or {}
             key = metadata.get("key")
             if not key:
                 continue
@@ -673,8 +743,10 @@ class BatchManager:
                         data["_version"] = _ADDON_VERSION
                     data["_generation_type"] = "batch"
                     data["_provider"] = "gemini"
-                    gemini_models = client._models_for_provider("gemini")
-                    data["_model"] = gemini_models[0] if gemini_models else "gemini-2.5-flash-lite"
+                    if _batch_model is None:
+                        gemini_models = client._models_for_provider("gemini")
+                        _batch_model = gemini_models[0] if gemini_models else "gemini-2.5-flash-lite"
+                    data["_model"] = _batch_model
                     data["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                     parsed_results[str(key)] = data
             except Exception as e:
@@ -845,51 +917,55 @@ class BatchManager:
              )
              t.start()
         else:
-             # Check if the new job uses a different provider than the
-             # currently running job. If so, run it in parallel.
-             current_job = self.local_queue_jobs[0] if self.local_queue_jobs else None
-             current_prov = (current_job.get("provider") if current_job else None) or (self.saved_config or {}).get("ai_provider", "")
+             # Run every queued job on its own dedicated driver thread.
+             # Per-job state (statuses, attempts, abort event, stats) is
+             # isolated, and the driver starts on providers that are idle
+             # right now instead of waiting for the current job to drain
+             # (busy providers join on its next verification pass).
              new_prov = provider_override or (config or {}).get("ai_provider", "")
-             
-             if current_prov and new_prov and current_prov != new_prov:
-                 # Run in parallel
-                 self._job_threads[new_job["id"]] = threading.Thread(
-                     target=self._run_local_queue,
-                     args=(config, provider_override, new_job["id"]),
-                     daemon=True
-                 )
-                 self._job_threads[new_job["id"]].start()
-                 self.save_state()
-                 from aqt.utils import tooltip
-                 tooltip(f"📋 Queued {len(card_ids)} cards to run in parallel ({new_prov}).")
-             else:
-                 self.save_state()
-                 from aqt.utils import tooltip
-                 tooltip(f"📋 Queued {len(card_ids)} cards to local queue.")
+             self._job_threads[new_job["id"]] = threading.Thread(
+                 target=self._run_local_queue,
+                 args=(config, provider_override, new_job["id"]),
+                 daemon=True
+             )
+             self._job_threads[new_job["id"]].start()
+             self.save_state()
+             from aqt.utils import tooltip
+             tooltip(f"📋 Queued {len(card_ids)} cards to run in parallel ({new_prov}).")
              
         return True
 
+    def _signal_job_abort(self, job):
+        ev = job.get("_abort_event") if isinstance(job, dict) else None
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+
     def stop_local_queue(self):
-        """Stops/Discards the current active job. Remaining jobs in queue are preserved."""
+        """Stop and clear the ENTIRE local queue (all jobs, parallel included).
+
+        Matches the Stop confirmation text ("Remaining queued cards will
+        be discarded") and the resume/discard flow. Previously this only
+        popped the head job, so queued/parallel jobs kept running and
+        Stop appeared to do nothing.
+        """
         self._force_online = False
         with self._db_lock:
-             if not self.local_queue_jobs or (len(self.local_queue_jobs) == 1 and self.local_queue_jobs[0]["id"] == "default"):
-                  self.local_queue_active = False
-                  self.local_queue_paused = False
-                  self.local_queue_jobs = []
-                  self.last_run_stats = None
-                  self.save_state()
-                  return True
-                  
-             # Discard the current job
-             discarded_job = self.local_queue_jobs.pop(0)
-             logger.info(f"Local Sequential Queue: Discarded active job {discarded_job.get('id')}.")
-             
-             if not self.local_queue_jobs:
-                  self.local_queue_active = False
-                  self.local_queue_paused = False
-                  self.last_run_stats = None
+             jobs = list(getattr(self, "local_queue_jobs", []) or [])
+             for job in jobs:
+                 self._signal_job_abort(job)
+             self.local_queue_jobs = []
+             self.local_queue_active = False
+             self.local_queue_paused = False
+             self.last_run_stats = None
              self.save_state()
+             if jobs:
+                 logger.info(
+                     f"Local Sequential Queue: Stopped and discarded {len(jobs)} job(s): "
+                     f"{[j.get('id') for j in jobs]}."
+                 )
         return True
 
     def stop_all(self):
@@ -900,6 +976,8 @@ class BatchManager:
         
         # Clear all jobs in queue
         with self._db_lock:
+             for job in list(getattr(self, "local_queue_jobs", []) or []):
+                 self._signal_job_abort(job)
              self.local_queue_jobs = []
              self.local_queue_active = False
              self.local_queue_paused = False
@@ -1090,9 +1168,11 @@ class BatchManager:
                 f"STARTING local sequential queue job {current_job_id} for "
                 f"{len(job.get('queue', []))} cards."
             )
-            self.card_attempts = {}
-            self.active_threads_status = {}
             self._thread_local.job = job
+            if isinstance(job, dict):
+                job["card_attempts"] = {}
+            # Clear only this job's worker statuses; parallel jobs keep theirs.
+            self._clear_job_statuses(current_job_id)
 
             # Use job-specific config/provider when available (parallel jobs)
             job_config = (job.get("config") if job else None) or self.saved_config or {}
@@ -1157,6 +1237,26 @@ class BatchManager:
                                 f"AI-Hints: Could not refresh provider config for batch job: {e}"
                             )
                     providers = client._candidate_providers(primary)
+                    if providers and target_job_id:
+                        # Dedicated parallel job: start on providers that are
+                        # idle right now instead of duplicating ones still
+                        # Processing in another job (e.g. "Waiting for peers"
+                        # workers take this job's cards immediately). Busy
+                        # providers join on this job's next verification pass.
+                        busy_elsewhere = {
+                            self._status_provider(_k, _info)
+                            for _k, _info in list(self.active_threads_status.items())
+                            if self._status_job_id(_k, _info) not in (None, current_job_id)
+                            and _info.get("status") == "Processing"
+                        }
+                        idle_providers = [p for p in providers if p not in busy_elsewhere]
+                        if idle_providers and len(idle_providers) != len(providers):
+                            logger.info(
+                                f"AI-Hints Batch: parallel job {current_job_id} starting on idle "
+                                f"providers {idle_providers} (busy in other jobs: "
+                                f"{sorted(set(providers) & busy_elsewhere)})."
+                            )
+                            providers = idle_providers
                     if not providers:
                         priority = job_config.get("provider_priority", [])
                         disabled = job_config.get("disabled_providers") or []
@@ -1177,11 +1277,17 @@ class BatchManager:
                 # card fails; the manager-wide attribute belongs to whichever
                 # thread wrote it last.
                 self._thread_local.providers = providers
+                if isinstance(job, dict):
+                    job["_providers"] = list(providers)
                 logger.info(f"Local Queue Pass #{self.local_queue_pass}: Running with {len(job.get('queue', []))} cards using providers: {providers}")
-                
-                # Reset the abort flag before (re)starting worker threads so a stale
-                # signal from a previous pass can't immediately cancel this one.
-                self._abort_threads = threading.Event()
+
+                # Reset this job's abort flag before (re)starting worker
+                # threads so a stale signal from a previous pass can't
+                # immediately cancel this one. Parallel jobs each own theirs.
+                _job_abort = threading.Event()
+                if isinstance(job, dict):
+                    job["_abort_event"] = _job_abort
+                self._abort_threads = _job_abort
                 
                 threads = []
                 for prov in providers:
@@ -1209,7 +1315,19 @@ class BatchManager:
                     alive = [t for t in threads if t.is_alive()]
                     if not alive:
                         break
-                    if self._abort_threads.is_set():
+                    with self._db_lock:
+                        _job_alive = any(
+                            j.get("id") == current_job_id
+                            for j in list(getattr(self, "local_queue_jobs", []) or [])
+                        )
+                    if not _job_alive:
+                        # Job discarded/stopped mid-pass: release the driver
+                        # now instead of waiting out the drain grace. (Any
+                        # mid-request worker still finishes its HTTP call on
+                        # its own; the settle step below also exits early.)
+                        logger.info(f"Local Queue watchdog: job {current_job_id} discarded; releasing pass.")
+                        break
+                    if self._abort_event(job).is_set():
                         break
                     with self._db_lock:
                         queue_empty = not self.local_queue
@@ -1225,7 +1343,8 @@ class BatchManager:
                                 hung_state = any(
                                     info.get("cid") is not None
                                     and info.get("status") == "Processing"
-                                    for info in dict(self.active_threads_status).values()
+                                    for _k, info in dict(self.active_threads_status).items()
+                                    if self._status_job_id(_k, info) in (None, current_job_id)
                                 )
                             detail = (
                                 f"still busy with an empty queue"
@@ -1240,7 +1359,7 @@ class BatchManager:
                                 # Only abort idle waiters. A thread with a real
                                 # in-flight request must be allowed to finish;
                                 # the settle window below gives it time.
-                                self._abort_threads.set()
+                                self._abort_event(job).set()
                             break
                     else:
                         drained_since = None
@@ -1256,7 +1375,7 @@ class BatchManager:
                 # In the normal path all threads have already exited, so this is
                 # almost always a no-op.
                 settle_timeout = self._max_batch_timeout(job_config) + 20
-                self._await_workers_settled(threads, settle_timeout)
+                self._await_workers_settled(threads, settle_timeout, job_id=current_job_id)
                 
                 # --- Verification Pass Logic ---
                 if not self.local_queue_active:
@@ -1283,8 +1402,9 @@ class BatchManager:
                 with self._db_lock:
                     in_flight_cids = {
                         info.get("cid")
-                        for info in dict(self.active_threads_status).values()
-                        if info.get("cid") is not None
+                        for _k, info in dict(self.active_threads_status).items()
+                        if self._status_job_id(_k, info) in (None, current_job_id)
+                        and info.get("cid") is not None
                         and info.get("status") == "Processing"
                     }
                 if in_flight_cids:
@@ -1304,7 +1424,7 @@ class BatchManager:
                 with self._db_lock:
                     self.local_queue = list(missing_cids)
                     self.local_queue_pass += 1
-                    self.card_attempts = {} # Reset attempts for new pass
+                    self._attempts_map(job).clear() # Reset attempts for new pass
                     self.save_state()
                 
                 logger.info(f"Verification Pass: {len(missing_cids)} cards still missing hints. Starting Pass #{self.local_queue_pass} in 3 seconds...")
@@ -1495,11 +1615,16 @@ class BatchManager:
     def _handle_card_failure(self, cid: int, provider: str):
         if _is_model_test_context():
             return
-        failed_provs = self.card_attempts.setdefault(cid, [])
+        failed_provs = self._attempts_map().setdefault(cid, [])
         if provider not in failed_provs:
             failed_provs.append(provider)
-            
-        providers = getattr(self._thread_local, "providers", None) or self.active_providers
+
+        _job = getattr(self._thread_local, "job", None)
+        providers = (
+            getattr(self._thread_local, "providers", None)
+            or (_job.get("_providers") if isinstance(_job, dict) else None)
+            or self.active_providers
+        )
         all_failed = all(p in failed_provs for p in providers)
         with self._db_lock:
             if all_failed:
@@ -1535,7 +1660,7 @@ class BatchManager:
                         continue
         return best
 
-    def _await_workers_settled(self, threads, wait: float):
+    def _await_workers_settled(self, threads, wait: float, job_id=None):
         """Block up to `wait` seconds for the given worker threads to exit.
 
         Worker threads cannot be interrupted mid-HTTP by the watchdog — the abort
@@ -1549,6 +1674,14 @@ class BatchManager:
         deadline = time.monotonic() + max(wait, 0)
         while time.monotonic() < deadline:
             if not any(t.is_alive() for t in threads):
+                return
+            if job_id is not None and not any(
+                    j.get("id") == job_id
+                    for j in list(getattr(self, "local_queue_jobs", []) or [])):
+                # Job discarded/stopped mid-settle: don't hold the driver
+                # for the full settle window (its workers exit on their own
+                # after the in-flight request resolves).
+                logger.info(f"Local Queue watchdog: job {job_id} discarded during settle; releasing driver.")
                 return
             time.sleep(1)
         lingering = [t.name for t in threads if t.is_alive()]
@@ -1587,6 +1720,8 @@ class BatchManager:
 
         if job is not None:
             self._thread_local.job = job
+        _job_id_for_status = (job.get("id") if isinstance(job, dict) else None) or "default"
+        _status_key = f"{_job_id_for_status}\x00{provider}"
 
         try:
              models = client._provider_models(provider)
@@ -1595,7 +1730,7 @@ class BatchManager:
              current_model = "Unknown"
 
         logger.info(f"AI-Hints Thread for {provider} started.")
-        self.active_threads_status[provider] = {
+        self.active_threads_status[_status_key] = {
             "model": current_model,
             "cid": None,
             "status": "Starting"
@@ -1606,11 +1741,15 @@ class BatchManager:
         stall_started = None
 
         while self.local_queue_active:
-            if getattr(self, "_abort_threads", None) and self._abort_threads.is_set():
+            if self._abort_event(job).is_set():
                 logger.info(f"AI-Hints Thread for {provider} aborting due to watchdog signal.")
                 break
+            if isinstance(job, dict) and job.get("id") and job.get("id") != "default":
+                if not any(j.get("id") == job.get("id") for j in list(getattr(self, "local_queue_jobs", []) or [])):
+                    logger.info(f"AI-Hints Thread for {provider} exiting: job {job.get('id')} was discarded.")
+                    break
             if self.local_queue_paused:
-                 self.active_threads_status[provider] = {
+                 self.active_threads_status[_status_key] = {
                      "model": current_model,
                      "cid": None,
                      "status": "⏸️ Paused"
@@ -1636,7 +1775,7 @@ class BatchManager:
                         f"(a peer completed a request recently)."
                     )
                 else:
-                    self.active_threads_status[provider] = {
+                    self.active_threads_status[_status_key] = {
                         "model": current_model,
                         "cid": None,
                         "status": "🌐 Offline"
@@ -1650,7 +1789,8 @@ class BatchManager:
                      peers_serving = any(
                          info.get("cid") is not None and info.get("status") == "Processing"
                          for pp, info in self.active_threads_status.items()
-                         if pp != provider
+                         if self._status_provider(pp, info) != provider
+                         and self._status_job_id(pp, info) in (None, _job_id_for_status)
                      )
                  if queue_empty:
                      break
@@ -1665,7 +1805,7 @@ class BatchManager:
                          f"cooldown while a peer is serving the queue."
                      )
                      break
-                 self.active_threads_status[provider] = {
+                 self.active_threads_status[_status_key] = {
                      "model": current_model,
                      "cid": None,
                      "status": "⏳ Rate Limited / Cooldown"
@@ -1694,7 +1834,7 @@ class BatchManager:
                 if not self.local_queue:
                     any_processing = False
                     for prov, status_info in self.active_threads_status.items():
-                        if prov != provider and status_info.get("cid") is not None:
+                        if self._status_provider(prov, status_info) != provider and self._status_job_id(prov, status_info) in (None, _job_id_for_status) and status_info.get("cid") is not None:
                             any_processing = True
                             break
                     if not any_processing:
@@ -1705,7 +1845,7 @@ class BatchManager:
                     # Find first card that this provider hasn't failed yet
                     found_idx = -1
                     for idx, candidate_cid in enumerate(self.local_queue):
-                        failed_provs = self.card_attempts.get(candidate_cid, [])
+                        failed_provs = self._attempts_map(job).get(candidate_cid, [])
                         if provider not in failed_provs:
                             found_idx = idx
                             break
@@ -1723,7 +1863,7 @@ class BatchManager:
                 break
 
             if should_sleep:
-                self.active_threads_status[provider] = {
+                self.active_threads_status[_status_key] = {
                     "model": current_model,
                     "cid": None,
                     "status": "⏳ Waiting for peers"
@@ -1734,7 +1874,7 @@ class BatchManager:
             if not cid:
                 break
 
-            self.active_threads_status[provider] = {
+            self.active_threads_status[_status_key] = {
                 "model": current_model,
                 "cid": cid,
                 "status": "Processing",
@@ -1818,7 +1958,7 @@ class BatchManager:
                         self._provider_last_success[provider] = time.monotonic()
                     actual_model = resp_data.get("_model")
                     if actual_model:
-                        self.active_threads_status[provider]["model"] = actual_model
+                        self.active_threads_status[_status_key]["model"] = actual_model
                     
                     def _apply_on_main(cid_val, data_dict):
                         try:
@@ -1849,9 +1989,9 @@ class BatchManager:
 
             time.sleep(1.5)
 
-        if provider in self.active_threads_status:
+        if _status_key in self.active_threads_status:
             try:
-                del self.active_threads_status[provider]
+                del self.active_threads_status[_status_key]
             except Exception:
                 pass
         logger.info(f"AI-Hints Thread for {provider} stopped.")
@@ -1861,6 +2001,14 @@ batch_manager = BatchManager()
 
 def initialize_batch_manager():
     """Call on addon setup to resume outstanding polling or restore the local sequential queue."""
+    # The singleton may have loaded state at import time, before the profile
+    # (and thus the canonical data-dir path) was known. Reload if the path
+    # has since changed so migrated state in the profile bin dir is seen.
+    try:
+        if batch_manager._state_file_path() != getattr(batch_manager, "_loaded_state_path", None):
+            batch_manager.load_state()
+    except Exception as e:
+        logger.error(f"AI-Hints: Failed to reload batch state on startup: {e}")
     batch_manager.start_timer_if_needed()
     # An interrupted queue (Anki was closed mid-run) is restored in a PAUSED
     # state so the user consciously resumes it — previously this branch said

@@ -121,6 +121,12 @@ def _invalidate_config_cache(addon_package=None):
         _config_cache.pop(addon_package, None)
 
 
+def escape_search_quoted(text) -> str:
+    """Escape a deck name for embedding inside a quoted Anki search term
+    (deck:"..."): backslashes first, then double quotes."""
+    return str(text).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _stat_key(path):
     try:
         st = os.stat(path)

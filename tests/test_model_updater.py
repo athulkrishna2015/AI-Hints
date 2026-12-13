@@ -412,5 +412,88 @@ class TestAutoUpdateThrottle(unittest.TestCase):
                          "a run where every fetch failed must not consume the daily slot")
 
 
+class TestAutoUpdateConcurrentSave(unittest.TestCase):
+    def test_pruning_preserves_concurrent_user_edits(self):
+        """A settings save during the fetch loop must survive pruning:
+        removals are applied onto the fresh config, not whole stale lists."""
+        import copy
+        import types
+
+        store = {"cfg": {
+            "auto_update_models": True,
+            "ai_provider": "gemini",
+            "api_keys": {"gemini": "k"},
+            "models": {"gemini": "keep"},
+            "model_fallbacks": {"gemini": ["keep", "stale"]},
+            "global_model_priority": [["gemini", "keep"], ["gemini", "stale"]],
+        }}
+
+        def fake_read():
+            return copy.deepcopy(store["cfg"])
+
+        def fake_write(pkg, cfg):
+            store["cfg"] = copy.deepcopy(cfg)
+
+        def fake_fetch(self, provider):
+            # User saves settings while the fetch loop is running.
+            store["cfg"]["model_fallbacks"]["gemini"].append("user-added")
+            store["cfg"]["global_model_priority"].append(["gemini", "user-added"])
+            store["cfg"]["ai_provider"] = "anthropic"
+            return ["keep"]
+
+        from unittest.mock import MagicMock
+        fake_mw = MagicMock()
+        fake_mw.col = MagicMock()
+        fake_mw.taskman.run_on_main.side_effect = lambda fn: fn()
+        fake_aqt = types.ModuleType("aqt")
+        fake_aqt.mw = fake_mw
+        orig_aqt = sys.modules.get("aqt")
+        sys.modules["aqt"] = fake_aqt
+        try:
+            with patch("addon.model_updater.read_meta_config", side_effect=fake_read), \
+                 patch("addon.model_updater.write_pretty_config_preserve_keys", side_effect=fake_write), \
+                 patch.object(AIClient, "fetch_models", fake_fetch):
+                summary = run_auto_update(silent=True)
+        finally:
+            if orig_aqt is not None:
+                sys.modules["aqt"] = orig_aqt
+            else:
+                sys.modules.pop("aqt", None)
+
+        written = store["cfg"]
+        self.assertEqual(written["model_fallbacks"]["gemini"], ["keep", "user-added"])
+        self.assertEqual(written["global_model_priority"],
+                         [["gemini", "keep"], ["gemini", "user-added"]])
+        self.assertEqual(written["ai_provider"], "anthropic")
+        self.assertGreater(written.get("last_model_update", 0), 0)
+        self.assertTrue(summary["changed"])
+        self.assertEqual(summary["removed"], 2)
+
+
+class TestFetchModelsPayloadShapes(unittest.TestCase):
+    """Custom-provider list-models payloads arrive as {data:[{id}]},
+    {models:[{name}]}, bare lists, or bare string items depending on the
+    gateway; all must yield model ids (previously only {data:[{id}]} did)."""
+
+    def _fetch_with(self, payload):
+        cfg = {"custom_providers": {"myprov": {"url": "http://localhost:1234/v1", "api_key": "k"}}}
+        client = AIClient(cfg)
+        with patch.object(AIClient, "_get_json", return_value=payload):
+            return client.fetch_models("myprov")
+
+    def test_data_id_shape(self):
+        self.assertEqual(self._fetch_with({"data": [{"id": "m1"}, {"id": "m2"}]}), ["m1", "m2"])
+
+    def test_bare_list_shape(self):
+        self.assertEqual(self._fetch_with([{"id": "m1"}]), ["m1"])
+
+    def test_models_name_shape_strips_prefix(self):
+        self.assertEqual(
+            self._fetch_with({"models": [{"name": "models/gemini-x"}]}), ["gemini-x"])
+
+    def test_bare_string_items(self):
+        self.assertEqual(self._fetch_with({"data": ["m1", "m2"]}), ["m1", "m2"])
+
+
 if __name__ == "__main__":
     unittest.main()

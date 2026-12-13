@@ -206,8 +206,13 @@ class CustomProviderDialog(QDialog):
     def on_manage_keys(self):
         provider = self.name_edit.text().strip() or "custom"
         dlg = ManageKeysDialog(provider, self, self.key_edit.text().strip())
-        if dlg.exec():
-            self.key_edit.setText(dlg.get_keys_string())
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                self.key_edit.setText(dlg.get_keys_string())
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def on_fetch(self):
         url = self.url_edit.text().strip()
@@ -243,25 +248,40 @@ class CustomProviderDialog(QDialog):
         client = AIClient(temp_config)
         self.fetch_btn.setEnabled(False)
         tooltip("Fetching models...")
-        try:
-            models = client.fetch_models(provider_name)
-            if models:
-                # If model field is empty, automatically set first fetched model as default
-                if not self.model_edit.text().strip():
-                    self.model_edit.setText(sorted(models)[0])
-                # Use a menu for selection
-                menu = QMenu(self)
-                for m in sorted(models):
-                    action = menu.addAction(m)
-                    action.triggered.connect(lambda chk, val=m: self.model_edit.setText(val))
-                menu.exec(self.fetch_btn.mapToGlobal(QPoint(0, self.fetch_btn.height())))
-            else:
-                reason = LAST_FETCH_ERROR.get(provider_name) or "check the models URL and API key"
-                info(f"No models found. {reason}")
-        except Exception as e:
-            info(f"Fetch failed: {e}")
-        finally:
-            self.fetch_btn.setEnabled(True)
+
+        # Fetch on a background thread (like every other fetch/test path):
+        # fetch_models makes network calls that can take many seconds, and
+        # running them here froze the whole config dialog.
+        def _done(models, err):
+            try:
+                if err is not None:
+                    info(f"Fetch failed: {err}")
+                elif models:
+                    # If model field is empty, automatically set first fetched model as default
+                    if not self.model_edit.text().strip():
+                        self.model_edit.setText(sorted(models)[0])
+                    # Use a menu for selection
+                    menu = QMenu(self)
+                    for m in sorted(models):
+                        action = menu.addAction(m)
+                        action.triggered.connect(lambda chk, val=m: self.model_edit.setText(val))
+                    menu.exec(self.fetch_btn.mapToGlobal(QPoint(0, self.fetch_btn.height())))
+                else:
+                    reason = LAST_FETCH_ERROR.get(provider_name) or "check the models URL and API key"
+                    info(f"No models found. {reason}")
+            finally:
+                self.fetch_btn.setEnabled(True)
+
+        def _runner():
+            models, err = None, None
+            try:
+                models = client.fetch_models(provider_name)
+            except Exception as e:
+                err = str(e)
+            mw.taskman.run_on_main(lambda: _done(models, err))
+
+        import threading
+        threading.Thread(target=_runner, daemon=True).start()
 
     def get_data(self) -> dict:
         return {
@@ -277,22 +297,23 @@ class CustomProviderDialog(QDialog):
     _SKIP_CODE_CHOICES = (429, 500, 502, 503, 504)
 
     def _default_skip_codes(self):
-        from ..ai_client import TRANSIENT_PROVIDER_ERROR_CODES
+        from ..ai_client import TRANSIENT_PROVIDER_ERROR_CODES, _coerce_skip_codes
         codes = (self.config or {}).get("transient_skip_error_codes")
         if codes is None:
             return set(TRANSIENT_PROVIDER_ERROR_CODES)
-        try:
-            return {int(c) for c in codes}
-        except (TypeError, ValueError):
+        coerced = _coerce_skip_codes(codes)
+        # A non-empty but unparseable configured value falls back to the
+        # defaults instead of silently disabling transient-skip entirely;
+        # an explicit empty collection stays empty.
+        if not coerced and codes:
             return set(TRANSIENT_PROVIDER_ERROR_CODES)
+        return coerced
 
     def _effective_skip_codes(self):
+        from ..ai_client import _coerce_skip_codes
         saved = (self._skip_data or {}).get(self._skip_provider)
         if saved is not None:
-            try:
-                return {int(c) for c in (saved or [])}
-            except (TypeError, ValueError):
-                return set()
+            return _coerce_skip_codes(saved)
         return self._default_skip_codes()
 
     def _skip_code_palette(self):
@@ -396,7 +417,19 @@ class CustomProviderDialog(QDialog):
                 info(f"{label} must be valid JSON.")
                 return
 
-        # If model name is not filled, attempt auto-fallback via fetch_models
+        def _finish_accept():
+            if self._skip_data is not None and self._skip_provider and self._skip_dirty:
+                if self._skip_reset:
+                    self._skip_data.pop(self._skip_provider, None)
+                else:
+                    self._skip_data[self._skip_provider] = sorted(
+                        c for c, cb in self.skip_cbs.items() if cb.isChecked()
+                    )
+            self.accept()
+
+        # If model name is not filled, attempt auto-fallback via fetch_models.
+        # That is a network call: run it in the background and accept only
+        # once it lands, instead of freezing the dialog on the UI thread.
         if not self.model_edit.text().strip() and self.url_edit.text().strip():
             try:
                 temp_config = self.config.copy()
@@ -410,21 +443,29 @@ class CustomProviderDialog(QDialog):
                     }
                 }
                 client = AIClient(temp_config)
-                models = client.fetch_models(self.name_edit.text().strip() or "custom")
-                if models:
-                    self.model_edit.setText(sorted(models)[0])
             except Exception:
-                pass
+                _finish_accept()
+                return
 
-        if self._skip_data is not None and self._skip_provider and self._skip_dirty:
-            if self._skip_reset:
-                self._skip_data.pop(self._skip_provider, None)
-            else:
-                self._skip_data[self._skip_provider] = sorted(
-                    c for c, cb in self.skip_cbs.items() if cb.isChecked()
-                )
+            def _runner():
+                models = None
+                try:
+                    models = client.fetch_models(self.name_edit.text().strip() or "custom")
+                except Exception:
+                    models = None
 
-        self.accept()
+                def _done():
+                    if models:
+                        self.model_edit.setText(sorted(models)[0])
+                    _finish_accept()
+
+                mw.taskman.run_on_main(_done)
+
+            import threading
+            threading.Thread(target=_runner, daemon=True).start()
+            return
+
+        _finish_accept()
 
 PROVIDER_URLS = {
     "openai": "https://platform.openai.com/api-keys",
@@ -690,78 +731,89 @@ class ProviderRowWidget(QWidget):
             }
         dlg = CustomProviderDialog(self, name=self.provider, data=cp_data, config=self.parent_dialog.config,
                                    **transient_skip_kwargs(self.parent_dialog, self.provider))
-        if dlg.exec():
-            new_data = dlg.get_data()
-            new_name = dlg.name_edit.text().strip()
-            if not new_name:
-                return
-            if new_name != self.provider and is_builtin:
-                info("Built-in providers cannot be renamed. Edit the built-in provider in place.")
-                return
-            if new_name in BUILTIN_PROVIDER_NAMES and new_name != self.provider:
-                info("A provider with that built-in name already exists. Choose a different name.")
-                return
-            if new_name != self.provider:
-                if self.provider in custom_providers:
-                    del custom_providers[self.provider]
-                custom_providers[new_name] = new_data
-                if not hasattr(self.parent_dialog, "custom_providers_data"):
-                    self.parent_dialog.custom_providers_data = {}
-                self.parent_dialog.custom_providers_data.update(custom_providers)
-                if hasattr(self.parent_dialog, "api_key_edits") and self.provider in self.parent_dialog.api_key_edits:
-                    del self.parent_dialog.api_key_edits[self.provider]
-                if hasattr(self.parent_dialog, "_rename_provider"):
-                    self.parent_dialog._rename_provider(self.provider, new_name)
-                self.provider = new_name
-                self.label.setText(f"<b>{new_name.capitalize()}</b>")
-                self.parent_dialog.api_key_edits[new_name] = self.key_edit
-            else:
-                if is_builtin:
-                    # Built-in edits never create a custom provider entry.
-                    if not hasattr(self.parent_dialog, "provider_overrides_data"):
-                        self.parent_dialog.provider_overrides_data = {}
-                    self.parent_dialog.provider_overrides_data[self.provider] = new_data
-                    custom_providers.pop(self.provider, None)
-                else:
-                    custom_providers[self.provider] = new_data
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                new_data = dlg.get_data()
+                new_name = dlg.name_edit.text().strip()
+                if not new_name:
+                    return
+                if new_name != self.provider and is_builtin:
+                    info("Built-in providers cannot be renamed. Edit the built-in provider in place.")
+                    return
+                if new_name in BUILTIN_PROVIDER_NAMES and new_name != self.provider:
+                    info("A provider with that built-in name already exists. Choose a different name.")
+                    return
+                if new_name != self.provider:
+                    if self.provider in custom_providers:
+                        del custom_providers[self.provider]
+                    custom_providers[new_name] = new_data
                     if not hasattr(self.parent_dialog, "custom_providers_data"):
                         self.parent_dialog.custom_providers_data = {}
-                    self.parent_dialog.custom_providers_data[self.provider] = new_data
-            if new_data.get("api_key"):
-                if "api_keys" not in self.parent_dialog.config:
-                    self.parent_dialog.config["api_keys"] = {}
-                self.parent_dialog.config["api_keys"][new_name] = new_data["api_key"]
-                self.key_edit.setText(new_data["api_key"])
-            tooltip(f"Updated provider: {new_name}")
-            if hasattr(self.parent_dialog, "refresh_custom_list"):
-                self.parent_dialog.refresh_custom_list()
+                    self.parent_dialog.custom_providers_data.update(custom_providers)
+                    if hasattr(self.parent_dialog, "api_key_edits") and self.provider in self.parent_dialog.api_key_edits:
+                        del self.parent_dialog.api_key_edits[self.provider]
+                    if hasattr(self.parent_dialog, "_rename_provider"):
+                        self.parent_dialog._rename_provider(self.provider, new_name)
+                    self.provider = new_name
+                    self.label.setText(f"<b>{new_name.capitalize()}</b>")
+                    self.parent_dialog.api_key_edits[new_name] = self.key_edit
+                else:
+                    if is_builtin:
+                        # Built-in edits never create a custom provider entry.
+                        if not hasattr(self.parent_dialog, "provider_overrides_data"):
+                            self.parent_dialog.provider_overrides_data = {}
+                        self.parent_dialog.provider_overrides_data[self.provider] = new_data
+                        custom_providers.pop(self.provider, None)
+                    else:
+                        custom_providers[self.provider] = new_data
+                        if not hasattr(self.parent_dialog, "custom_providers_data"):
+                            self.parent_dialog.custom_providers_data = {}
+                        self.parent_dialog.custom_providers_data[self.provider] = new_data
+                if new_data.get("api_key"):
+                    if "api_keys" not in self.parent_dialog.config:
+                        self.parent_dialog.config["api_keys"] = {}
+                    self.parent_dialog.config["api_keys"][new_name] = new_data["api_key"]
+                    self.key_edit.setText(new_data["api_key"])
+                tooltip(f"Updated provider: {new_name}")
+                if hasattr(self.parent_dialog, "refresh_custom_list"):
+                    self.parent_dialog.refresh_custom_list()
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def on_remove_provider(self):
         if self.provider in ("local", "openai", "anthropic", "gemini", "groq", "deepseek", "grok", "openrouter", "mistral", "nvidia", "sambanova", "cerebras", "huggingface"):
             tooltip("Cannot remove built-in providers.")
             return
-        if not QMessageBox.question(
-            self,
-            "Remove provider",
+        def _do_remove():
+            custom_providers = getattr(self.parent_dialog, "custom_providers_data", {}) or {}
+            custom_providers.pop(self.provider, None)
+            if hasattr(self.parent_dialog, "custom_providers_data"):
+                self.parent_dialog.custom_providers_data = custom_providers
+            self.parent_dialog.config.get("api_keys", {}).pop(self.provider, None)
+            if hasattr(self.parent_dialog, "api_key_edits") and self.provider in self.parent_dialog.api_key_edits:
+                del self.parent_dialog.api_key_edits[self.provider]
+            self.setParent(None)
+            self.deleteLater()
+            if hasattr(self.parent_dialog, "refresh_custom_list"):
+                self.parent_dialog.refresh_custom_list()
+
+        from .main_dialog import _confirm_modeless
+        _confirm_modeless(
+            self, "Remove provider",
             f"Remove provider '{self.provider.capitalize()}' and all its models?",
-        ) == QMessageBox.StandardButton.Yes:
-            return
-        custom_providers = getattr(self.parent_dialog, "custom_providers_data", {}) or {}
-        custom_providers.pop(self.provider, None)
-        if hasattr(self.parent_dialog, "custom_providers_data"):
-            self.parent_dialog.custom_providers_data = custom_providers
-        self.parent_dialog.config.get("api_keys", {}).pop(self.provider, None)
-        if hasattr(self.parent_dialog, "api_key_edits") and self.provider in self.parent_dialog.api_key_edits:
-            del self.parent_dialog.api_key_edits[self.provider]
-        self.setParent(None)
-        self.deleteLater()
-        if hasattr(self.parent_dialog, "refresh_custom_list"):
-            self.parent_dialog.refresh_custom_list()
+            _do_remove)
 
     def on_manage_keys(self):
         dlg = ManageKeysDialog(self.provider, self, self.key_edit.text().strip())
-        if dlg.exec():
-            self.key_edit.setText(dlg.get_keys_string())
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                self.key_edit.setText(dlg.get_keys_string())
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def update_blacklist_status(self):
         model = self.edit.currentText().strip()

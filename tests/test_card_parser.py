@@ -381,5 +381,33 @@ class CardParserTests(unittest.TestCase):
         self.assertNotIn('c1', result)
         self.assertIn('</div>', result)
 
+    def test_invalid_escapes_in_block_are_repaired_and_migrated(self):
+        """A stored block with bare LaTeX escapes (\\alpha) is invalid JSON;
+        parsing must repair it so the block matches and format migration
+        rewrites it to valid JSON (idempotently thereafter)."""
+        parser = CardParser()
+        raw = '{"c1": {"hints": ["see \\alpha and \\(x\\) now"], "options": ["A"], "correct_answer": "A"}}'
+        field = 'Front<div class="ai-hints-json">' + raw + '</div>'
+        note = FakeNote("Basic", {"Front": field})
+
+        parsed = parser._parse_json_payload(raw)
+        self.assertEqual(parsed["c1"]["hints"], ["see \\alpha and \\(x\\) now"])
+
+        card = FakeCard(1, 0)
+        self.assertIsNotNone(parser.find_hints_block(note, card))
+
+        self.assertTrue(parser.format_unformatted_blocks_in_note(note))
+        # Repaired block is valid JSON now and the migration is stable.
+        self.assertFalse(parser.format_unformatted_blocks_in_note(note))
+        payload = json_payload_from_field(note["Front"])
+        self.assertEqual(payload["c1"]["hints"], ["see \\alpha and \\(x\\) now"])
+
+    def test_valid_escapes_are_not_double_escaped(self):
+        parser = CardParser()
+        raw = '{"c1": {"hints": ["line1\\nline2 \\"quoted\\" caf\\u00e9"], "options": ["A"], "correct_answer": "A"}}'
+        parsed = parser._parse_json_payload(raw)
+        self.assertEqual(parsed["c1"]["hints"], ['line1\nline2 "quoted" café'])
+
+
 if __name__ == "__main__":
     unittest.main()

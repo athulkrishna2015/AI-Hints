@@ -2682,11 +2682,16 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
     def add_model_prompt(self):
         providers = list(PROVIDER_ORDER) + list(self.main_dialog.custom_providers_data.keys())
         dlg = AddModelDialog(self, providers, DEFAULT_MODELS, MODEL_SUGGESTIONS, MODEL_FALLBACKS)
-        if dlg.exec():
-            provider, model = dlg.get_selection()
-            if provider and model:
-                self._add_table_row(self.enabled_table, provider, model, checked=True)
-                self._update_counts()
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                provider, model = dlg.get_selection()
+                if provider and model:
+                    self._add_table_row(self.enabled_table, provider, model, checked=True)
+                    self._update_counts()
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def move_item(self, delta):
         self.move_item_in(self._focused_table(), delta)
@@ -2744,30 +2749,35 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
             }
         dlg = CustomProviderDialog(self, name=provider, data=cp_data, config=self.main_dialog.config,
                                    **transient_skip_kwargs(self.main_dialog, provider))
-        if dlg.exec():
-            new_data = dlg.get_data()
-            new_name = dlg.name_edit.text().strip()
-            if not new_name:
-                return
-            if new_name != provider:
-                self.rename_provider(provider, new_name)
-                cp_data = custom_providers.get(provider, {})
-                if cp_data and provider in custom_providers:
-                    del custom_providers[provider]
-                custom_providers[new_name] = new_data
-                if not hasattr(self.main_dialog, "custom_providers_data"):
-                    self.main_dialog.custom_providers_data = {}
-                self.main_dialog.custom_providers_data.update(custom_providers)
-                if hasattr(self.main_dialog, "_rename_provider"):
-                    self.main_dialog._rename_provider(provider, new_name)
-            else:
-                custom_providers[provider] = new_data
-                if not hasattr(self.main_dialog, "custom_providers_data"):
-                    self.main_dialog.custom_providers_data = {}
-                self.main_dialog.custom_providers_data[provider] = new_data
-            if new_data.get("api_key") and "api_keys" in self.main_dialog.config:
-                self.main_dialog.config["api_keys"][new_name] = new_data["api_key"]
-            tooltip(f"Updated provider: {new_name}")
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                new_data = dlg.get_data()
+                new_name = dlg.name_edit.text().strip()
+                if not new_name:
+                    return
+                if new_name != provider:
+                    self.rename_provider(provider, new_name)
+                    cp_data = custom_providers.get(provider, {})
+                    if cp_data and provider in custom_providers:
+                        del custom_providers[provider]
+                    custom_providers[new_name] = new_data
+                    if not hasattr(self.main_dialog, "custom_providers_data"):
+                        self.main_dialog.custom_providers_data = {}
+                    self.main_dialog.custom_providers_data.update(custom_providers)
+                    if hasattr(self.main_dialog, "_rename_provider"):
+                        self.main_dialog._rename_provider(provider, new_name)
+                else:
+                    custom_providers[provider] = new_data
+                    if not hasattr(self.main_dialog, "custom_providers_data"):
+                        self.main_dialog.custom_providers_data = {}
+                    self.main_dialog.custom_providers_data[provider] = new_data
+                if new_data.get("api_key") and "api_keys" in self.main_dialog.config:
+                    self.main_dialog.config["api_keys"][new_name] = new_data["api_key"]
+                tooltip(f"Updated provider: {new_name}")
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def on_remove_selected_provider(self):
         table = self._focused_table()
@@ -2788,36 +2798,41 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
 
     def on_add_custom_provider(self):
         dlg = CustomProviderDialog(self, config=self.main_dialog.config)
-        if dlg.exec():
-            data = dlg.get_data()
-            name = dlg.name_edit.text().strip()
-            if not name:
-                return
-            from ..ai_client import BUILTIN_PROVIDER_NAMES
-            if name in BUILTIN_PROVIDER_NAMES:
-                info("That name is a built-in provider. Use its pencil button to edit it instead of adding a duplicate.")
-                return
-            if not hasattr(self.main_dialog, "custom_providers_data"):
-                self.main_dialog.custom_providers_data = {}
-            self.main_dialog.custom_providers_data[name] = data
-            if data.get("api_key"):
-                if "api_keys" not in self.main_dialog.config:
-                    self.main_dialog.config["api_keys"] = {}
-                self.main_dialog.config["api_keys"][name] = data["api_key"]
-            models = []
-            try:
-                temp_config = self.main_dialog.config.copy()
-                temp_config["custom_providers"] = self.main_dialog.custom_providers_data
-                client = AIClient(temp_config)
-                models = client.fetch_models(name)
-            except Exception:
-                pass
-            if not models and data.get("model"):
-                models = [data["model"]]
-            for m in models:
-                self._add_table_row(self.enabled_table, name, m, checked=True)
-            self._update_counts()
-            tooltip(f"Added custom provider: {name}")
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                data = dlg.get_data()
+                name = dlg.name_edit.text().strip()
+                if not name:
+                    return
+                from ..ai_client import BUILTIN_PROVIDER_NAMES
+                if name in BUILTIN_PROVIDER_NAMES:
+                    info("That name is a built-in provider. Use its pencil button to edit it instead of adding a duplicate.")
+                    return
+                if not hasattr(self.main_dialog, "custom_providers_data"):
+                    self.main_dialog.custom_providers_data = {}
+                self.main_dialog.custom_providers_data[name] = data
+                if data.get("api_key"):
+                    if "api_keys" not in self.main_dialog.config:
+                        self.main_dialog.config["api_keys"] = {}
+                    self.main_dialog.config["api_keys"][name] = data["api_key"]
+                models = []
+                try:
+                    temp_config = self.main_dialog.config.copy()
+                    temp_config["custom_providers"] = self.main_dialog.custom_providers_data
+                    client = AIClient(temp_config)
+                    models = client.fetch_models(name)
+                except Exception:
+                    pass
+                if not models and data.get("model"):
+                    models = [data["model"]]
+                for m in models:
+                    self._add_table_row(self.enabled_table, name, m, checked=True)
+                self._update_counts()
+                tooltip(f"Added custom provider: {name}")
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
 
     def _rows_matching(self, table, pred):
         rows = []
@@ -3395,24 +3410,29 @@ class ProvidersTabMixin:
     def on_add_custom_provider(self):
         from .widgets import CustomProviderDialog
         dlg = CustomProviderDialog(self, config=self.config)
-        if dlg.exec():
-            data = dlg.get_data()
-            name = dlg.name_edit.text().strip()
-            if not name:
-                return
-            from ..ai_client import BUILTIN_PROVIDER_NAMES
-            if name in BUILTIN_PROVIDER_NAMES:
-                info("That name is a built-in provider. Use its pencil button to edit it instead of adding a duplicate.")
-                return
-            if not hasattr(self, "custom_providers_data"):
-                self.custom_providers_data = {}
-            self.custom_providers_data[name] = data
-            if data.get("api_key"):
-                if "api_keys" not in self.config:
-                    self.config["api_keys"] = {}
-                self.config["api_keys"][name] = data["api_key"]
-            self.refresh_custom_list()
-            tooltip(f"Added custom provider: {name}")
+        dlg.setModal(False)
+
+        def _apply_dialog_result(_result, dlg=dlg):
+            if _result == QDialog.DialogCode.Accepted:
+                data = dlg.get_data()
+                name = dlg.name_edit.text().strip()
+                if not name:
+                    return
+                from ..ai_client import BUILTIN_PROVIDER_NAMES
+                if name in BUILTIN_PROVIDER_NAMES:
+                    info("That name is a built-in provider. Use its pencil button to edit it instead of adding a duplicate.")
+                    return
+                if not hasattr(self, "custom_providers_data"):
+                    self.custom_providers_data = {}
+                self.custom_providers_data[name] = data
+                if data.get("api_key"):
+                    if "api_keys" not in self.config:
+                        self.config["api_keys"] = {}
+                    self.config["api_keys"][name] = data["api_key"]
+                self.refresh_custom_list()
+                tooltip(f"Added custom provider: {name}")
+        dlg.finished.connect(_apply_dialog_result)
+        dlg.show()
                     
     def update_special_blacklist_status(self, provider, combobox, status_label):
         model = combobox.currentText().strip()

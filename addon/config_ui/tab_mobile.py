@@ -184,6 +184,16 @@ class MobileTabMixin:
         used to fail with a generic "Failed to sync script file" error. Instead,
         wait (up to 2 minutes) for the sync to finish, then proceed.
         """
+        try:
+            self.status_label.isVisible()
+        except RuntimeError:
+            # Dialog was closed/deleted while waiting out a sync; stop the
+            # poll chain quietly instead of touching dead widgets.
+            return
+        if waited_ms == 0 and getattr(self, "_collection_wait_active", False):
+            # A wait is already in progress from an earlier click; don't
+            # spawn a parallel poll chain that would run the action twice.
+            return
         if mw.col is not None:
             self._collection_wait_active = False
             action()
