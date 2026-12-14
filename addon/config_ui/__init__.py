@@ -6,9 +6,16 @@ def _close_config_dialog_on_shutdown():
     from .main_dialog import _close_config_dialog_on_shutdown as actual_close
     return actual_close()
 
-def on_clean_orphaned_hints():
+def on_clean_orphaned_hints(full_scan=False):
     from .main_dialog import on_clean_orphaned_hints as actual_clean
-    return actual_clean()
+    return actual_clean(full_scan=full_scan)
+
+
+def _orphan_action_triggered(_checked=False):
+    """Tools-menu trigger: Shift held while clicking forces a full scan."""
+    from aqt.qt import QApplication, Qt
+    full_scan = bool(QApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+    return on_clean_orphaned_hints(full_scan=full_scan)
 
 def init_config_ui():
     from aqt import mw, gui_hooks
@@ -19,7 +26,11 @@ def init_config_ui():
 
     from aqt.qt import QAction
     orphan_action = QAction("Clean Orphaned Hints", mw)
-    orphan_action.triggered.connect(on_clean_orphaned_hints)
+    try:
+        orphan_action.setToolTip("Hold Shift while clicking for a full scan (ignores the modified-since-last-check filter)")
+    except AttributeError:
+        pass
+    orphan_action.triggered.connect(_orphan_action_triggered)
     
     inserted = False
     try:

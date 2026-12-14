@@ -2571,16 +2571,20 @@ def _start_orphaned_hints_scan(parent, query, scope_str, time_filter_msg="",
     QTimer.singleShot(0, _chunk)
 
 
-def on_clean_orphaned_hints(query="", scope_str="entire collection"):
-    """Run the orphaned-hints scan and show the cleanup dialog without opening the config window."""
+def on_clean_orphaned_hints(query="", scope_str="entire collection", full_scan=False):
+    """Run the orphaned-hints scan and show the cleanup dialog without opening the config window.
+
+    full_scan=True (Shift+click on the Tools-menu item) bypasses the
+    modified-since-last-check filter and always scans the full scope.
+    """
     if not isinstance(query, str):
         query = ""
     if not isinstance(scope_str, str):
         scope_str = "entire collection"
-    _show_orphans_cleanup_dialog_standalone(mw, query, scope_str)
+    _show_orphans_cleanup_dialog_standalone(mw, query, scope_str, full_scan=full_scan)
 
 
-def _show_orphans_cleanup_dialog_standalone(parent, query="", scope_str="entire collection"):
+def _show_orphans_cleanup_dialog_standalone(parent, query="", scope_str="entire collection", full_scan=False):
     """Standalone version of the orphan scan + cleanup dialog that does not require ConfigDialog."""
     if not isinstance(query, str):
         query = ""
@@ -2600,6 +2604,9 @@ def _show_orphans_cleanup_dialog_standalone(parent, query="", scope_str="entire 
     from .main_dialog import _config_dialog_instance
     if _config_dialog_instance and hasattr(_config_dialog_instance, "maint_only_modified_cb"):
         only_modified = _config_dialog_instance.maint_only_modified_cb.isChecked()
+    if full_scan:
+        # Shift+click on the Tools-menu item: always a full-scope scan.
+        only_modified = False
     
     time_filter_msg = ""
     if only_modified and last_check > 0:
@@ -2658,7 +2665,17 @@ def init_config_ui():
 
     from aqt.qt import QAction
     orphan_action = QAction("Clean Orphaned Hints", mw)
-    orphan_action.triggered.connect(on_clean_orphaned_hints)
+    try:
+        orphan_action.setToolTip("Hold Shift while clicking for a full scan (ignores the modified-since-last-check filter)")
+    except AttributeError:
+        pass
+
+    def _on_orphan_triggered(_checked=False):
+        from aqt.qt import QApplication, Qt
+        full_scan = bool(QApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        on_clean_orphaned_hints(full_scan=full_scan)
+
+    orphan_action.triggered.connect(_on_orphan_triggered)
     
     # Try to find actionEmpty_Cards or search text
     inserted = False

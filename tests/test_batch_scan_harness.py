@@ -402,6 +402,23 @@ class BatchScanHarnessTests(unittest.TestCase):
         dlg.deleteLater()
         parent.deleteLater()
 
+    def test_tools_orphan_shift_click_requests_full_scan(self):
+        """Tools > Clean Orphaned Hints: plain click keeps the modified-only
+        filter (full_scan=False); Shift+click forces a full scan."""
+        from unittest.mock import patch as _patch
+        import addon.config_ui as cui
+
+        calls = []
+
+        def _fake_standalone(parent, query="", scope_str="entire collection", full_scan=False):
+            calls.append(full_scan)
+
+        with _patch.object(main_dialog_mod, "_show_orphans_cleanup_dialog_standalone", _fake_standalone):
+            cui._orphan_action_triggered()  # no Shift held in offscreen env
+            self.assertEqual(calls, [False])
+            cui.on_clean_orphaned_hints(full_scan=True)
+            self.assertEqual(calls, [False, True])
+
     def test_safe_main_guards_deleted_owner(self):
         from aqt.qt import sip
         ran = []

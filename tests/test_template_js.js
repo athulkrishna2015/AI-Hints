@@ -530,6 +530,32 @@ const shuffledHighlighted = shuffledItems.filter(li => li.className === 'ai-hint
 if (shuffledHighlighted.length !== 1) throw new Error("Exactly one shuffled option should keep the correct class");
 if (shuffledHighlighted[0].innerHTML !== "Correct") throw new Error("The pre-shuffle first option should remain highlighted after shuffle");
 
+console.log("\n--- TEST 14b: AMPERSAND IN PROSE IS NOT A MATRIX SEPARATOR ---");
+global.window.aiHintsCurrentCard = { id: 'amp_card', ord: 0 };
+global.window.aiHintsUiConfig = { is_generating: false, is_answer_side: true };
+const ampTest = createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: true });
+ampTest.addJsonBlock(
+    { hints: ["ബിസിനസ്സ് (B&C) ക്ലാസ്സിൽ വെള്ളം കുടിക്കുന്നു"], options: ["A", "B"], correct_answer: "A" },
+    { 'data-ai-hints-card-id': 'amp_card', 'data-ai-hints-card-ord': '0' }
+);
+eval(scriptContent);
+const ampContainer = ampTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+const ampHtml = ampContainer.querySelectorAll('li').map(li => li.innerHTML).join(' ');
+if (ampHtml.includes('begin{matrix}')) throw new Error("Prose ampersand must not be wrapped as a LaTeX matrix (garbles non-Latin text)");
+if (!ampHtml.includes('ബിസിനസ്സ്')) throw new Error("Malayalam hint text should render verbatim");
+
+// Positive control: a bare symbol-only matrix row still wraps.
+global.window.aiHintsCurrentCard = { id: 'amp_card2', ord: 0 };
+const ampTest2 = createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: true });
+ampTest2.addJsonBlock(
+    { hints: ["\\alpha & \\beta"], options: ["A", "B"], correct_answer: "A" },
+    { 'data-ai-hints-card-id': 'amp_card2', 'data-ai-hints-card-ord': '0' }
+);
+eval(scriptContent);
+const ampContainer2 = ampTest2.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+const ampHtml2 = ampContainer2.querySelectorAll('li').map(li => li.innerHTML).join(' ');
+if (!ampHtml2.includes('begin{matrix}')) throw new Error("Bare LaTeX matrix row should still be wrapped in begin{matrix}");
+
 console.log("\n--- TEST 15: CLOZE FRONT SIDE DETECTION (contains [...]) ---");
 global.window.aiHintsCurrentCard = { id: 'cloze_front', ord: 0 };
 global.window.aiHintsUiConfig = { is_generating: false };

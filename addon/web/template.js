@@ -638,7 +638,18 @@
                 const mathAmpRegex = /(?:[0-9\-+\\(\)\]\}A-Za-z\s])(?:&amp;|&)(?:\s*[0-9\-+\\(\[\{A-Za-z])/;
                 // If it looks like a word boundary (e.g. AEW&C, R&D, &lt; or &gt;, or a text conjunction like "Commerce & Industry"), it is not a matrix separator.
                 const isWordAmp = /(?:[A-Za-z]{2,}(?:\s*&amp;\s*|\s*&\s*)[A-Za-z]|[A-Za-z](?:\s*&amp;\s*|\s*&\s*)[A-Za-z]{2,}|&(?:lt|gt|quot|apos|nbsp);)/i.test(trimmed);
-                if (mathAmpRegex.test(trimmed) && !isWordAmp) {
+                // Prose veto: a segment containing a real word (3+ letters in
+                // ANY script, LaTeX commands stripped first) is prose, not a
+                // matrix row. Without this, single-letter flanks like
+                // "(B&C) ക്ലാസ്സിൽ..." slipped past isWordAmp and the whole
+                // sentence was typeset as \begin{matrix} — garbling every
+                // combining character around the ampersand.
+                const proseText = trimmed.replace(/\\[a-zA-Z]+/g, ' ');
+                // \p{L} alone misses Indic scripts, whose vowel signs and
+                // virama are combining marks (\p{M}) splitting words into
+                // single-letter runs; count letters+marks as word chars.
+                const hasProseWord = /[\p{L}\p{M}]{3,}/u.test(proseText);
+                if (mathAmpRegex.test(trimmed) && !isWordAmp && !hasProseWord) {
                     hasMatrixSeparator = true;
                 }
             }

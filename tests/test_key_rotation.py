@@ -13,6 +13,32 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from addon.ai_client import AIClient, FAILED_KEYS_CACHE, FAILED_MODELS_CACHE, FAILED_COMBOS_CACHE, RATE_LIMIT_STREAK
 from blacklist_helpers import isolate_blacklist
 
+class TestKeyLogging(unittest.TestCase):
+    def test_no_raw_api_key_in_log_calls(self):
+        # Full API keys must never be interpolated into log lines (the log
+        # file is routinely shared when reporting bugs). _key_identifier()
+        # or last-6 previews only.
+        import ast
+        path = os.path.join(os.path.dirname(__file__), "..", "addon", "ai_client.py")
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read(), path)
+        bad = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            if not (isinstance(fn, ast.Attribute)
+                    and isinstance(fn.value, ast.Name) and fn.value.id == "logger"):
+                continue
+            for arg in node.args:
+                if not isinstance(arg, ast.JoinedStr):
+                    continue
+                for part in arg.values:
+                    if isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Name) and part.value.id == "api_key":
+                        bad.append(node.lineno)
+        self.assertEqual(bad, [])
+
+
 class TestKeyRotation(unittest.TestCase):
     def setUp(self):
         isolate_blacklist(self)

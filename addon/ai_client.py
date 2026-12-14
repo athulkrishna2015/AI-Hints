@@ -2584,7 +2584,7 @@ class AIClient:
         import sys
         # Only blacklist if we are actually online.
         if "unittest" not in sys.modules and not self.is_network_available():
-            logger.info(f"AI-Hints: Skipping blacklist for {provider}/{model} ({api_key}) because network appears offline.")
+            logger.info(f"AI-Hints: Skipping blacklist for {provider}/{model} ({self._key_identifier(provider, api_key)}) because network appears offline.")
             return
 
         with _blacklist_lock:
@@ -2614,7 +2614,7 @@ class AIClient:
             key = (provider, model, api_key)
             needs_save = False
             if key in RATE_LIMIT_STREAK:
-                logger.debug(f"AI-Hints: Resetting failure streak for {provider}/{model} ({api_key}) after success.")
+                logger.debug(f"AI-Hints: Resetting failure streak for {provider}/{model} ({self._key_identifier(provider, api_key)}) after success.")
                 del RATE_LIMIT_STREAK[key]
                 needs_save = True
 
