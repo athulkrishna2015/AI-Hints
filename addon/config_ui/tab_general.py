@@ -326,6 +326,24 @@ class GeneralTabMixin:
         auto_update_row.addStretch()
         show_layout.addRow(auto_update_container)
 
+        # Default thinking mode for all models. Per-provider (Providers tab)
+        # and per-model (variant columns) settings override this; new models
+        # with no explicit variant inherit it. "Auto" = provider default.
+        thinking_container = QWidget()
+        thinking_row = QHBoxLayout(thinking_container)
+        thinking_row.setContentsMargins(0, 0, 0, 0)
+        thinking_row.setSpacing(5)
+        thinking_row.addWidget(QLabel("Default thinking mode (all models):"))
+        self.default_thinking_combo = NoWheelComboBox()
+        self.default_thinking_combo.addItems(["Auto", "Off", "Low", "Medium", "High"])
+        self.default_thinking_combo.setToolTip(
+            "Thinking/reasoning level applied to every model unless overridden "
+            "per provider or per model. Auto = each provider's own default."
+        )
+        thinking_row.addWidget(self.default_thinking_combo)
+        thinking_row.addStretch()
+        show_layout.addRow(thinking_container)
+
         # Tag skipped notes
         tag_skipped_container = QWidget()
         tag_skipped_row = QHBoxLayout(tag_skipped_container)

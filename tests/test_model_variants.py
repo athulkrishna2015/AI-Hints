@@ -63,6 +63,79 @@ class TestModelVariants(unittest.TestCase):
             ("g", "gm1"), ("g", "gm2"), ("g", "gm3"),
         ]))
 
+    def test_thinking_mode_cascade_precedence(self):
+        # Global default applies when nothing more specific is set.
+        client = AIClient({"api_keys": {"openai": "k"}, "default_thinking_mode": "high"})
+        v = client._model_variant("openai", "any-model")
+        self.assertEqual(v["reasoning_effort"], "high")
+        self.assertEqual(v["thinking_budget"], 8192)
+
+        # Per-provider mode overrides the global default.
+        client = AIClient({
+            "api_keys": {"openai": "k"},
+            "default_thinking_mode": "high",
+            "provider_thinking_modes": {"openai": "low"},
+        })
+        v = client._model_variant("openai", "any-model")
+        self.assertEqual(v["reasoning_effort"], "low")
+        self.assertEqual(v["thinking_budget"], 1024)
+        # Other providers still use the global default.
+        v2 = client._model_variant("groq", "any-model")
+        self.assertEqual(v2["reasoning_effort"], "high")
+
+        # Per-model variant wins over both defaults.
+        client = AIClient({
+            "api_keys": {"openai": "k"},
+            "default_thinking_mode": "high",
+            "provider_thinking_modes": {"openai": "low"},
+            "model_variants": {"openai|gpt-x": {"reasoning_effort": "medium"}},
+        })
+        v = client._model_variant("openai", "gpt-x")
+        self.assertEqual(v["reasoning_effort"], "medium")
+        self.assertNotIn("thinking_budget", v)
+
+        # Auto everywhere -> no thinking keys (provider default untouched),
+        # and garbage values normalize to auto.
+        client = AIClient({
+            "api_keys": {"openai": "k"},
+            "default_thinking_mode": "bogus",
+            "provider_thinking_modes": {"openai": "auto"},
+        })
+        v = client._model_variant("openai", "any-model")
+        self.assertNotIn("reasoning_effort", v)
+        self.assertNotIn("thinking_budget", v)
+
+        # "off" maps to effort none + budget 0.
+        client = AIClient({"api_keys": {"openai": "k"}, "default_thinking_mode": "off"})
+        v = client._model_variant("openai", "any-model")
+        self.assertEqual(v["reasoning_effort"], "none")
+        self.assertEqual(v["thinking_budget"], 0)
+
+    def test_variant_override_sanitize_and_merge(self):
+        from addon.ai_client import _sanitize_variant_override
+        # Valid picker choices translate to both vocabularies.
+        self.assertEqual(
+            _sanitize_variant_override({"temperature": 0.7, "thinking": "high", "max_tokens": 4096}),
+            {"temperature": 0.7, "max_tokens": 4096, "reasoning_effort": "high", "thinking_budget": 8192})
+        self.assertEqual(
+            _sanitize_variant_override({"thinking": "off"}),
+            {"reasoning_effort": "none", "thinking_budget": 0})
+        # Malformed values are dropped, never raised.
+        self.assertEqual(_sanitize_variant_override({"temperature": "hot", "thinking": "ultra", "max_tokens": -1}), {})
+        self.assertEqual(_sanitize_variant_override({"temperature": 5}), {})  # out of [0, 2]
+        self.assertEqual(_sanitize_variant_override({"temperature": float("nan")}), {})
+        self.assertEqual(_sanitize_variant_override(None), {})
+        self.assertEqual(_sanitize_variant_override("high"), {})
+
+        # Merge precedence: picker override wins over the saved variant,
+        # and applies even when no saved variant exists for the pair.
+        client = self._client("openai", "gpt-6-astra", {"temperature": 0.2, "max_tokens": 800})
+        client._request_variant = _sanitize_variant_override({"temperature": 1.5})
+        merged = client._model_variant("openai", "gpt-6-astra")
+        self.assertEqual(merged["temperature"], 1.5)
+        self.assertEqual(merged["max_tokens"], 800)
+        self.assertEqual(client._model_variant("openai", "no-saved-variant"), {"temperature": 1.5})
+
     def test_sanitizes_bad_values(self):
         client = self._client("openai", "m", {
             "temperature": "hot", "max_tokens": -3, "reasoning_effort": "ultra",

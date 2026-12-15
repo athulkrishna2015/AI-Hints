@@ -1977,12 +1977,14 @@ def on_webview_did_receive_js_message(handled, message, context):
                 )
                 return (True, None)
             if isinstance(data, dict) and data.get("action") == "ai_hints_generate_override":
+                _variant = data.get("variant")
                 generate_hints(
                     card=card,
                     web=web,
                     is_manual=True,
                     override_provider=data.get("provider"),
-                    override_model=data.get("model")
+                    override_model=data.get("model"),
+                    override_variant=_variant if isinstance(_variant, dict) else None
                 )
                 return (True, None)
             if isinstance(data, dict) and data.get("action") == "ai_hints_model_picker":
@@ -3167,7 +3169,7 @@ def close_popup_if_open():
         _popup_dialog_instance.close()
         _popup_dialog_instance = None
 
-def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, override_provider=None, override_model=None):
+def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, override_provider=None, override_model=None, override_variant=None):
     global _network_paused_card
     if card is None:
         card = mw.reviewer.card
@@ -3499,7 +3501,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
         import socket
         import urllib.error
         try:
-            res = client.generate_options(front, back, override_provider=override_provider, only_this_provider=bool(override_provider), override_model=override_model)
+            res = client.generate_options(front, back, override_provider=override_provider, only_this_provider=bool(override_provider), override_model=override_model, override_variant=override_variant)
             _schedule_generation_done(card_id, on_done, res, token=generation_token)
         except Exception as e:
             logger.error(f"AI-Hints generation error: {e}")

@@ -696,6 +696,24 @@ class ProviderRowWidget(QWidget):
         self.timeout_spin.setToolTip("Request timeout in seconds. 0 = use global API request timeout.")
         bottom_layout.addWidget(self.timeout_spin)
 
+        # Default thinking mode for this provider's models (per-model
+        # variant columns override it; global default applies when Auto).
+        self.thinking_label = QLabel("Think:")
+        bottom_layout.addWidget(self.thinking_label)
+        self.thinking_combo = NoWheelComboBox()
+        self.thinking_combo.addItems(["Auto", "Off", "Low", "Medium", "High"])
+        self.thinking_combo.setFixedWidth(78)
+        self.thinking_combo.setToolTip(
+            f"Default thinking/reasoning level for {provider.capitalize()} models. "
+            "Per-model variant columns override this; Auto = global default / provider default."
+        )
+        _provider_modes = parent_dialog.config.get("provider_thinking_modes") or {}
+        _init_mode = str(_provider_modes.get(provider, "auto")).strip().capitalize() if isinstance(_provider_modes, dict) else "Auto"
+        _idx = self.thinking_combo.findText(_init_mode)
+        if _idx >= 0:
+            self.thinking_combo.setCurrentIndex(_idx)
+        bottom_layout.addWidget(self.thinking_combo)
+
         # Status Label
         self.status_label = QLabel("")
         self.status_label.setStyleSheet("font-weight: bold; margin-left: 5px;")

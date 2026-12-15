@@ -470,6 +470,65 @@ class TestAutoUpdateConcurrentSave(unittest.TestCase):
         self.assertEqual(summary["removed"], 2)
 
 
+class TestAutoUpdatePartialFetchGuard(unittest.TestCase):
+    """A transiently-partial model list (auth churn on a local proxy) must
+    not permanently prune saved models that are merely momentarily unlisted."""
+
+    def _run_with_fetch(self, fetched):
+        import copy
+        import types
+        store = {"cfg": {
+            "auto_update_models": True,
+            "api_keys": {"CLIProxyAPI": "k"},
+            "custom_providers": {"CLIProxyAPI": {"url": "http://localhost:8317/v1"}},
+            "model_fallbacks": {"CLIProxyAPI": ["m1", "m2", "m3", "m4", "m5", "m6"]},
+            "global_model_priority": [["CLIProxyAPI", "m1"], ["CLIProxyAPI", "m2"]],
+        }}
+
+        def fake_read():
+            return copy.deepcopy(store["cfg"])
+
+        def fake_write(pkg, cfg):
+            store["cfg"] = copy.deepcopy(cfg)
+
+        from unittest.mock import MagicMock
+        fake_mw = MagicMock()
+        fake_mw.col = MagicMock()
+        fake_mw.taskman.run_on_main.side_effect = lambda fn: fn()
+        fake_aqt = types.ModuleType("aqt")
+        fake_aqt.mw = fake_mw
+        orig_aqt = sys.modules.get("aqt")
+        sys.modules["aqt"] = fake_aqt
+        try:
+            with patch("addon.model_updater.read_meta_config", side_effect=fake_read), \
+                 patch("addon.model_updater.write_pretty_config_preserve_keys", side_effect=fake_write), \
+                 patch.object(AIClient, "fetch_models", return_value=fetched):
+                summary = run_auto_update(silent=True)
+        finally:
+            if orig_aqt is not None:
+                sys.modules["aqt"] = orig_aqt
+            else:
+                sys.modules.pop("aqt", None)
+        return store["cfg"], summary
+
+    def test_partial_fetch_skips_prune(self):
+        # Only 1 of 6 saved models returned -> treated as a partial fetch.
+        written, summary = self._run_with_fetch(["m1"])
+        self.assertEqual(written["model_fallbacks"]["CLIProxyAPI"],
+                         ["m1", "m2", "m3", "m4", "m5", "m6"])
+        self.assertEqual(written["global_model_priority"],
+                         [["CLIProxyAPI", "m1"], ["CLIProxyAPI", "m2"]])
+        self.assertEqual(summary["removed"], 0)
+        self.assertTrue(any("partial fetch" in e for e in summary["errors"]))
+
+    def test_substantial_fetch_still_prunes(self):
+        # 5 of 6 returned -> the one genuinely-gone model is pruned.
+        written, summary = self._run_with_fetch(["m1", "m2", "m3", "m4", "m5"])
+        self.assertEqual(written["model_fallbacks"]["CLIProxyAPI"],
+                         ["m1", "m2", "m3", "m4", "m5"])
+        self.assertGreaterEqual(summary["removed"], 1)
+
+
 class TestFetchModelsPayloadShapes(unittest.TestCase):
     """Custom-provider list-models payloads arrive as {data:[{id}]},
     {models:[{name}]}, bare lists, or bare string items depending on the

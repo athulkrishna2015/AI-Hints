@@ -2,6 +2,12 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.1.0 (2026-12-15)
+- **Model picker variants:** the Alt+Generate popup now lets you pick Temperature / Thinking / Max tokens for that one generation (defaults to your saved per-model variant); choices are remembered and sanitized server-side, and propagate into linger retries.
+- **Default thinking modes:** set a thinking level globally (General tab), per provider (Providers tab rows), or per model (existing variant columns) — resolution cascades per-model > per-provider > global > Auto, so newly fetched models inherit sensibly.
+- **Model-list protection:** the daily auto-updater no longer prunes saved models when a provider returns a partial list (auth churn on local proxies could wipe entries); prunes are now logged by name per provider.
+- **Drag-reorder scroll fix:** dropping/rearranging rows in fallback priority lists no longer jumps the viewport — the selected row stays put instead of being scrolled to the bottom edge.
+
 ## 10.0.3 (2026-12-14)
 - **Malayalam/Indic hint rendering fixed:** prose containing `&` (e.g. "ബിസിനസ്സ് (B&C) ക്ലാസ്സിൽ…") was being wrapped as a LaTeX matrix and garbled by MathJax. The matrix auto-detection now vetoes segments containing real words in any script (letters + combining marks), while genuine bare matrix rows still typeset.
 - **Tools → Clean Orphaned Hints:** hold Shift while clicking to force a full collection scan, bypassing the modified-since-last-check filter.

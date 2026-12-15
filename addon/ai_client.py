@@ -507,6 +507,49 @@ def _variant_number(value, kind, minimum=None):
     return num
 
 
+# Picker thinking choices map to both vocabularies: OpenAI-style appliers
+# read reasoning_effort, Anthropic/Gemini-legacy read thinking_budget.
+_VARIANT_THINKING_MAP = {
+    "off": ("none", 0),
+    "low": ("low", 1024),
+    "medium": ("medium", 4096),
+    "high": ("high", 8192),
+}
+
+
+def _thinking_mode(value) -> str:
+    """Normalize a thinking-mode setting: auto/off/low/medium/high.
+
+    "auto" means no opinion — the provider/model's own default applies.
+    """
+    mode = str(value or "").strip().lower()
+    return mode if mode in ("auto", "off", "low", "medium", "high") else "auto"
+
+
+def _sanitize_variant_override(raw) -> Dict[str, Any]:
+    """Sanitize a one-off variant chosen in the Alt+Generate model picker.
+
+    Returns only valid fields (temperature clamped to [0, 2], positive
+    max_tokens capped, thinking translated to effort+budget). Anything
+    malformed is dropped, never raised.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    temperature = _variant_number(raw.get("temperature"), float)
+    if temperature is not None and 0 <= temperature <= 2:
+        out["temperature"] = temperature
+    max_tokens = _variant_number(raw.get("max_tokens"), int, 1)
+    if max_tokens is not None:
+        out["max_tokens"] = min(max_tokens, 131072)
+    think = str(raw.get("thinking") or "").strip().lower()
+    if think in _VARIANT_THINKING_MAP:
+        effort, budget = _VARIANT_THINKING_MAP[think]
+        out["reasoning_effort"] = effort
+        out["thinking_budget"] = budget
+    return out
+
+
 def _prompt_cache_key(system_prompt: str) -> str:
     """Stable, non-reversible key for the shared (system) prompt prefix.
 
@@ -598,13 +641,16 @@ class _LingerPool:
 
     POLL_INTERVAL = 0.5
 
-    def __init__(self, base_config: Dict[str, Any], linger_timeout: int, system_prompt: str, prompt: str):
+    def __init__(self, base_config: Dict[str, Any], linger_timeout: int, system_prompt: str, prompt: str, variant: dict = None):
         self._lock = threading.Lock()
         self._results = []          # [{"order": int, "provider": p, "model": m, "result": dict}]
         self._cancelled = False
         self._threads = []
         self._pending = set()       # orders of spawned-but-unresolved attempts
         self._base_config = dict(base_config or {})
+        # One-off picker variant, forwarded to lingering clients so a late
+        # result is generated with the same settings as the foreground walk.
+        self._variant = dict(variant or {})
         self._linger_timeout = linger_timeout
         self._system_prompt = system_prompt
         self._prompt = prompt
@@ -628,6 +674,7 @@ class _LingerPool:
         def _run():
             try:
                 client = AIClient(cfg)
+                client._request_variant = dict(pool._variant or {})
                 res = client._call_provider(provider, pool._system_prompt, pool._prompt, override_model=override_model)
                 if isinstance(res, dict) and (res.get("hints") or res.get("options") or res.get("distractors") or res.get("correct_answer")):
                     with pool._lock:
@@ -925,8 +972,11 @@ class AIClient:
     def _is_local_endpoint(self, provider: str) -> bool:
         return provider == "local" or provider in (self.config.get("local_providers") or {})
 
-    def generate_options(self, front: str, back: str, override_provider: str = None, only_this_provider: bool = False, override_model: str = None) -> Dict[str, List[str]]:
+    def generate_options(self, front: str, back: str, override_provider: str = None, only_this_provider: bool = False, override_model: str = None, override_variant: dict = None) -> Dict[str, List[str]]:
         self._generation_skipped_providers = set()
+        # One-off variant from the model picker (reset every call so a
+        # reused client never leaks it into a later generation).
+        self._request_variant = _sanitize_variant_override(override_variant)
         primary_provider = override_provider or self.config.get("ai_provider", "openai")
         # Always dynamically read the core prompt from the default config.json
         # so it gets updated automatically when the addon is upgraded (cached).
@@ -1035,7 +1085,7 @@ class AIClient:
             disabled_fallback_models = self.config.get("disabled_fallback_models") or {}
             
             last_exception = None
-            linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt) if self._linger_enabled() else None
+            linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt, variant=getattr(self, "_request_variant", None)) if self._linger_enabled() else None
             for gi, (provider, model) in enumerate(global_priority):
                 if state.GLOBAL_STOP:
                     logger.info(f"AI-Hints: Generation aborted via Emergency Stop signal (global loop).")
@@ -1167,7 +1217,7 @@ class AIClient:
             return {"hints": [], "options": []}
         
         last_exception = None
-        linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt) if self._linger_enabled() else None
+        linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt, variant=getattr(self, "_request_variant", None)) if self._linger_enabled() else None
         # Try providers in sequence
         for pi, provider in enumerate(all_potential):
             if state.GLOBAL_STOP:
@@ -3005,10 +3055,10 @@ class AIClient:
         """
         variants = self.config.get("model_variants") or {}
         if not isinstance(variants, dict):
-            return {}
+            variants = {}
         item = variants.get(f"{provider}|{model}")
         if not isinstance(item, dict):
-            return {}
+            item = {}
         out: Dict[str, Any] = {}
         temperature = _variant_number(item.get("temperature"), float)
         if temperature is not None:
@@ -3027,6 +3077,25 @@ class AIClient:
             out["response_format"] = fmt
         if isinstance(item.get("prompt_caching"), bool):
             out["prompt_caching"] = item["prompt_caching"]
+        # Thinking defaults cascade: per-model variant (above) wins, then
+        # the per-provider mode, then the global default. New models with
+        # no explicit variant inherit the cascaded mode; "auto" at every
+        # level leaves the provider's own default untouched.
+        if "thinking_budget" not in out and "reasoning_effort" not in out:
+            provider_modes = self.config.get("provider_thinking_modes")
+            mode = "auto"
+            if isinstance(provider_modes, dict):
+                mode = _thinking_mode(provider_modes.get(provider))
+            if mode == "auto":
+                mode = _thinking_mode(self.config.get("default_thinking_mode"))
+            mapped = _VARIANT_THINKING_MAP.get(mode)
+            if mapped:
+                out["reasoning_effort"], out["thinking_budget"] = mapped
+        # One-off picker variant for this generation wins over everything
+        # above (set by generate_options / _LingerPool.spawn).
+        request_variant = getattr(self, "_request_variant", None)
+        if isinstance(request_variant, dict) and request_variant:
+            out.update(request_variant)
         return out
 
     def _apply_variant_openai(self, data: Dict[str, Any], provider: str, model: str) -> Dict[str, Any]:

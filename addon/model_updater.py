@@ -172,6 +172,34 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
             deprecated = FETCHED_DEPRECATED_MODELS.get(provider, set()) or set()
             keep = keep - set(deprecated)
 
+            # Partial-fetch guard: endpoints behind auth churn (e.g. a local
+            # proxy re-onboarding accounts) can transiently return only a
+            # subset of their catalog. Pruning against that would permanently
+            # delete saved models that are merely momentarily unlisted, so
+            # skip this provider when the fetch covers less than half of
+            # what is saved for it.
+            saved_union = set()
+            _fb_all = config.get("model_fallbacks")
+            if isinstance(_fb_all, dict) and isinstance(_fb_all.get(provider), list):
+                saved_union.update(_fb_all[provider])
+            _dfb_all = config.get("disabled_fallback_models")
+            if isinstance(_dfb_all, dict) and isinstance(_dfb_all.get(provider), list):
+                saved_union.update(_dfb_all[provider])
+            for _gk in ("global_model_priority", "disabled_global_model_priority"):
+                _gl = config.get(_gk)
+                if isinstance(_gl, list):
+                    saved_union.update(
+                        e[1] for e in _gl
+                        if isinstance(e, (list, tuple)) and len(e) >= 2 and e[0] == provider)
+            if len(saved_union) >= 4 and len(keep & saved_union) < len(saved_union) / 2:
+                logger.warning(
+                    f"AI-Hints model updater: {provider} returned only "
+                    f"{len(keep & saved_union)}/{len(saved_union)} saved models; "
+                    f"treating as partial fetch and skipping prune.")
+                summary["errors"].append(
+                    f"{provider}: partial fetch ({len(keep & saved_union)}/{len(saved_union)} saved models)")
+                continue
+
             # Per-provider fallbacks
             fb = config.get("model_fallbacks")
             if not isinstance(fb, dict):
@@ -219,6 +247,11 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
                             and e[0] == provider and e[1] not in keep)
                         removed_total += len(before) - len(new_list)
 
+            removed_here = removed_by_provider.get(provider)
+            if removed_here:
+                logger.info(
+                    f"AI-Hints model updater: pruned {len(removed_here)} model(s) "
+                    f"for {provider}: {sorted(removed_here)}")
             summary["providers"] += 1
 
         # A run where every fetch failed must not consume the daily slot.

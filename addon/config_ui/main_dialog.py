@@ -472,6 +472,11 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         self.manual_show_options_cb.setChecked(c.get("manual_show_options", False))
         if hasattr(self, "maint_only_modified_cb"):
             self.maint_only_modified_cb.setChecked(c.get("maint_only_modified", True))
+        if hasattr(self, "default_thinking_combo"):
+            _tm = str(c.get("default_thinking_mode", "auto")).strip().capitalize()
+            _idx = self.default_thinking_combo.findText(_tm)
+            if _idx >= 0:
+                self.default_thinking_combo.setCurrentIndex(_idx)
         
         shortcuts = c.get("shortcuts", {}) or {}
         # Parse primary shortcuts modifier
@@ -1456,6 +1461,8 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
             new_config["manual_show_options"] = self.manual_show_options_cb.isChecked()
             if hasattr(self, "maint_only_modified_cb"):
                 new_config["maint_only_modified"] = self.maint_only_modified_cb.isChecked()
+            if hasattr(self, "default_thinking_combo"):
+                new_config["default_thinking_mode"] = self.default_thinking_combo.currentText().strip().lower()
             new_config["shortcuts"] = {key: edit.text().strip() for key, edit in self.shortcut_edits.items()}
             
             # Save primary shortcut modifiers
@@ -1564,6 +1571,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
 
             priority = []
             disabled = []
+            thinking_modes = {}
             for i in range(self.models_layout.count()):
                 item = self.models_layout.itemAt(i)
                 if not item: continue
@@ -1572,8 +1580,14 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                     priority.append(w.provider)
                     if hasattr(w, "enabled_cb") and not w.enabled_cb.isChecked():
                         disabled.append(w.provider)
+                    _tc = getattr(w, "thinking_combo", None)
+                    if _tc is not None:
+                        _mode = _tc.currentText().strip().lower()
+                        if _mode and _mode != "auto":
+                            thinking_modes[w.provider] = _mode
             new_config["provider_priority"] = priority
             new_config["disabled_providers"] = disabled
+            new_config["provider_thinking_modes"] = thinking_modes
             from ..config_io import write_pretty_config_preserve_keys
             normalized_config = self._normalize_config(new_config)
             if not write_pretty_config_preserve_keys(ADDON_PACKAGE, normalized_config):
@@ -1668,6 +1682,15 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         elif not isinstance(_disabled, (list, tuple)):
             _disabled = []
         config["disabled_providers"] = [str(p) for p in _disabled if p]
+        _ptm = config.get("provider_thinking_modes")
+        if not isinstance(_ptm, dict):
+            _ptm = {}
+        config["provider_thinking_modes"] = {
+            str(p): m for p, m in ((str(p), str(m).strip().lower()) for p, m in _ptm.items())
+            if m in ("off", "low", "medium", "high")
+        }
+        _dtm = str(config.get("default_thinking_mode", "auto")).strip().lower()
+        config["default_thinking_mode"] = _dtm if _dtm in ("off", "low", "medium", "high") else "auto"
         derived = derive_active_provider(config)
         if derived:
             config["ai_provider"] = derived

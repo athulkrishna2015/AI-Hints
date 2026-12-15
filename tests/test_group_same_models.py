@@ -654,6 +654,45 @@ class GlobalDialogTableTests(unittest.TestCase):
             ProvidersTabMixin.on_advanced_fallback_clicked(owner)
         self.assertEqual(owner.global_model_priority_data, expected)
 
+    def test_drag_reorder_preserves_scroll_position(self):
+        # setCurrentCell after a drop scrolls the dragged row to the viewport
+        # edge (EnsureVisible); the reorder must restore the scroll value
+        # instead of jumping so the selected row lands at the bottom.
+        # (Real scrollbar geometry is meaningless in this harness — lazy
+        # rows have no height until realized — so assert via a recording
+        # scrollbar stub installed on the table instance.)
+        rows = [(f"p{i % 5}", f"model-{i}") for i in range(40)]
+        dlg = self._make_dialog(rows)
+        table = dlg.enabled_table
+
+        class _FakeBar:
+            def __init__(self):
+                self._value = 300
+                self.set_calls = []
+
+            def value(self):
+                return self._value
+
+            def setValue(self, v):
+                self.set_calls.append(v)
+                self._value = v
+
+            def maximum(self):
+                return 10 ** 6
+
+        fake_bar = _FakeBar()
+        table.verticalScrollBar = lambda: fake_bar
+
+        keys = [dlg._row_pair(table, r) for r in range(table.rowCount())]
+        moving = [keys[2]]
+        rest = [k for i, k in enumerate(keys) if i != 2]
+        wanted = rest[:25] + moving + rest[25:]
+        dlg._reorder_dragged_rows(table, wanted, moving)
+
+        self.assertIn(300, fake_bar.set_calls)
+        self.assertEqual(dlg._row_pair(table, 25), keys[2])
+        dlg.deleteLater()
+
     def test_group_large_list_completes(self):
         import time as _time
         from unittest.mock import patch

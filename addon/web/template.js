@@ -538,6 +538,33 @@
         // Remember the last used provider/model and preselect it on open.
         fillModels(providerSel.selectedIndex === initProviderIdx ? last.model : '');
 
+        // Per-generation variant overrides (this run only; "Saved" keeps the
+        // per-model variant configured in Settings). Sent to Python as a
+        // sanitized variant dict alongside provider/model.
+        const variantLabel = fieldLabel("Variant (this generation only)");
+        variantLabel.style.marginTop = '12px';
+        body.appendChild(variantLabel);
+        const mkVariantSelect = (options) => {
+            const sel = document.createElement('select');
+            sel.style.cssText = selectStyle + 'margin-top:6px;';
+            if (dark) sel.style.colorScheme = 'dark';
+            options.forEach(([val, label]) => {
+                const opt = document.createElement('option');
+                opt.value = val;
+                opt.textContent = label;
+                sel.appendChild(opt);
+            });
+            body.appendChild(sel);
+            return sel;
+        };
+        const tempSel = mkVariantSelect([['', 'Temperature: Saved'], ['0', '0'], ['0.3', '0.3'], ['0.7', '0.7'], ['1', '1.0'], ['1.5', '1.5']]);
+        const thinkSel = mkVariantSelect([['', 'Thinking: Saved'], ['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
+        const maxTokSel = mkVariantSelect([['', 'Max tokens: Saved'], ['1024', '1024'], ['2048', '2048'], ['4096', '4096'], ['8192', '8192'], ['16384', '16384']]);
+        const lastVariant = (last && last.variant) || {};
+        if (lastVariant.temperature !== undefined) tempSel.value = String(lastVariant.temperature);
+        if (lastVariant.thinking) thinkSel.value = String(lastVariant.thinking);
+        if (lastVariant.max_tokens !== undefined) maxTokSel.value = String(lastVariant.max_tokens);
+
         win.appendChild(body);
 
         // --- Footer ---
@@ -557,9 +584,13 @@
         genBtn2.onclick = () => {
             const provider = choices[providerSel.selectedIndex].provider;
             const model = modelSel.selectedIndex >= 0 ? modelSel.value : '';
-            getPersistence().save('lastModelOverride', { provider: provider, model: model });
+            const variant = {};
+            if (tempSel.value !== '') variant.temperature = parseFloat(tempSel.value);
+            if (thinkSel.value !== '') variant.thinking = thinkSel.value;
+            if (maxTokSel.value !== '') variant.max_tokens = parseInt(maxTokSel.value, 10);
+            getPersistence().save('lastModelOverride', { provider: provider, model: model, variant: variant });
             closePicker();
-            onSelect(provider, model);
+            onSelect(provider, model, variant);
         };
 
         footer.appendChild(cancelBtn);
@@ -1564,14 +1595,16 @@
                             genBtn.textContent = "Stopping...";
                             if (typeof pycmd === 'function') pycmd('ai_hints_cancel');
                         } else if (e.altKey) {
-                            openModelPicker((provider, model) => {
+                            openModelPicker((provider, model, variant) => {
                                 genBtn.disabled = false;
                                 genBtn.textContent = "✨ Generating... (Stop)";
                                 genBtn.title = "Click to stop generation";
                                 genBtn.classList.remove('ai-hints-btn-pregenerating');
                                 genBtn.classList.add('ai-hints-btn-generating');
                                 if (typeof pycmd === 'function') {
-                                    pycmd(JSON.stringify({action: 'ai_hints_generate_override', provider: provider, model: model}));
+                                    const payload = {action: 'ai_hints_generate_override', provider: provider, model: model};
+                                    if (variant && Object.keys(variant).length) payload.variant = variant;
+                                    pycmd(JSON.stringify(payload));
                                 }
                             });
                         } else {

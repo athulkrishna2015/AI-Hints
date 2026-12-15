@@ -556,6 +556,64 @@ const ampContainer2 = ampTest2.getRendered().find(el => el.className && el.class
 const ampHtml2 = ampContainer2.querySelectorAll('li').map(li => li.innerHTML).join(' ');
 if (!ampHtml2.includes('begin{matrix}')) throw new Error("Bare LaTeX matrix row should still be wrapped in begin{matrix}");
 
+console.log("\n--- TEST 14c: MODEL PICKER VARIANT SELECTION ---");
+global.window.aiHintsCurrentCard = { id: 'picker_card', ord: 0 };
+global.window.aiHintsUiConfig = {
+    is_generating: false,
+    model_choices: [{ provider: 'openai', enabled: true, models: ['gpt-x'], disabled_models: [], blacklisted: [] }]
+};
+const pickerTest = createMockDOM({ isAddonActive: true, hasData: false });
+pickerTest.addJsonBlock(
+    { hints: ["H"], options: ["A", "B"], correct_answer: "A" },
+    { 'data-ai-hints-card-id': 'picker_card', 'data-ai-hints-card-ord': '0' }
+);
+const pickerCmds = [];
+global.pycmd = (c) => pickerCmds.push(c);
+eval(scriptContent);
+const pickerContainer = pickerTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+const pickerGenBtn = pickerContainer.querySelector('.ai-hints-btn-box').querySelectorAll('button')
+    .find(b => typeof b.onclick === 'function');
+if (!pickerGenBtn) throw new Error("Generate button with onclick not found (picker test precondition)");
+pickerGenBtn.onclick({ altKey: true, stopPropagation: () => {}, preventDefault: () => {} });
+let pickerOverlay = null;
+(function findOverlay(node) {
+    if (!node || pickerOverlay) return;
+    if (node.className && node.className.includes('ai-hints-model-picker')) { pickerOverlay = node; return; }
+    (node.children || []).forEach(findOverlay);
+})(global.document.body);
+if (!pickerOverlay) throw new Error("Alt+Generate should open the model picker overlay");
+const allSelects = [];
+(function collect(node) {
+    if (!node || !node.children) return;
+    node.children.forEach((ch) => { if (ch.tagName === 'SELECT') allSelects.push(ch); collect(ch); });
+})(pickerOverlay);
+const findSelect = (marker) => allSelects.find(s => (s.children || []).some(o => (o.textContent || '').includes(marker)));
+const tempSelT = findSelect('Temperature');
+const thinkSelT = findSelect('Thinking');
+const maxTokSelT = findSelect('Max tokens');
+if (!tempSelT || !thinkSelT || !maxTokSelT) throw new Error("Picker must expose Temperature/Thinking/Max tokens variant selects");
+tempSelT.value = '0.7';
+thinkSelT.value = 'high';
+maxTokSelT.value = '4096';
+let pickerGenBtn2 = null;
+(function findBtn(node) {
+    if (!node || !node.children || pickerGenBtn2) return;
+    node.children.forEach((ch) => {
+        if (ch.tagName === 'BUTTON' && ch.textContent === 'Generate') pickerGenBtn2 = ch;
+        findBtn(ch);
+    });
+})(pickerOverlay);
+if (!pickerGenBtn2) throw new Error("Picker Generate button not found");
+pickerGenBtn2.onclick();
+const overrideCmd = pickerCmds.find(c => typeof c === 'string' && c.includes('ai_hints_generate_override'));
+if (!overrideCmd) throw new Error(`Picker Generate should send ai_hints_generate_override, got: ${pickerCmds.join(' | ')}`);
+const overridePayload = JSON.parse(overrideCmd);
+if (!overridePayload.variant || overridePayload.variant.temperature !== 0.7
+    || overridePayload.variant.thinking !== 'high' || overridePayload.variant.max_tokens !== 4096) {
+    throw new Error(`Variant payload mismatch: ${overrideCmd}`);
+}
+delete global.pycmd;
+
 console.log("\n--- TEST 15: CLOZE FRONT SIDE DETECTION (contains [...]) ---");
 global.window.aiHintsCurrentCard = { id: 'cloze_front', ord: 0 };
 global.window.aiHintsUiConfig = { is_generating: false };

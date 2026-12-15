@@ -488,6 +488,7 @@ class FallbackPriorityDialog(QDialog):
         keys = [k for k in keys if k and not (isinstance(k, (tuple, list)) and len(k) != 2)]
         if not keys:
             return
+        target_scroll = target.verticalScrollBar().value()
         checked = target is self.enabled_table
         self._moving_rows = True
         for t in (source, target):
@@ -518,6 +519,9 @@ class FallbackPriorityDialog(QDialog):
                 QItemSelectionModel.SelectionFlag.Select
                 | QItemSelectionModel.SelectionFlag.Rows,
             )
+        # setCurrentCell above scrolls the dropped row to the viewport
+        # edge; restore the target's pre-drop scroll position instead.
+        target.verticalScrollBar().setValue(target_scroll)
         self._update_active_highlight()
 
     def _insert_moved_row(self, target, key, checked, pos):
@@ -527,6 +531,10 @@ class FallbackPriorityDialog(QDialog):
             self._add_model_row(target, key, checked, row=pos)
 
     def _reorder_dragged_rows(self, table, wanted, selected_keys):
+        # Preserve the viewport across the rebuild + reselection below:
+        # setCurrentCell scrolls the dragged row to the viewport edge
+        # (EnsureVisible), which reads as the view jumping after every drop.
+        scroll = table.verticalScrollBar().value()
         self._reorder_to_keys(table, wanted)
         table.clearSelection()
         selection_model = table.selectionModel()
@@ -542,6 +550,7 @@ class FallbackPriorityDialog(QDialog):
                 QItemSelectionModel.SelectionFlag.Select
                 | QItemSelectionModel.SelectionFlag.Rows,
             )
+        table.verticalScrollBar().setValue(scroll)
         self._clear_sort_indicator(table)
 
     def _init_fallback_table(self, headers, init_widths=None):
