@@ -2,6 +2,11 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.1.3 (2026-12-15)
+- **Reasoning-level rejection recovery:** if a provider rejects the configured reasoning effort/thinking settings (400/422, e.g. Cohere reasoning models accepting only `high`), the call is retried once without reasoning fields instead of blacklisting the model.
+- **Bulk thinking selection scope fixed:** applying thinking levels to selected rows in one fallback list no longer leaks into the other list (selection in Enabled previously caused Disabled rows to all receive the level).
+- **Global fallback cross-list drag crash fixed:** the shared move path called a label-refresh helper that only existed on the per-provider dialog; the global window now has a safe base implementation.
+
 ## 10.1.2 (2026-12-15)
 - **Variant cells survive reordering (global fallback window):** Temp/Max tokens/Reasoning effort/Thinking budget/Response format/Cache cells are now recreated on row restore — previously a drag/group/sort left them item-less (uneditable, and dropped on next save).
 - **Bulk thinking setters:** "Thinking for all providers → Set All Providers" in the AI Providers tab (bottom row, next to each row's Think: combo), and "Thinking for all → Apply to All Models" in both fallback dialogs. The earlier global-default layer was removed — resolution is per-model → per-provider → Auto (stale config key migrated away on save).

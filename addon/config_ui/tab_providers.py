@@ -355,7 +355,7 @@ class FallbackPriorityDialog(QDialog):
         )
         row.addWidget(combo)
         btn = QPushButton("Apply to All Models")
-        btn.setToolTip("Apply the selected thinking level to every model in both lists. Cells stay individually editable afterwards.")
+        btn.setToolTip("Apply the selected thinking level to the selected models (or every model in both lists when nothing is selected). Cells stay individually editable afterwards.")
         btn.clicked.connect(lambda _c=False, _combo=combo: self._apply_bulk_thinking(_combo.currentText()))
         row.addWidget(btn)
         row.addStretch()
@@ -373,9 +373,20 @@ class FallbackPriorityDialog(QDialog):
         harvest = getattr(self, "_harvest_widgets", None)
         if callable(harvest):
             harvest()
-        applied = 0
+        # Scope: if any rows are selected (in either list), apply only to
+        # those; with no selection, apply to every model.
+        selected_by_table = {}
         for table in self._tables():
+            sel = {idx.row() for idx in table.selectionModel().selectedRows()}
+            if sel:
+                selected_by_table[id(table)] = sel
+        applied = 0
+        has_selection = bool(selected_by_table)
+        for table in self._tables():
+            sel_rows = selected_by_table.get(id(table), set())
             for r in range(table.rowCount()):
+                if has_selection and r not in sel_rows:
+                    continue
                 key = self._variant_key(table, r)
                 if not key:
                     continue
@@ -393,7 +404,8 @@ class FallbackPriorityDialog(QDialog):
                     self._variant_overrides.pop(key, None)
                 set_variant_cells(table, r, self._variant_start_col(), entry or None)
                 applied += 1
-        tooltip(f"AI-Hints: Thinking mode '{mode_text}' applied to {applied} model(s).")
+        scope = "selected " if selected_by_table else ""
+        tooltip(f"AI-Hints: Thinking mode '{mode_text}' applied to {applied} {scope}model(s).")
 
     def _init_variant_columns(self):
         """Install combo delegates for the parameter columns on both lists."""
@@ -704,6 +716,12 @@ class FallbackPriorityDialog(QDialog):
         if key not in self._sort_states:
             self._sort_states[key] = [-1, False]
         return self._sort_states[key]
+
+    def update_item_labels(self, *args, tables=None, rows=None):
+        """Base no-op; FallbackOrderDialog overrides with its label refresh.
+        The global dialog has no per-row labels to refresh after moves, but
+        the shared cross-list move path calls this unconditionally."""
+        pass
 
     def _clear_sort_indicator(self, table=None):
         t = self._tbl(table)

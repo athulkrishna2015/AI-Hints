@@ -1483,6 +1483,36 @@ class AIClient:
         finally:
             self._request_provider = previous_provider
 
+    @staticmethod
+    def _reasoning_rejected(code, body) -> bool:
+        """True when a 400/422 body says the reasoning/thinking settings
+        themselves were rejected (e.g. Cohere: "reasoning_effort 'medium'
+        and 'low' are not supported. Use 'high' instead")."""
+        if code not in (400, 422):
+            return False
+        text = (body or "").lower()
+        return "reasoning" in text or "thinking" in text
+
+    def _retry_without_reasoning(self, provider, model, url, data, headers, label, parse):
+        """Re-send once without reasoning/thinking fields. Returns the
+        parsed result on success, else None. Callers must not blacklist
+        the combo when this succeeds — the model is fine, the effort
+        value was not."""
+        if not any(k in data for k in ("reasoning_effort", "thinking", "reasoning", "think")):
+            return None
+        retry_data = {k: v for k, v in data.items()
+                      if k not in ("reasoning_effort", "thinking", "reasoning", "think")}
+        logger.info(f"AI-Hints: {provider}/{model} rejected reasoning settings; retrying once without reasoning fields.")
+        try:
+            result = self._timed_post(url, retry_data, headers, label)
+            parsed = parse(result)
+        except Exception:
+            return None
+        if parsed and (parsed.get("hints") or parsed.get("options")
+                       or parsed.get("distractors") or parsed.get("correct_answer")):
+            return parsed
+        return None
+
     def _call_custom_provider(self, provider_name: str, system_prompt: str, prompt: str, override_model: str = "") -> Dict[str, List[str]]:
         custom_providers = self.config.get("custom_providers") or {}
         if not isinstance(custom_providers, dict):
@@ -1572,6 +1602,17 @@ class AIClient:
                         else:
                             self._mark_combo_failed(provider_name, model, api_key)
                             continue
+
+                    if self._reasoning_rejected(e.code, body):
+                        _parsed = self._retry_without_reasoning(
+                            provider_name, model, url, data, headers,
+                            f"Custom {provider_name}/{model}", self._parse_generation_result)
+                        if _parsed is not None:
+                            self._on_combo_success(provider_name, model, api_key)
+                            _parsed["_provider"] = provider_name
+                            _parsed["_model"] = model
+                            _parsed["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                            return _parsed
 
                     transient_outage = self._skip_transient_provider_error(provider_name, e.code)
                     if e.code not in (408, 504):
@@ -1737,6 +1778,17 @@ class AIClient:
                                 if getattr(log_context, "source", None) == "model_test":
                                     self._mark_combo_failed(provider, local_model_name, api_key)
                                     continue
+                                if self._reasoning_rejected(e.code, body):
+                                    _parsed = self._retry_without_reasoning(
+                                        provider, local_model_name, url, data, headers,
+                                        f"{provider}/{local_model_name}",
+                                        lambda r: self._parse_json_result(self._extract_content(r)))
+                                    if _parsed is not None:
+                                        self._on_combo_success(provider, local_model_name, api_key)
+                                        _parsed["_provider"] = provider
+                                        _parsed["_model"] = local_model_name
+                                        _parsed["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                                        return _parsed
                                 if e.code not in (408, 504):
                                     delay = self._extract_retry_delay(provider, local_model_name, api_key, e, body)
                                     self._mark_combo_failed(provider, local_model_name, api_key, delay)
@@ -1811,6 +1863,17 @@ class AIClient:
                         else:
                             self._mark_combo_failed(provider, model, api_key)
                             continue
+
+                    if self._reasoning_rejected(e.code, body):
+                        _parsed = self._retry_without_reasoning(
+                            provider, model, url, data, headers,
+                            f"{provider}/{model}", self._parse_generation_result)
+                        if _parsed is not None:
+                            self._on_combo_success(provider, model, api_key)
+                            _parsed["_provider"] = provider
+                            _parsed["_model"] = model
+                            _parsed["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                            return _parsed
 
                     transient_outage = self._skip_transient_provider_error(provider, e.code)
                     if e.code not in (408, 504):

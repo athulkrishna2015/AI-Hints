@@ -171,6 +171,46 @@ class TestProviderModelFallbacks(unittest.TestCase):
         self.assertIn(("mycustom", "custom-primary", "custom-key"), FAILED_COMBOS_CACHE)
         self.assertNotIn(("mycustom", "custom-fallback-a", "custom-key"), FAILED_COMBOS_CACHE)
 
+    def test_custom_provider_retries_without_reasoning_on_422(self):
+        """A provider that rejects the configured reasoning_effort level
+        (e.g. Cohere: 'medium'/'low' not supported) is retried once without
+        reasoning fields instead of blacklisting the combo."""
+        config = {
+            "custom_providers": {
+                "coherence": {
+                    "url": "http://custom.api/v1",
+                    "model": "command-a-reasoning-08-2025",
+                    "api_key": "k",
+                }
+            },
+            "model_variants": {
+                "coherence|command-a-reasoning-08-2025": {"reasoning_effort": "medium"},
+            },
+        }
+        client = AIClient(config)
+        err = self._mock_http_error(
+            422,
+            b'{"error":{"message":"unprocessable entity: reasoning_effort '
+            b'\'medium\' and \'low\' are not supported. Use \'high\' instead"}}')
+        ok = {"choices": [{"message": {"content": '{"hints": ["h"], "options": ["o"]}'}}]}
+        calls = []
+
+        def fake_post(url, data, headers, label=""):
+            calls.append(dict(data))
+            if len(calls) == 1:
+                raise err
+            return ok
+
+        with patch.object(AIClient, "_timed_post", side_effect=fake_post):
+            result = client._call_custom_provider("coherence", "sys", "prompt")
+
+        self.assertEqual(result["hints"], ["h"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].get("reasoning_effort"), "medium")
+        self.assertNotIn("reasoning_effort", calls[1])
+        self.assertNotIn(
+            ("coherence", "command-a-reasoning-08-2025", "k"), FAILED_COMBOS_CACHE)
+
     @patch("urllib.request.urlopen")
     def test_custom_provider_uses_global_model_fallbacks_when_custom_empty(self, mock_urlopen):
         """Custom provider without its own model_fallbacks uses top-level model_fallbacks

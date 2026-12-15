@@ -719,6 +719,64 @@ class GlobalDialogTableTests(unittest.TestCase):
             self.assertNotIn("reasoning_effort", entry)
             self.assertNotIn("thinking_budget", entry)
 
+    def test_bulk_thinking_applies_to_selected_only(self):
+        # With rows selected, bulk thinking applies only to those; with no
+        # selection it applies to all (covered by the sibling test).
+        from PyQt6.QtCore import QItemSelectionModel
+        rows = [(f"p{i % 5}", f"model-{i}") for i in range(10)]
+        dlg = self._make_dialog(rows)
+        table = dlg.enabled_table
+        sm = table.selectionModel()
+        for r in (1, 3):
+            sm.select(table.model().index(r, 0),
+                      QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+
+        dlg._apply_bulk_thinking("High")
+
+        for r in range(table.rowCount()):
+            pair = dlg._row_pair(table, r)
+            entry = dlg._variant_overrides.get(f"{pair[0]}|{pair[1]}") or {}
+            if r in (1, 3):
+                self.assertEqual(entry.get("reasoning_effort"), "high", r)
+                self.assertEqual(entry.get("thinking_budget"), 8192, r)
+            else:
+                self.assertNotIn("reasoning_effort", entry, r)
+
+        # Clearing with Auto also respects the selection scope.
+        dlg._apply_bulk_thinking("Auto (clear)")
+        for r in (1, 3):
+            pair = dlg._row_pair(table, r)
+            entry = dlg._variant_overrides.get(f"{pair[0]}|{pair[1]}") or {}
+            self.assertNotIn("reasoning_effort", entry, r)
+
+    def test_bulk_thinking_selection_in_one_list_spares_other_list(self):
+        # Regression: selection in the Enabled list must not make the
+        # Disabled list fall through to "apply to all rows".
+        from PyQt6.QtCore import QItemSelectionModel
+        rows = [(f"p{i % 5}", f"model-{i}") for i in range(10)]
+        dlg = self._make_dialog(rows)
+        # Move a couple of rows to the disabled list so both lists have rows.
+        dlg._move_rows_to_table(dlg.enabled_table, dlg.disabled_table, [8, 9], 2)
+        self.assertGreater(dlg.disabled_table.rowCount(), 0)
+
+        dlg.disabled_table.clearSelection()
+        dlg.enabled_table.clearSelection()
+        sm = dlg.enabled_table.selectionModel()
+        sm.select(dlg.enabled_table.model().index(1, 0),
+                  QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+        dlg._apply_bulk_thinking("High")
+
+        for table in (dlg.enabled_table, dlg.disabled_table):
+            for r in range(table.rowCount()):
+                pair = dlg._row_pair_opt(table, r)
+                if pair is None:
+                    continue
+                entry = dlg._variant_overrides.get(f"{pair[0]}|{pair[1]}") or {}
+                if table is dlg.enabled_table and r == 1:
+                    self.assertEqual(entry.get("reasoning_effort"), "high")
+                else:
+                    self.assertNotIn("reasoning_effort", entry)
+
     def test_reorder_restores_variant_cells(self):
         # Global-dialog restore used to recreate only cols 0/1/3, leaving the
         # variant parameter cells (Temp..Cache) without items: uneditable,
