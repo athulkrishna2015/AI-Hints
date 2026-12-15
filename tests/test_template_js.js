@@ -612,6 +612,12 @@ if (!overridePayload.variant || overridePayload.variant.temperature !== 0.7
     || overridePayload.variant.thinking !== 'high' || overridePayload.variant.max_tokens !== 4096) {
     throw new Error(`Variant payload mismatch: ${overrideCmd}`);
 }
+// Picker robustness: window must scroll instead of clipping the variant
+// selects off-screen, and select interactions must not bubble to the
+// backdrop click-to-close handler (dropdown click closed the popup).
+if (!scriptContent.includes('max-height:90vh')) throw new Error("Picker window must cap height and scroll");
+if (!scriptContent.includes("ev.target.tagName === 'SELECT'")) throw new Error("Picker overlay must ignore clicks originating from selects");
+if (!scriptContent.includes("sel.addEventListener('click'")) throw new Error("Picker selects must stopPropagation on click");
 delete global.pycmd;
 
 console.log("\n--- TEST 15: CLOZE FRONT SIDE DETECTION (contains [...]) ---");

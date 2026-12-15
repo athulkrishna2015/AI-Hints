@@ -450,7 +450,7 @@
 
         // --- Window ---
         const win = document.createElement('div');
-        win.style.cssText = 'background:' + C.win + ';color:' + C.text + ';border:1px solid ' + C.border + ';border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.35);width:100%;max-width:400px;overflow:hidden;font-family:inherit;';
+        win.style.cssText = 'background:' + C.win + ';color:' + C.text + ';border:1px solid ' + C.border + ';border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.35);width:100%;max-width:400px;max-height:90vh;overflow-y:auto;overflow-x:hidden;font-family:inherit;';
 
         // --- Header ---
         const header = document.createElement('div');
@@ -548,6 +548,10 @@
             const sel = document.createElement('select');
             sel.style.cssText = selectStyle + 'margin-top:6px;';
             if (dark) sel.style.colorScheme = 'dark';
+            // Native select popups must never bubble to the overlay's
+            // click-to-close handler.
+            sel.addEventListener('click', (ev) => ev.stopPropagation());
+            sel.addEventListener('mousedown', (ev) => ev.stopPropagation());
             options.forEach(([val, label]) => {
                 const opt = document.createElement('option');
                 opt.value = val;
@@ -607,7 +611,16 @@
             ev.stopPropagation();
         }, true);
 
-        overlay.addEventListener('click', (ev) => { if (ev.target === overlay) closePicker(); });
+        // Guard every dropdown in the picker: interacting with a native
+        // select (opening its popup) must not reach the backdrop handler.
+        [providerSel, modelSel].forEach((sel) => {
+            sel.addEventListener('click', (ev) => ev.stopPropagation());
+            sel.addEventListener('mousedown', (ev) => ev.stopPropagation());
+        });
+        overlay.addEventListener('click', (ev) => {
+            if (ev.target && ev.target.tagName === 'SELECT') return;
+            if (ev.target === overlay) closePicker();
+        });
         document.body.appendChild(overlay);
     }
 

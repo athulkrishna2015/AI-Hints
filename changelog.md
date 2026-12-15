@@ -2,6 +2,9 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.1.1 (2026-12-15)
+- **Model picker robustness:** the Alt+Generate popup window now caps its height and scrolls internally so all controls (including the variant selectors) stay reachable on short webviews, and clicking dropdowns no longer bubbles to the backdrop click-to-close handler.
+
 ## 10.1.0 (2026-12-15)
 - **Model picker variants:** the Alt+Generate popup now lets you pick Temperature / Thinking / Max tokens for that one generation (defaults to your saved per-model variant); choices are remembered and sanitized server-side, and propagate into linger retries.
 - **Default thinking modes:** set a thinking level globally (General tab), per provider (Providers tab rows), or per model (existing variant columns) — resolution cascades per-model > per-provider > global > Auto, so newly fetched models inherit sensibly.
