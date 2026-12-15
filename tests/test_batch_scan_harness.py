@@ -402,6 +402,36 @@ class BatchScanHarnessTests(unittest.TestCase):
         dlg.deleteLater()
         parent.deleteLater()
 
+    def test_bulk_provider_thinking_sets_all_rows(self):
+        """AI Providers tab: 'Set All Providers' applies the chosen thinking
+        mode to every provider row's Think: combo."""
+        from unittest.mock import patch as _patch
+        from addon.config_ui.widgets import NoWheelComboBox
+        from addon.config_ui.tab_providers import ProvidersTabMixin
+
+        class _Row:
+            def __init__(self):
+                self.thinking_combo = NoWheelComboBox()
+                self.thinking_combo.addItems(["Auto", "Off", "Low", "Medium", "High"])
+
+        mixin = object.__new__(ProvidersTabMixin)
+        mixin.provider_widgets = {"openai": _Row(), "gemini": _Row(), "groq": _Row()}
+        mixin.bulk_provider_thinking_combo = NoWheelComboBox()
+        mixin.bulk_provider_thinking_combo.addItems(["Low", "Medium", "High", "Off", "Auto"])
+        mixin.bulk_provider_thinking_combo.setCurrentText("Low")
+
+        with _patch("addon.config_ui.tab_providers.tooltip", lambda *a, **k: None):
+            mixin.on_bulk_provider_thinking()
+
+        for row in mixin.provider_widgets.values():
+            self.assertEqual(row.thinking_combo.currentText(), "Low")
+
+        mixin.bulk_provider_thinking_combo.setCurrentText("Auto")
+        with _patch("addon.config_ui.tab_providers.tooltip", lambda *a, **k: None):
+            mixin.on_bulk_provider_thinking()
+        for row in mixin.provider_widgets.values():
+            self.assertEqual(row.thinking_combo.currentText(), "Auto")
+
     def test_tools_orphan_shift_click_requests_full_scan(self):
         """Tools > Clean Orphaned Hints: plain click keeps the modified-only
         filter (full_scan=False); Shift+click forces a full scan."""

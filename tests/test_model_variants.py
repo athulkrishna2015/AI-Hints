@@ -64,29 +64,22 @@ class TestModelVariants(unittest.TestCase):
         ]))
 
     def test_thinking_mode_cascade_precedence(self):
-        # Global default applies when nothing more specific is set.
-        client = AIClient({"api_keys": {"openai": "k"}, "default_thinking_mode": "high"})
-        v = client._model_variant("openai", "any-model")
-        self.assertEqual(v["reasoning_effort"], "high")
-        self.assertEqual(v["thinking_budget"], 8192)
-
-        # Per-provider mode overrides the global default.
+        # Per-provider mode applies when the model has no explicit variant.
         client = AIClient({
             "api_keys": {"openai": "k"},
-            "default_thinking_mode": "high",
             "provider_thinking_modes": {"openai": "low"},
         })
         v = client._model_variant("openai", "any-model")
         self.assertEqual(v["reasoning_effort"], "low")
         self.assertEqual(v["thinking_budget"], 1024)
-        # Other providers still use the global default.
+        # Other providers (no mode set) get no thinking keys.
         v2 = client._model_variant("groq", "any-model")
-        self.assertEqual(v2["reasoning_effort"], "high")
+        self.assertNotIn("reasoning_effort", v2)
+        self.assertNotIn("thinking_budget", v2)
 
-        # Per-model variant wins over both defaults.
+        # Per-model variant wins over the provider mode.
         client = AIClient({
             "api_keys": {"openai": "k"},
-            "default_thinking_mode": "high",
             "provider_thinking_modes": {"openai": "low"},
             "model_variants": {"openai|gpt-x": {"reasoning_effort": "medium"}},
         })
@@ -94,19 +87,20 @@ class TestModelVariants(unittest.TestCase):
         self.assertEqual(v["reasoning_effort"], "medium")
         self.assertNotIn("thinking_budget", v)
 
-        # Auto everywhere -> no thinking keys (provider default untouched),
-        # and garbage values normalize to auto.
+        # Auto / garbage modes -> no thinking keys (provider default untouched).
         client = AIClient({
             "api_keys": {"openai": "k"},
-            "default_thinking_mode": "bogus",
-            "provider_thinking_modes": {"openai": "auto"},
+            "provider_thinking_modes": {"openai": "bogus"},
         })
         v = client._model_variant("openai", "any-model")
         self.assertNotIn("reasoning_effort", v)
         self.assertNotIn("thinking_budget", v)
 
         # "off" maps to effort none + budget 0.
-        client = AIClient({"api_keys": {"openai": "k"}, "default_thinking_mode": "off"})
+        client = AIClient({
+            "api_keys": {"openai": "k"},
+            "provider_thinking_modes": {"openai": "off"},
+        })
         v = client._model_variant("openai", "any-model")
         self.assertEqual(v["reasoning_effort"], "none")
         self.assertEqual(v["thinking_budget"], 0)

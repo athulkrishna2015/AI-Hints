@@ -693,6 +693,62 @@ class GlobalDialogTableTests(unittest.TestCase):
         self.assertEqual(dlg._row_pair(table, 25), keys[2])
         dlg.deleteLater()
 
+    def test_bulk_thinking_applies_to_all_rows(self):
+        rows = [(f"p{i % 5}", f"model-{i}") for i in range(10)]
+        dlg = self._make_dialog(rows)
+        table = dlg.enabled_table
+
+        dlg._apply_bulk_thinking("Low")
+        item0 = table.item(0, 6)  # Reasoning effort column
+        item1 = table.item(0, 7)  # Thinking budget column
+        self.assertIsNotNone(item0)
+        self.assertEqual(item0.text(), "low")
+        self.assertIsNotNone(item1)
+        self.assertEqual(item1.text(), "1024")
+        for r in range(table.rowCount()):
+            pair = dlg._row_pair(table, r)
+            entry = dlg._variant_overrides.get(f"{pair[0]}|{pair[1]}") or {}
+            self.assertEqual(entry.get("reasoning_effort"), "low")
+            self.assertEqual(entry.get("thinking_budget"), 1024)
+
+        # Auto (clear) removes the per-model thinking overrides again.
+        dlg._apply_bulk_thinking("Auto (clear)")
+        for r in range(table.rowCount()):
+            pair = dlg._row_pair(table, r)
+            entry = dlg._variant_overrides.get(f"{pair[0]}|{pair[1]}") or {}
+            self.assertNotIn("reasoning_effort", entry)
+            self.assertNotIn("thinking_budget", entry)
+
+    def test_reorder_restores_variant_cells(self):
+        # Global-dialog restore used to recreate only cols 0/1/3, leaving the
+        # variant parameter cells (Temp..Cache) without items: uneditable,
+        # and dropped by the next harvest. They must be recreated from the
+        # authoritative overrides dict.
+        from addon.config_ui.variant_columns import set_variant_cells
+        rows = [(f"p{i % 5}", f"model-{i}") for i in range(10)]
+        dlg = self._make_dialog(rows)
+        table = dlg.enabled_table
+        key = f"{rows[3][0]}|{rows[3][1]}"
+        dlg._variant_overrides[key] = {"temperature": 0.5, "max_tokens": 2048}
+        set_variant_cells(table, 3, 4, dlg._variant_overrides[key])
+        self.assertIsNotNone(table.item(3, 4))
+
+        keys = [dlg._row_pair(table, r) for r in range(table.rowCount())]
+        moving = [keys[0]]
+        wanted = keys[1:6] + moving + keys[6:]
+        dlg._reorder_dragged_rows(table, wanted, moving)
+
+        # Find the seeded row at its new position (was index 3, now index 2).
+        self.assertEqual(dlg._row_pair(table, 2), rows[3])
+        temp_item = table.item(2, 4)
+        self.assertIsNotNone(temp_item)
+        self.assertEqual(temp_item.text(), "0.5")
+        self.assertTrue(temp_item.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
+        # Harvest after reorder must keep the override (not drop it).
+        dlg._harvest_widgets()
+        self.assertEqual(dlg._variant_overrides.get(key),
+                         {"temperature": 0.5, "max_tokens": 2048})
+
     def test_group_large_list_completes(self):
         import time as _time
         from unittest.mock import patch

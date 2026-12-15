@@ -3078,16 +3078,14 @@ class AIClient:
         if isinstance(item.get("prompt_caching"), bool):
             out["prompt_caching"] = item["prompt_caching"]
         # Thinking defaults cascade: per-model variant (above) wins, then
-        # the per-provider mode, then the global default. New models with
-        # no explicit variant inherit the cascaded mode; "auto" at every
-        # level leaves the provider's own default untouched.
+        # the per-provider mode. New models with no explicit variant
+        # inherit their provider's mode; "auto" leaves the provider's own
+        # default untouched.
         if "thinking_budget" not in out and "reasoning_effort" not in out:
             provider_modes = self.config.get("provider_thinking_modes")
             mode = "auto"
             if isinstance(provider_modes, dict):
                 mode = _thinking_mode(provider_modes.get(provider))
-            if mode == "auto":
-                mode = _thinking_mode(self.config.get("default_thinking_mode"))
             mapped = _VARIANT_THINKING_MAP.get(mode)
             if mapped:
                 out["reasoning_effort"], out["thinking_budget"] = mapped

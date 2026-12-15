@@ -472,11 +472,6 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         self.manual_show_options_cb.setChecked(c.get("manual_show_options", False))
         if hasattr(self, "maint_only_modified_cb"):
             self.maint_only_modified_cb.setChecked(c.get("maint_only_modified", True))
-        if hasattr(self, "default_thinking_combo"):
-            _tm = str(c.get("default_thinking_mode", "auto")).strip().capitalize()
-            _idx = self.default_thinking_combo.findText(_tm)
-            if _idx >= 0:
-                self.default_thinking_combo.setCurrentIndex(_idx)
         
         shortcuts = c.get("shortcuts", {}) or {}
         # Parse primary shortcuts modifier
@@ -1461,8 +1456,6 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
             new_config["manual_show_options"] = self.manual_show_options_cb.isChecked()
             if hasattr(self, "maint_only_modified_cb"):
                 new_config["maint_only_modified"] = self.maint_only_modified_cb.isChecked()
-            if hasattr(self, "default_thinking_combo"):
-                new_config["default_thinking_mode"] = self.default_thinking_combo.currentText().strip().lower()
             new_config["shortcuts"] = {key: edit.text().strip() for key, edit in self.shortcut_edits.items()}
             
             # Save primary shortcut modifiers
@@ -1689,8 +1682,9 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
             str(p): m for p, m in ((str(p), str(m).strip().lower()) for p, m in _ptm.items())
             if m in ("off", "low", "medium", "high")
         }
-        _dtm = str(config.get("default_thinking_mode", "auto")).strip().lower()
-        config["default_thinking_mode"] = _dtm if _dtm in ("off", "low", "medium", "high") else "auto"
+        # The former global default_thinking_mode layer was removed (per-
+        # provider and per-model settings cover it); drop the stale key.
+        config.pop("default_thinking_mode", None)
         derived = derive_active_provider(config)
         if derived:
             config["ai_provider"] = derived

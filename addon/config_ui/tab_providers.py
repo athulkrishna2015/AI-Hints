@@ -340,6 +340,61 @@ class FallbackPriorityDialog(QDialog):
         finally:
             self._applying_column_order = False
 
+    def _bulk_thinking_row(self):
+        """Row with a thinking-mode dropdown + Apply button (bulk-set the
+        per-model variant for every row in both lists)."""
+        from ..ai_client import _VARIANT_THINKING_MAP  # noqa: F401  (validated below)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Thinking for all:"))
+        combo = NoWheelComboBox()
+        combo.addItems(["Low", "Medium", "High", "Off", "Auto (clear)"])
+        combo.setToolTip(
+            "Thinking/reasoning level to apply to every model in both lists. "
+            "'Auto (clear)' removes per-model thinking overrides so the "
+            "provider defaults apply."
+        )
+        row.addWidget(combo)
+        btn = QPushButton("Apply to All Models")
+        btn.setToolTip("Apply the selected thinking level to every model in both lists. Cells stay individually editable afterwards.")
+        btn.clicked.connect(lambda _c=False, _combo=combo: self._apply_bulk_thinking(_combo.currentText()))
+        row.addWidget(btn)
+        row.addStretch()
+        return row
+
+    def _apply_bulk_thinking(self, mode_text):
+        from ..ai_client import _VARIANT_THINKING_MAP
+        mode = str(mode_text or "").strip().lower().split()[0] if str(mode_text or "").strip() else "auto"
+        if mode != "auto" and mode not in _VARIANT_THINKING_MAP:
+            return
+        if not hasattr(self, "_variant_overrides"):
+            return
+        # Harvest first so manual cell edits made since the last harvest
+        # are not clobbered by the bulk write.
+        harvest = getattr(self, "_harvest_widgets", None)
+        if callable(harvest):
+            harvest()
+        applied = 0
+        for table in self._tables():
+            for r in range(table.rowCount()):
+                key = self._variant_key(table, r)
+                if not key:
+                    continue
+                entry = dict(self._variant_overrides.get(key) or {})
+                if mode == "auto":
+                    entry.pop("reasoning_effort", None)
+                    entry.pop("thinking_budget", None)
+                else:
+                    effort, budget = _VARIANT_THINKING_MAP[mode]
+                    entry["reasoning_effort"] = effort
+                    entry["thinking_budget"] = budget
+                if entry:
+                    self._variant_overrides[key] = entry
+                else:
+                    self._variant_overrides.pop(key, None)
+                set_variant_cells(table, r, self._variant_start_col(), entry or None)
+                applied += 1
+        tooltip(f"AI-Hints: Thinking mode '{mode_text}' applied to {applied} model(s).")
+
     def _init_variant_columns(self):
         """Install combo delegates for the parameter columns on both lists."""
         parent = self.main_dialog
@@ -949,6 +1004,7 @@ class FallbackOrderDialog(FallbackPriorityDialog):
         
         btn_layout.addLayout(row1_layout)
         btn_layout.addLayout(row2_layout)
+        btn_layout.addLayout(self._bulk_thinking_row())
         layout.addLayout(btn_layout)
 
         # Per-model parameters are editable columns in both lists.
@@ -2127,6 +2183,7 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
         
         btn_layout.addLayout(row1_layout)
         btn_layout.addLayout(row2_layout)
+        btn_layout.addLayout(self._bulk_thinking_row())
         layout.addLayout(btn_layout)
 
         # Per-model parameters are editable columns in both lists.
@@ -2275,6 +2332,15 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
             item.setForeground(d["fg"][col])
         table.setRowHidden(row, d["hidden"])
         table.item(row, 0).setSelected(d["selected"])
+        # Recreate the variant parameter cells (Temp..Cache): without items
+        # they are uneditable, and the next harvest would drop their saved
+        # overrides entirely. Values come from the authoritative overrides
+        # dict (harvested before the reorder).
+        if hasattr(self, "_variant_overrides"):
+            set_variant_cells(
+                table, row, 4,
+                self._variant_overrides.get(f"{p}|{m}"),
+            )
         return row
 
     def _reorder_to_keys(self, table, wanted, label=None):
@@ -3292,6 +3358,22 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
 
 
 class ProvidersTabMixin:
+    def on_bulk_provider_thinking(self):
+        """Set every provider row's default thinking mode at once."""
+        combo = getattr(self, "bulk_provider_thinking_combo", None)
+        if combo is None:
+            return
+        target = combo.currentText().strip().capitalize()
+        count = 0
+        for widget in (getattr(self, "provider_widgets", {}) or {}).values():
+            tc = getattr(widget, "thinking_combo", None)
+            if tc is None:
+                continue
+            idx = tc.findText(target)
+            if idx >= 0:
+                tc.setCurrentIndex(idx)
+                count += 1
+        tooltip(f"AI-Hints: Thinking mode '{target}' set for {count} provider(s).")
     # -- Cross-window list sync -------------------------------------------
     def provider_live_state(self, provider):
         """Read a provider's live fallback dialog if open, else saved config."""
@@ -3639,7 +3721,8 @@ class ProvidersTabMixin:
         test_all_btn.setToolTip("Runs sequential test checks for all configured/enabled providers.")
         test_all_btn.clicked.connect(self.on_test_all_models)
         model_btns_layout.addWidget(test_all_btn)
-        
+
+
         restore_models_btn = QPushButton("Restore Defaults")
         restore_models_btn.setToolTip("Restores model names to factory defaults.")
         restore_models_btn.clicked.connect(self.on_restore_models_only)
@@ -3671,7 +3754,22 @@ class ProvidersTabMixin:
         model_btns_layout.addWidget(self.rank_checked_first_btn)
         
         model_main_layout.addLayout(model_btns_layout)
-        
+
+        # Bulk thinking-mode setter for every provider row's Think: combo
+        # (per-model variant columns still override these).
+        thinking_layout = QHBoxLayout()
+        thinking_layout.addWidget(QLabel("Thinking for all providers:"))
+        self.bulk_provider_thinking_combo = NoWheelComboBox()
+        self.bulk_provider_thinking_combo.addItems(["Low", "Medium", "High", "Off", "Auto"])
+        self.bulk_provider_thinking_combo.setToolTip("Thinking level to apply to every provider row.")
+        thinking_layout.addWidget(self.bulk_provider_thinking_combo)
+        bulk_thinking_btn = QPushButton("Set All Providers")
+        bulk_thinking_btn.setToolTip("Set every provider's default thinking mode to the selected level. Saved when you save settings.")
+        bulk_thinking_btn.clicked.connect(self.on_bulk_provider_thinking)
+        thinking_layout.addWidget(bulk_thinking_btn)
+        thinking_layout.addStretch()
+        model_main_layout.addLayout(thinking_layout)
+
         self.models_layout = QVBoxLayout()
         model_main_layout.addLayout(self.models_layout)
         

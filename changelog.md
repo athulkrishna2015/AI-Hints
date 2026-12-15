@@ -2,6 +2,11 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+## 10.1.2 (2026-12-15)
+- **Variant cells survive reordering (global fallback window):** Temp/Max tokens/Reasoning effort/Thinking budget/Response format/Cache cells are now recreated on row restore — previously a drag/group/sort left them item-less (uneditable, and dropped on next save).
+- **Bulk thinking setters:** "Thinking for all providers → Set All Providers" in the AI Providers tab (bottom row, next to each row's Think: combo), and "Thinking for all → Apply to All Models" in both fallback dialogs. The earlier global-default layer was removed — resolution is per-model → per-provider → Auto (stale config key migrated away on save).
+- **Docs:** README updated for the thinking cascade, bulk setters, picker variants, and Shift+click full orphan scan.
+
 ## 10.1.1 (2026-12-15)
 - **Model picker robustness:** the Alt+Generate popup window now caps its height and scrolls internally so all controls (including the variant selectors) stay reachable on short webviews, and clicking dropdowns no longer bubbles to the backdrop click-to-close handler.
 

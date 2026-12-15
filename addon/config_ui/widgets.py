@@ -697,7 +697,7 @@ class ProviderRowWidget(QWidget):
         bottom_layout.addWidget(self.timeout_spin)
 
         # Default thinking mode for this provider's models (per-model
-        # variant columns override it; global default applies when Auto).
+        # variant columns override it; Auto = provider's own default).
         self.thinking_label = QLabel("Think:")
         bottom_layout.addWidget(self.thinking_label)
         self.thinking_combo = NoWheelComboBox()
@@ -705,7 +705,7 @@ class ProviderRowWidget(QWidget):
         self.thinking_combo.setFixedWidth(78)
         self.thinking_combo.setToolTip(
             f"Default thinking/reasoning level for {provider.capitalize()} models. "
-            "Per-model variant columns override this; Auto = global default / provider default."
+            "Per-model variant columns override this; Auto = provider's own default."
         )
         _provider_modes = parent_dialog.config.get("provider_thinking_modes") or {}
         _init_mode = str(_provider_modes.get(provider, "auto")).strip().capitalize() if isinstance(_provider_modes, dict) else "Auto"
