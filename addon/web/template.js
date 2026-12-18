@@ -248,8 +248,8 @@
     
     function getPersistence() {
         return {
-            save: (key, val) => { try { sessionStorage.setItem('ai_hints_' + key, JSON.stringify(val)); } catch(e){} },
-            get: (key) => { try { return JSON.parse(sessionStorage.getItem('ai_hints_' + key)); } catch(e){ return null; } }
+            save: (key, val) => { try { localStorage.setItem('ai_hints_' + key, JSON.stringify(val)); } catch(e){} },
+            get: (key) => { try { return JSON.parse(localStorage.getItem('ai_hints_' + key)); } catch(e){ return null; } }
         };
     }
 
@@ -483,6 +483,14 @@
         body.appendChild(fieldLabel("Provider"));
         const providerSel = document.createElement('select');
         providerSel.style.cssText = selectStyle;
+        // Match the model dropdown's native popup styling. color-scheme is
+        // applied to modelSel too; the provider popup needs it explicitly.
+        if (dark) providerSel.style.colorScheme = 'dark';
+        // The provider list is rendered by the platform's native select UI.
+        // Give it the same minimum popup dimensions/readability as the model
+        // list without changing the model selector's own native sizing.
+        providerSel.style.fontSize = '16px';
+        providerSel.style.minHeight = '40px';
         choices.forEach((c) => {
             const opt = document.createElement('option');
             opt.value = c.provider;

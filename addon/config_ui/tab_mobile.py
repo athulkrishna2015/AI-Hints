@@ -243,6 +243,7 @@ class MobileTabMixin:
         # on-disk config would overwrite the user's other settings.
         from ..config_io import write_pretty_config_preserve_keys
         write_pretty_config_preserve_keys(ADDON_PACKAGE, {"mobile_setup_completed": True})
+        self._update_dialog_config_value("mobile_setup_completed", True)
 
         # 2. Inject into all templates
         count = 0
@@ -323,6 +324,7 @@ class MobileTabMixin:
         # Update flag. Delta-only write (see on_full_install).
         from ..config_io import write_pretty_config_preserve_keys
         write_pretty_config_preserve_keys(ADDON_PACKAGE, {"mobile_setup_completed": False})
+        self._update_dialog_config_value("mobile_setup_completed", False)
 
         count = 0
         pattern = r"(\n\n)?<!-- AI-HINTS-BEGIN -->.*?<!-- AI-HINTS-END -->"
@@ -382,3 +384,9 @@ class MobileTabMixin:
         except Exception as e:
             self.status_label.setStyleSheet("color: #dc3545; font-weight: bold; font-size: 11px;")
             self.status_label.setText(f"❌ Error during template removal: {e}")
+
+    def _update_dialog_config_value(self, key, value):
+        """Keep the open dialog's config snapshot aligned with direct tab writes."""
+        config = getattr(self, "config", None)
+        if isinstance(config, dict):
+            config[key] = value

@@ -21,6 +21,21 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 
 ## Unreleased
 
+## 10.2.2 (2026-12-18)
+
+### Changed
+- **Date/month distractor guidance:** Updated the default generation prompt so month/date questions prefer plausible dates of other related real events, instead of near-miss dates shifted by a few days.
+
+### Fixed
+- **Model picker provider dropdown:** Improved provider dropdown readability/sizing in the “Generate with a specific model” popup, especially in dark mode.
+- **Remember last model selection:** The model picker now remembers your last selected provider and model across Anki restarts.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki** for the new menu options to appear.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.2.1...v10.2.2
+
 ## 10.2.1 (2026-12-18)
 
 ### Fixed
