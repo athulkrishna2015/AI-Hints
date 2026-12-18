@@ -470,12 +470,13 @@ class TestPregeneration(unittest.TestCase):
         
         # Verify separators and actions
         parent_menu_mock.addSeparator.assert_called_once()
-        self.assertEqual(submenu_mock.addAction.call_count, 5)
+        self.assertEqual(submenu_mock.addAction.call_count, 6)
         submenu_mock.addAction.assert_any_call("✨ Batch Generation...")
         submenu_mock.addAction.assert_any_call("Skip AI for Selected Cards")
         submenu_mock.addAction.assert_any_call("Unskip AI for Selected Cards")
         submenu_mock.addAction.assert_any_call("Clear AI-Hints")
         submenu_mock.addAction.assert_any_call("🧹 Clean Orphaned Hints...")
+        submenu_mock.addAction.assert_any_call("Export Cards as CSV...")
 
     @patch('addon.reviewer_hooks.QMenu')
     def test_on_sidebar_context_menu(self, MockQMenu):
@@ -501,11 +502,12 @@ class TestPregeneration(unittest.TestCase):
         
         # Verify separators and actions
         parent_menu_mock.addSeparator.assert_called_once()
-        self.assertEqual(submenu_mock.addAction.call_count, 4)
+        self.assertEqual(submenu_mock.addAction.call_count, 5)
         submenu_mock.addAction.assert_any_call("✨ Batch Generation...")
         submenu_mock.addAction.assert_any_call("Skip AI for Group")
         submenu_mock.addAction.assert_any_call("Unskip AI for Group")
         submenu_mock.addAction.assert_any_call("Clear AI-Hints")
+        submenu_mock.addAction.assert_any_call("Export Cards as CSV...")
 
     @patch('addon.reviewer_hooks._trigger_next_pregeneration')
     @patch('addon.reviewer_hooks.card_has_hints')

@@ -2,6 +2,40 @@
 
 All notable changes to the AI-Hints Anki Add-on will be documented in this file.
 
+<!--
+Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
+- Newest first. Accumulate under ## Unreleased; at release time rename the
+  heading to ## X.Y.Z (YYYY-MM-DD) and append the Upgrade & Install block
+  plus the Full Changelog compare link (tags use a v prefix:
+  compare/vPREV...vX.Y.Z). The GitHub Release body is this section verbatim
+  (extraction splits on level-2 ## headings, so ### groups stay inside).
+- Optional 1-sentence user-outcome intro for minor/major releases only.
+- Group bullets under ### Added / ### Changed / ### Fixed (omit empties).
+  Pure patch releases may carry a single ### Fixed.
+- Bullets: **Bold lead-in:** what the user can now do. State data safety
+  (read-only/non-destructive) wherever notes are written. No internal
+  implementation details — those belong in commit messages.
+- Versioning: feature = minor bump (bump.py minor), fix/tweak = patch.
+- Always end released sections with the Anki restart reminder.
+-->
+
+## 10.2.0 (2026-12-18)
+
+You can now export your Anki cards and notes directly to clean CSV files without altering your stored notes.
+
+### Added
+- **Export Cards as CSV:** right-click **AI Hints → Export Cards as CSV...** in the card browser, on a browser sidebar deck/tag group, or on a deck in the home-screen deck browser. Files default to your Downloads folder with an automatic timestamped filename (or the folder you last used).
+- **Flexible export scope:** export the selected cards, an entire deck including subdecks, a specific tag, or a custom Anki search — with a live card count before you export.
+- **Custom columns and metadata:** pick exactly which note fields to include as CSV columns, plus optional Note Type, Deck, Card ID, Note ID, GUID, and Tags columns (fields first, Tags last, so files re-import cleanly). Your last choices are remembered for next time.
+- **Clean text by default:** embedded AI-Hints payloads are stripped from exported text without modifying your stored notes; optionally strip HTML to plain text instead.
+- **Formatting controls:** one row per card or per note, optional header row, and comma, semicolon, tab, or pipe delimiters (the set Anki's importer and CSV Import+ auto-detect; written as BOM-less UTF-8 so the first header maps exactly).
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki** for the new menu options to appear.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.1.3...v10.2.0
+
 ## 10.1.3 (2026-12-15)
 - **Reasoning-level rejection recovery:** if a provider rejects the configured reasoning effort/thinking settings (400/422, e.g. Cohere reasoning models accepting only `high`), the call is retried once without reasoning fields instead of blacklisting the model.
 - **Bulk thinking selection scope fixed:** applying thinking levels to selected rows in one fallback list no longer leaks into the other list (selection in Enabled previously caused Disabled rows to all receive the level).

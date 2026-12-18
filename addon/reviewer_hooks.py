@@ -2449,6 +2449,10 @@ def skip_ai_hints_from_browser_selection(browser):
 
     return res
 
+def _open_csv_export(card_ids=None, scope=None, scope_value=None):
+    from .config_ui.export_csv import open_export_csv_dialog
+    return open_export_csv_dialog(mw, card_ids=card_ids, scope=scope, scope_value=scope_value)
+
 def on_browser_context_menu(browser, menu):
     # Add separator before our menu
     menu.addSeparator()
@@ -2497,6 +2501,14 @@ def on_browser_context_menu(browser, menu):
             query = "cid:" + ",".join(map(str, card_ids))
             on_clean_orphaned_hints(query, f"selected cards ({len(card_ids)})")
     act_orphans.triggered.connect(on_clean_orphans_triggered)
+
+    # Action 5: Export Cards as CSV...
+    act_export = ai_menu.addAction("Export Cards as CSV...")
+    act_export.setEnabled(has_selection)
+    act_export.triggered.connect(
+        lambda _checked=False, b=browser: _open_csv_export(
+            card_ids=_selected_browser_card_ids(b), scope="selected")
+    )
 
 def on_sidebar_context_menu(sidebar, menu, item, index) -> None:
     search_node = getattr(item, "search_node", None)
@@ -2608,6 +2620,17 @@ def on_sidebar_context_menu(sidebar, menu, item, index) -> None:
                 tooltip("AI-Hints: No cached data found on the selected cards.")
         _confirm_modeless(mw, "AI-Hints", f"Are you sure you want to clear AI Hints from all {len(card_ids)} cards in this group?", _proceed)
     act_clear.triggered.connect(on_clear_triggered)
+
+    # Action 5: Export Cards as CSV...
+    from .csv_export import parse_sidebar_search
+    exp_scope, exp_value = parse_sidebar_search(search_string)
+    if exp_scope is None:
+        exp_scope, exp_value = "search", search_string
+    act_export = ai_menu.addAction("Export Cards as CSV...")
+    act_export.triggered.connect(
+        lambda _checked=False, cids=card_ids, s=exp_scope, v=exp_value:
+            _open_csv_export(card_ids=cids, scope=s, scope_value=v)
+    )
 
 def on_deck_browser_context_menu(menu, did) -> None:
     from aqt.qt import QMenu, QAction
@@ -2851,7 +2874,21 @@ def on_deck_browser_context_menu(menu, did) -> None:
             success=on_success,
         ).run_in_background()
     act_orphans.triggered.connect(on_clean_orphans_triggered)
-    
+
+    # Action 5: Export Cards as CSV...
+    act_export = ai_menu.addAction("Export Cards as CSV...")
+    def on_export_triggered() -> None:
+        from aqt.operations import QueryOp
+        def on_success(deck_name: str) -> None:
+            if deck_name:
+                _open_csv_export(scope="deck", scope_value=deck_name)
+        QueryOp(
+            parent=mw,
+            op=get_deck_name,
+            success=on_success,
+        ).run_in_background()
+    act_export.triggered.connect(on_export_triggered)
+
 
 def update_bottom_bar_button(card=None):
     config = _get_config() or {}
