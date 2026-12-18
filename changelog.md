@@ -21,9 +21,17 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 
 ## Unreleased
 
+## 10.2.1 (2026-12-18)
+
 ### Fixed
 - **Export dialog deck selector overflow:** Fixed garbled deck names (raw internal IDs) overflowing the window and forcing a horizontal scrollbar; the preselected deck also appeared twice in the list.
 - **Export dialog focus:** Opening CSV export from the card browser or sidebar now keeps the dialog owned by that browser window, instead of activating the main Anki window and taking focus away from the browser.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki** for the new menu options to appear.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.2.0...v10.2.1
 
 ## 10.2.0 (2026-12-18)
 You can now export your Anki cards and notes directly to clean CSV files without altering your stored notes.
