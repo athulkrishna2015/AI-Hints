@@ -202,10 +202,18 @@ def list_deck_names(col):
                 continue
             names = []
             for item in result or []:
-                if isinstance(item, (list, tuple)) and item:
-                    names.append(str(item[0]))
-                elif item:
-                    names.append(str(item))
+                # Real Anki returns protobuf DeckNameId objects (.name/.id);
+                # str() on those yields multi-line "id: …\nname: …" text.
+                # Legacy/fake APIs may give dicts, (name, id) tuples, objects
+                # with .name, or plain strings.
+                if isinstance(item, dict):
+                    name = item.get("name")
+                elif isinstance(item, (list, tuple)):
+                    name = item[0] if item else None
+                else:
+                    name = getattr(item, "name", None) or str(item)
+                if name:
+                    names.append(str(name))
             return names
     return []
 

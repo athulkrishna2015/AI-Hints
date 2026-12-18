@@ -56,6 +56,7 @@ from addon.csv_export import (  # noqa: E402
     clean_field_value,
     discover_fields,
     html_to_text,
+    list_deck_names,
     load_export_prefs,
     parse_sidebar_search,
     save_export_prefs,
@@ -378,6 +379,40 @@ class CsvExportCoreTests(unittest.TestCase):
         self.assertEqual(parse_sidebar_search("tag:marked"), ("tag", "marked"))
         self.assertEqual(parse_sidebar_search("due:today"), (None, None))
 
+    def test_list_deck_names_handles_protobuf_and_legacy_shapes(self):
+        # Regression (screenshot): real Anki all_names_and_ids() returns
+        # protobuf DeckNameId objects; str() on them is multi-line
+        # "id: …\nname: …" proto text that must never reach the combo.
+        class ProtoLike:
+            def __init__(self, name, did):
+                self.name = name
+                self.id = did
+
+            def __str__(self):
+                return f'id: {self.id}\nname: "{self.name}"'
+
+        class FakeDecks:
+            def __init__(self, items):
+                self._items = items
+
+            def all_names_and_ids(self):
+                return self._items
+
+        col = types.SimpleNamespace(decks=FakeDecks([
+            ProtoLike("CAREER :: CA-FOUNDATION", 177248994664),
+            ProtoLike("Japanese", 2),
+        ]))
+        self.assertEqual(
+            list_deck_names(col), ["CAREER :: CA-FOUNDATION", "Japanese"])
+
+        col_dicts = types.SimpleNamespace(decks=FakeDecks([
+            {"id": 1, "name": "Default"}, {"id": 2, "name": "Deck B"}]))
+        self.assertEqual(list_deck_names(col_dicts), ["Default", "Deck B"])
+
+        col_tuples = types.SimpleNamespace(decks=FakeDecks([
+            ("Deck A", 1), ("Deck B", 2)]))
+        self.assertEqual(list_deck_names(col_tuples), ["Deck A", "Deck B"])
+
     def test_prefs_roundtrip(self):
         save_export_prefs({"fields": ["Back"], "delimiter": ";", "scope": "tag"})
         loaded = load_export_prefs()
@@ -402,6 +437,45 @@ class CsvExportDialogTests(unittest.TestCase):
             self.assertTrue(dlg._field_checks["Front"].isChecked())
             self.assertTrue(dlg.chk_remove_ai.isChecked())
             self.assertFalse(dlg.chk_plain.isChecked())
+        finally:
+            dlg.close()
+
+    def test_dialog_deck_combo_clean_names_no_h_overflow(self):
+        # Screenshot regression: protobuf DeckNameId objects stringified
+        # into the deck combo (multi-line proto text, huge size hint,
+        # horizontal scrollbar over the content).
+        class ProtoLike:
+            def __init__(self, name, did):
+                self.name = name
+                self.id = did
+
+            def __str__(self):
+                return f'id: {self.id}\nname: "{self.name}"'
+
+        class ProtoDecks:
+            def all_names_and_ids(self):
+                return [ProtoLike("CAREER :: CA-FOUNDATION", 177248994664),
+                        ProtoLike("Japanese", 2)]
+
+            def all_names(self):
+                return ["CAREER :: CA-FOUNDATION", "Japanese"]
+
+            def name(self, did):
+                return {177248994664: "CAREER :: CA-FOUNDATION", 2: "Japanese"}[did]
+
+        col = make_col()
+        col.decks = ProtoDecks()
+        dlg = ExportCsvDialog(col=col, scope="deck",
+                              scope_value="CAREER :: CA-FOUNDATION")
+        try:
+            items = [dlg.deck_combo.itemText(i)
+                     for i in range(dlg.deck_combo.count())]
+            self.assertEqual(items, ["CAREER :: CA-FOUNDATION", "Japanese"])
+            self.assertEqual(
+                dlg.deck_combo.currentText(), "CAREER :: CA-FOUNDATION")
+            expected = QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            self.assertEqual(
+                dlg._scroll_area.horizontalScrollBarPolicy(), expected)
         finally:
             dlg.close()
 
@@ -477,6 +551,70 @@ class CsvExportDialogTests(unittest.TestCase):
         finally:
             dlg.close()
 
+    def _install_fake_query_op(self, col):
+        ops = types.ModuleType("aqt.operations")
+
+        class FakeQueryOp:
+            progress_calls = 0
+
+            def __init__(self, parent=None, op=None, success=None):
+                self._op = op
+                self._success = success
+
+            def with_progress(self, *args):
+                type(self).progress_calls += 1
+                return self
+
+            def run_in_background(self):
+                self._success(self._op(col))
+
+        ops.QueryOp = FakeQueryOp
+        sys.modules["aqt.operations"] = ops
+        aqt_mod.operations = ops
+        return FakeQueryOp
+
+    def test_dialog_is_modeless(self):
+        dlg = ExportCsvDialog(col=self.col, card_ids=[1001])
+        try:
+            self.assertFalse(dlg.isModal())
+            self.assertEqual(
+                dlg.windowModality(), QtCore.Qt.WindowModality.NonModal)
+        finally:
+            dlg.close()
+
+    def test_dialog_export_runs_in_background_without_progress_dialog(self):
+        # Regression: QueryOp.with_progress() shows an application-modal
+        # progress dialog blocking Anki for the whole export. The dialog
+        # must export in the background with NO progress dialog.
+        fake_op = self._install_fake_query_op(self.col)
+        dlg = ExportCsvDialog(col=self.col, card_ids=[1001])
+        try:
+            path = os.path.join(self.tmp, "bg.csv")
+            dlg.path_edit.setText(path)
+            dlg._on_export()
+            self.assertTrue(os.path.exists(path))
+            self.assertEqual(fake_op.progress_calls, 0)
+            self.assertTrue(dlg.export_btn.isEnabled())
+            self.assertNotEqual(dlg.result(), 0)  # accepted
+        finally:
+            dlg.close()
+            sys.modules.pop("aqt.operations", None)
+
+    def test_dialog_export_error_reenables_button_and_stays_open(self):
+        self._install_fake_query_op(self.col)
+        dlg = ExportCsvDialog(col=self.col, card_ids=[1001])
+        try:
+            blocker = os.path.join(self.tmp, "blocker")
+            with open(blocker, "w", encoding="utf-8") as fh:
+                fh.write("x")
+            dlg.path_edit.setText(os.path.join(blocker, "out.csv"))
+            dlg._on_export()
+            self.assertEqual(dlg.result(), 0)  # still open / not accepted
+            self.assertTrue(dlg.export_btn.isEnabled())
+        finally:
+            dlg.close()
+            sys.modules.pop("aqt.operations", None)
+
     def test_dialog_export_writes_selected_fields_only(self):
         dlg = ExportCsvDialog(col=self.col, card_ids=[1001])
         try:
@@ -541,8 +679,8 @@ class CsvExportMenuTests(unittest.TestCase):
         self._orig_open = reviewer_hooks._open_csv_export
         self.calls = []
         reviewer_hooks._open_csv_export = (
-            lambda card_ids=None, scope=None, scope_value=None:
-                self.calls.append((list(card_ids or []), scope, scope_value)))
+            lambda card_ids=None, scope=None, scope_value=None, parent=None:
+                self.calls.append((list(card_ids or []), scope, scope_value, parent)))
 
     def tearDown(self):
         reviewer_hooks._open_csv_export = self._orig_open
@@ -561,7 +699,24 @@ class CsvExportMenuTests(unittest.TestCase):
         self.assertIsNotNone(act)
         self.assertTrue(act.isEnabled())
         act.trigger()
-        self.assertEqual(self.calls, [([1001, 1002], "selected", None)])
+        self.assertEqual(self.calls, [([1001, 1002], "selected", None, reviewer_hooks.mw)])
+
+    def test_export_dialog_parent_is_invoking_browser_window(self):
+        from PyQt6.QtWidgets import QWidget
+
+        class FakeBrowser(QWidget):
+            def selectedCards(self):
+                return [1001]
+
+        browser = FakeBrowser()
+        try:
+            menu = QMenu()
+            reviewer_hooks.on_browser_context_menu(browser, menu)
+            act = _find_action(_find_ai_menu(menu), "Export Cards as CSV...")
+            act.trigger()
+            self.assertEqual(self.calls[0][3], browser.window())
+        finally:
+            browser.close()
 
     def test_browser_menu_export_disabled_without_selection(self):
         class FakeBrowser:
@@ -587,8 +742,10 @@ class CsvExportMenuTests(unittest.TestCase):
         self.assertIsNotNone(act)
         act.trigger()
         self.assertEqual(len(self.calls), 1)
-        _ids, scope, value = self.calls[0]
+        _ids, scope, value, parent = self.calls[0]
         self.assertEqual((scope, value), ("deck", "Japanese"))
+        self.assertIsNotNone(parent)
+        self.assertIsNotNone(self.calls[0][3])
 
     def test_deck_browser_menu_export_uses_deck_scope(self):
         ops = types.ModuleType("aqt.operations")
@@ -621,7 +778,7 @@ class CsvExportMenuTests(unittest.TestCase):
         act = _find_action(ai_menu, "Export Cards as CSV...")
         self.assertIsNotNone(act)
         act.trigger()
-        self.assertEqual(self.calls, [([], "deck", "Japanese")])
+        self.assertEqual(self.calls, [([], "deck", "Japanese", reviewer_hooks.mw)])
 
 
 if __name__ == "__main__":

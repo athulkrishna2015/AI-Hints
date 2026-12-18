@@ -25,6 +25,7 @@ from aqt.qt import (
     QRadioButton,
     QScrollArea,
     QStandardPaths,
+    Qt,
     QVBoxLayout,
     QWidget,
 )
@@ -104,7 +105,9 @@ class ExportCsvDialog(QDialog):
                  scope_value=None):
         super().__init__(parent)
         self.setWindowTitle("Export Cards as CSV")
+        # Modeless: Anki stays fully usable while this window is open.
         self.setModal(False)
+        self.setWindowModality(Qt.WindowModality.NonModal)
         self.setMinimumSize(560, 480)
 
         if col is None:
@@ -134,6 +137,11 @@ class ExportCsvDialog(QDialog):
 
         self._scroll_area = QScrollArea()
         self._scroll_area.setWidgetResizable(True)
+        # Vertical scrolling only: a wide child (e.g. a very long deck
+        # name) must clip inside its layout, never force a horizontal
+        # scrollbar over the dialog content.
+        self._scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll_area.setWidget(content)
 
         root = QVBoxLayout(self)
@@ -162,6 +170,9 @@ class ExportCsvDialog(QDialog):
         self.radio_deck = QRadioButton("Deck (including subdecks)")
         self.radio_deck.toggled.connect(self._on_scope_toggled)
         self.deck_combo = _NoWheelComboBox()
+        # Don't let a very long deck name dictate the combo's width.
+        self.deck_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.deck_combo.currentIndexChanged.connect(self._on_scope_value_changed)
         row = QHBoxLayout()
         row.addWidget(self.radio_deck)
@@ -224,7 +235,9 @@ class ExportCsvDialog(QDialog):
         else:
             self.radio_selected.setChecked(True)
         if value and scope == SCOPE_DECK:
-            if self.deck_combo.findText(str(value)) < 0:
+            # Combo is still empty here; check the names list itself or
+            # the preselected deck ends up duplicated in the dropdown.
+            if str(value) not in deck_names:
                 deck_names.append(str(value))
         self.deck_combo.addItems(deck_names)
         if value and scope == SCOPE_DECK:
@@ -541,22 +554,35 @@ class ExportCsvDialog(QDialog):
         self._persist_prefs()
 
         def on_done(stats):
+            self.export_btn.setEnabled(True)
+            if isinstance(stats, dict) and stats.get("error"):
+                on_failure(stats["error"])
+                return
             rows = stats.get("rows", 0) if isinstance(stats, dict) else 0
             tooltip(f"AI-Hints: Exported {rows} row(s) to CSV.")
             self.accept()
 
         def on_failure(exc):
+            self.export_btn.setEnabled(True)
             logger.error(f"AI-Hints: CSV export to {path} failed: {exc}")
             tooltip("AI-Hints: CSV export failed — see the AI-Hints log for details.")
 
+        # Background export WITHOUT QueryOp.with_progress(): its progress
+        # dialog is application-modal and would block Anki for the whole
+        # run. Without it the main window stays usable; completion is
+        # reported by tooltip. Errors are returned as a dict so on_done
+        # (the only QueryOp callback) can surface them and re-enable.
+        self.export_btn.setEnabled(False)
         try:
             from aqt.operations import QueryOp
 
             def _op(col):
-                return write_csv(col, card_ids, path, options)
+                try:
+                    return write_csv(col, card_ids, path, options)
+                except Exception as e:
+                    return {"error": f"{type(e).__name__}: {e}"}
 
-            QueryOp(parent=self, op=_op, success=on_done).with_progress(
-                "AI-Hints: Exporting cards as CSV...").run_in_background()
+            QueryOp(parent=self, op=_op, success=on_done).run_in_background()
         except Exception:
             try:
                 on_done(write_csv(self._col, card_ids, path, options))

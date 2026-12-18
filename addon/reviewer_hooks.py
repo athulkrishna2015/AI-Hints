@@ -2449,9 +2449,28 @@ def skip_ai_hints_from_browser_selection(browser):
 
     return res
 
-def _open_csv_export(card_ids=None, scope=None, scope_value=None):
+def _export_dialog_parent(owner):
+    """Top-level widget that invoked the export dialog (browser window).
+
+    Parenting the dialog to `mw` raises/activates the main window when it
+    is opened from the (separate) Browser window, pushing the user out of
+    the browser. Parenting to the invoking window keeps focus there.
+    """
+    try:
+        from aqt.qt import QWidget
+        win = getattr(owner, "window", None)
+        candidate = win() if callable(win) else owner
+        if isinstance(candidate, QWidget):
+            return candidate
+    except Exception:
+        pass
+    return mw
+
+def _open_csv_export(card_ids=None, scope=None, scope_value=None, parent=None):
     from .config_ui.export_csv import open_export_csv_dialog
-    return open_export_csv_dialog(mw, card_ids=card_ids, scope=scope, scope_value=scope_value)
+    return open_export_csv_dialog(
+        parent if parent is not None else mw,
+        card_ids=card_ids, scope=scope, scope_value=scope_value)
 
 def on_browser_context_menu(browser, menu):
     # Add separator before our menu
@@ -2507,7 +2526,8 @@ def on_browser_context_menu(browser, menu):
     act_export.setEnabled(has_selection)
     act_export.triggered.connect(
         lambda _checked=False, b=browser: _open_csv_export(
-            card_ids=_selected_browser_card_ids(b), scope="selected")
+            card_ids=_selected_browser_card_ids(b), scope="selected",
+            parent=_export_dialog_parent(b))
     )
 
 def on_sidebar_context_menu(sidebar, menu, item, index) -> None:
@@ -2629,7 +2649,8 @@ def on_sidebar_context_menu(sidebar, menu, item, index) -> None:
     act_export = ai_menu.addAction("Export Cards as CSV...")
     act_export.triggered.connect(
         lambda _checked=False, cids=card_ids, s=exp_scope, v=exp_value:
-            _open_csv_export(card_ids=cids, scope=s, scope_value=v)
+            _open_csv_export(card_ids=cids, scope=s, scope_value=v,
+                             parent=_export_dialog_parent(sidebar))
     )
 
 def on_deck_browser_context_menu(menu, did) -> None:
@@ -2881,7 +2902,9 @@ def on_deck_browser_context_menu(menu, did) -> None:
         from aqt.operations import QueryOp
         def on_success(deck_name: str) -> None:
             if deck_name:
-                _open_csv_export(scope="deck", scope_value=deck_name)
+                # The deck browser is rendered in the main Anki window;
+                # keep mw as owner for this entry point.
+                _open_csv_export(scope="deck", scope_value=deck_name, parent=mw)
         QueryOp(
             parent=mw,
             op=get_deck_name,
