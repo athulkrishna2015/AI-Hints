@@ -52,10 +52,15 @@ def _strip_ai_hints_blocks(text: str) -> str:
 def _is_ai_hints_dict(obj) -> bool:
     if not isinstance(obj, dict):
         return False
-    if "hints" in obj or "options" in obj:
+    # Skipped-only payloads carry no hints/options keys at all: the minimal
+    # form is {"c1": {"_skipped": true}} (see card_parser._is_skip_only_payload),
+    # so _skipped must count as a marker at both levels or those blocks leak
+    # into browser columns / previews as raw JSON.
+    markers = ("hints", "options", "_skipped")
+    if any(m in obj for m in markers):
         return True
     for val in obj.values():
-        if isinstance(val, dict) and ("hints" in val or "options" in val):
+        if isinstance(val, dict) and any(m in val for m in markers):
             return True
     return False
 
@@ -64,8 +69,10 @@ def clean_ai_hints_from_text(text: str) -> str:
         return text
 
     # Fast path: nothing below can match unless one of these words is present.
+    # "_skipped" is required: tag-stripped minimal skipped blocks
+    # ({"c1": {"_skipped": true}}) contain neither "hints" nor "options".
     lowered = text.lower()
-    if "hints" not in lowered and "options" not in lowered:
+    if "hints" not in lowered and "options" not in lowered and "_skipped" not in lowered:
         return text.strip()
 
     cleaned = _strip_ai_hints_blocks(text)
@@ -318,6 +325,22 @@ def setup_anki_terminator_patch():
 
     try:
         from aqt import gui_hooks
+        if hasattr(gui_hooks, "card_will_show"):
+            def clean_card_preview(html, card, context):
+                """Remove AI-Hints payloads from rendered browser/preview HTML.
+
+                Browser hover previews render the card directly and do not
+                pass through browser_did_fetch_row, so clean the rendered HTML
+                in Anki's preview hook too. This is display-only; the card
+                object and note fields are never modified.
+                """
+                if context not in ("previewQuestion", "previewAnswer", "clayoutQuestion", "clayoutAnswer"):
+                    return html
+                return clean_ai_hints_from_text(html)
+
+            if clean_card_preview not in gui_hooks.card_will_show:
+                gui_hooks.card_will_show.append(clean_card_preview)
+
         def clean_browser_row(item_id, is_card, row, columns):
             try:
                 cells = getattr(row, "cells", None)

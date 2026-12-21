@@ -21,6 +21,17 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 
 ## Unreleased
 
+## 10.2.3 (2026-12-21)
+
+### Fixed
+- **Skipped-card text in browser previews and exports:** Hidden AI-Hints skip markers (`_skipped`) are now removed from browser row text, card previews, CSV exports, and Anki Terminator field previews without changing saved note content.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.2.2...v10.2.3
+
 ## 10.2.2 (2026-12-18)
 
 ### Changed

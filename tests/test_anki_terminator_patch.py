@@ -109,6 +109,51 @@ class TestAnkiTerminatorPatch(unittest.TestCase):
         )
         self.assertEqual(clean_ai_hints_from_text(mixed), "{{c1::word}} definition")
 
+    def test_clean_skipped_only_payloads(self):
+        # Minimal skipped block (no hints/options keys): tag-stripped form
+        # as shown in the browser Sort Field column must be hidden too.
+        skipped = r'\(3 \times 13 = {{c1::39}}\) { "c1": { "_skipped": true } }'
+        self.assertEqual(clean_ai_hints_from_text(skipped), r'\(3 \times 13 = {{c1::39}}\)')
+
+        # Pretty-printed minimal skipped block.
+        pretty = 'What is 3x13? {\n  "c1": {\n    "_skipped": true\n  }\n}'
+        self.assertEqual(clean_ai_hints_from_text(pretty), "What is 3x13?")
+
+        # Top-level skipped marker only.
+        self.assertEqual(clean_ai_hints_from_text('note {"_skipped": true}'), "note")
+
+        # Div-wrapped minimal skipped block (raw field content).
+        wrapped = 'Q<div class="ai-hints-json" style="display:none">{"c1": {"_skipped": true}}</div>'
+        self.assertEqual(clean_ai_hints_from_text(wrapped), "Q")
+
+        # A cloze whose answer is literally a skipped-marker JSON stays intact.
+        cloze_skipped = 'Answer is {{c1::{"_skipped": true}}} today'
+        self.assertEqual(clean_ai_hints_from_text(cloze_skipped), cloze_skipped)
+
+        # Plain prose merely mentioning the word is untouched (not JSON).
+        prose = "the _skipped flag marks this card"
+        self.assertEqual(clean_ai_hints_from_text(prose), prose)
+
+    def test_card_preview_hook_cleans_rendered_preview(self):
+        # Browser hover preview HTML is rendered by card_will_show, not by
+        # browser_did_fetch_row. Verify that preview contexts use the cleaner.
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from addon.patches import anki_terminator_patch as patch_module
+
+        hooks = SimpleNamespace(card_will_show=[])
+        with patch.dict("sys.modules", {"aqt": SimpleNamespace(gui_hooks=hooks)}):
+            patch_module.setup_anki_terminator_patch()
+
+        self.assertEqual(len(hooks.card_will_show), 1)
+        clean_preview = hooks.card_will_show[0]
+        preview = r'<div>\(3 \times 13 = {{c1::39}}\) { "c1": { "_skipped": true } }</div>'
+        self.assertEqual(
+            clean_preview(preview, None, "previewQuestion"),
+            r'<div>\(3 \times 13 = {{c1::39}}\) </div>',
+        )
+        self.assertEqual(clean_preview(preview, None, "reviewQuestion"), preview)
+
     def test_clean_note_proxy_getitem(self):
         note = FakeNote({
             "Front": "What is alpha?<br><div class=\"ai-hints-json\" style=\"display:none\">payload</div>",
