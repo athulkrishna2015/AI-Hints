@@ -6,7 +6,11 @@ sys.dont_write_bytecode = True
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT_DIR)
 
-from addon.patches.anki_terminator_patch import clean_ai_hints_from_text, CleanNoteProxy, CleanCardProxy
+from addon.patches.anki_terminator_patch import (
+    clean_ai_hints_from_text,
+    CleanNoteProxy,
+    CleanCardProxy,
+)
 
 class FakeNote(dict):
     def __init__(self, fields, fields_list=None):
@@ -134,25 +138,77 @@ class TestAnkiTerminatorPatch(unittest.TestCase):
         prose = "the _skipped flag marks this card"
         self.assertEqual(clean_ai_hints_from_text(prose), prose)
 
-    def test_card_preview_hook_cleans_rendered_preview(self):
-        # Browser hover preview HTML is rendered by card_will_show, not by
-        # browser_did_fetch_row. Verify that preview contexts use the cleaner.
+    def test_browser_did_fetch_row_registration_with_non_iterable_anki_hooks(self):
+        # Anki's generated Hook objects are not iterable. A membership check
+        # against card_will_show previously raised TypeError and prevented the
+        # browser row cleaner later in setup from being registered.
+        import json
         from types import SimpleNamespace
         from unittest.mock import patch
         from addon.patches import anki_terminator_patch as patch_module
 
-        hooks = SimpleNamespace(card_will_show=[])
+        class FakeAnkiHook:
+            def __init__(self):
+                self._hooks = []
+
+            def append(self, callback):
+                self._hooks.append(callback)
+
+            def remove(self, callback):
+                if callback in self._hooks:
+                    self._hooks.remove(callback)
+
+            def count(self):
+                return len(self._hooks)
+
+            def __call__(self, *args):
+                for callback in list(self._hooks):
+                    callback(*args)
+
+        hooks = SimpleNamespace(
+            card_will_show=FakeAnkiHook(),
+            browser_did_fetch_row=FakeAnkiHook(),
+        )
         with patch.dict("sys.modules", {"aqt": SimpleNamespace(gui_hooks=hooks)}):
             patch_module.setup_anki_terminator_patch()
+            patch_module.setup_anki_terminator_patch()
 
-        self.assertEqual(len(hooks.card_will_show), 1)
-        clean_preview = hooks.card_will_show[0]
-        preview = r'<div>\(3 \times 13 = {{c1::39}}\) { "c1": { "_skipped": true } }</div>'
-        self.assertEqual(
-            clean_preview(preview, None, "previewQuestion"),
-            r'<div>\(3 \times 13 = {{c1::39}}\) </div>',
-        )
-        self.assertEqual(clean_preview(preview, None, "reviewQuestion"), preview)
+        self.assertEqual(hooks.browser_did_fetch_row.count(), 1)
+        self.assertEqual(hooks.card_will_show.count(), 0)
+
+        payload = {
+            "c1": {
+                "hints": ["Supreme law of India", "Drafted by the Constituent Assembly"],
+                "options": ["Indian Constitution", "Government of India Act", "Charter Act"],
+                "correct_answer": "Indian Constitution",
+                "_provider": "gemini",
+                "_model": "gemini-2.5-flash",
+                "_generated_at": "2026-12-20 10:15:00",
+                "_generation_type": "batch",
+                "_src": "Indian Constitution",
+            },
+            "c2": {
+                "hints": ["Celebrated as Constitution Day", "Two months before Republic Day"],
+                "options": ["26 November 1949", "26 January 1950", "15 August 1947"],
+                "correct_answer": "26 November 1949",
+                "_provider": "cerebras",
+                "_model": "zai-glm-4.7",
+                "_generated_at": "2026-12-20 10:16:00",
+                "_generation_type": "manual",
+                "_src": "26 November 1949",
+            },
+        }
+        base_card_text = "The {{c1::Indian Constitution}} was adopted on {{c2::26 November 1949}}"
+        row = SimpleNamespace(cells=[
+            SimpleNamespace(text=f"{base_card_text} {json.dumps(payload, indent=2)}"),
+            SimpleNamespace(text=r'\\(3 \\times 13 = [...]\\) { "c1": { "_skipped": true } }'),
+            SimpleNamespace(text="Kerala PSC::Polity"),
+        ])
+        hooks.browser_did_fetch_row(12345, False, row, ("noteFld", "question", "deck"))
+
+        self.assertEqual(row.cells[0].text, base_card_text)
+        self.assertEqual(row.cells[1].text, r'\\(3 \\times 13 = [...]\\)')
+        self.assertEqual(row.cells[2].text, "Kerala PSC::Polity")
 
     def test_clean_note_proxy_getitem(self):
         note = FakeNote({

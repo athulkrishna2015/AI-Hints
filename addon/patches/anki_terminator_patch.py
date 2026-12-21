@@ -105,7 +105,6 @@ def clean_ai_hints_from_text(text: str) -> str:
             
         idx = start_idx + 1
     return cleaned.strip()
-
 class CleanNoteProxy:
     def __init__(self, original_note):
         if isinstance(original_note, CleanNoteProxy):
@@ -306,6 +305,29 @@ def patch_anki_note_fields():
     except Exception:
         pass
 
+
+def _clean_browser_row(item_id, is_note, row, columns):
+    """Clean AI-Hints JSON from display cells and their hover tooltips."""
+    try:
+        cells = getattr(row, "cells", None) or ()
+        for cell in cells:
+            text = getattr(cell, "text", None)
+            if isinstance(text, str) and text:
+                cell.text = clean_ai_hints_from_text(text)
+    except Exception:
+        # Never let malformed row data disable Anki's browser hook chain.
+        pass
+
+
+def _register_browser_row_cleaner(gui_hooks):
+    """Register idempotently without iterating Anki's generated Hook object."""
+    hook = gui_hooks.browser_did_fetch_row
+    try:
+        hook.remove(_clean_browser_row)
+    except (ValueError, AttributeError, TypeError):
+        pass
+    hook.append(_clean_browser_row)
+
 def setup_anki_terminator_patch():
     # The Note.fields proxy is invasive; install it ONLY when the Anki
     # Terminator webview module is actually present (checked now and after a
@@ -325,32 +347,6 @@ def setup_anki_terminator_patch():
 
     try:
         from aqt import gui_hooks
-        if hasattr(gui_hooks, "card_will_show"):
-            def clean_card_preview(html, card, context):
-                """Remove AI-Hints payloads from rendered browser/preview HTML.
-
-                Browser hover previews render the card directly and do not
-                pass through browser_did_fetch_row, so clean the rendered HTML
-                in Anki's preview hook too. This is display-only; the card
-                object and note fields are never modified.
-                """
-                if context not in ("previewQuestion", "previewAnswer", "clayoutQuestion", "clayoutAnswer"):
-                    return html
-                return clean_ai_hints_from_text(html)
-
-            if clean_card_preview not in gui_hooks.card_will_show:
-                gui_hooks.card_will_show.append(clean_card_preview)
-
-        def clean_browser_row(item_id, is_card, row, columns):
-            try:
-                cells = getattr(row, "cells", None)
-                if cells:
-                    for cell in cells:
-                        text = getattr(cell, "text", None)
-                        if text:
-                            cell.text = clean_ai_hints_from_text(text)
-            except Exception:
-                pass
-        gui_hooks.browser_did_fetch_row.append(clean_browser_row)
+        _register_browser_row_cleaner(gui_hooks)
     except Exception:
         pass

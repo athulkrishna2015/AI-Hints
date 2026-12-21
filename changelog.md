@@ -21,6 +21,17 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 
 ## Unreleased
 
+## 10.2.4 (2026-12-21)
+
+### Fixed
+- **Card Browser text and hover tooltips:** Fixed browser-row cleaning registration so AI-Hints JSON (including skipped-card markers) is removed from displayed cells and their tooltips. Stored note content is unchanged.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.2.3...v10.2.4
+
 ## 10.2.3 (2026-12-21)
 
 ### Fixed
