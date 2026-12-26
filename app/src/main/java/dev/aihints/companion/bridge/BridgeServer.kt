@@ -49,6 +49,7 @@ class BridgeServer(
                 path == "/state" && session.method == Method.POST -> state(session, origin)
                 path == "/cmd" && session.method == Method.POST -> command(session, origin)
                 path == "/import-config" && session.method == Method.POST -> importConfig(session, origin)
+                path == "/install-templates" && session.method == Method.POST -> installTemplates(session, origin)
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
@@ -88,6 +89,11 @@ class BridgeServer(
     private fun importConfig(session: IHTTPSession, origin: String?): Response {
         val configText = body(session)
         val result = py.call("import_config", configText)
+        return text(session, Response.Status.OK, result, origin)
+    }
+
+    private fun installTemplates(session: IHTTPSession, origin: String?): Response {
+        val result = py.call("install_templates", port, -1)
         return text(session, Response.Status.OK, result, origin)
     }
 
