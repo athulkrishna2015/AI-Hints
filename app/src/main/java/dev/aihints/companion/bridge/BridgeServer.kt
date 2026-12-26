@@ -48,6 +48,7 @@ class BridgeServer(
                 path == "/template.js" && session.method == Method.GET -> asset(session, origin, "_ai_hints_template.js")
                 path == "/state" && session.method == Method.POST -> state(session, origin)
                 path == "/cmd" && session.method == Method.POST -> command(session, origin)
+                path == "/debug" && session.method == Method.GET -> debug(session, origin)
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
@@ -86,6 +87,11 @@ class BridgeServer(
         val ord = payload.optInt("ord", 0)
         val isAnswer = payload.optBoolean("isAnswer", false)
         val result = py.call("state", nid, ord, isAnswer)
+        return text(session, Response.Status.OK, result, origin)
+    }
+
+    private fun debug(session: IHTTPSession, origin: String?): Response {
+        val result = py.call("debug_list_notes", "", 20)
         return text(session, Response.Status.OK, result, origin)
     }
 
