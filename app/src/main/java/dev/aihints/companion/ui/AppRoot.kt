@@ -33,6 +33,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +71,7 @@ fun AppRoot(
 
     LaunchedEffect(state.message, state.error) {
         val text = state.error ?: state.message ?: return@LaunchedEffect
+        snackbar.currentSnackbarData?.dismiss()
         snackbar.showSnackbar(text)
         vm.consumeMessage()
     }
@@ -224,12 +226,17 @@ private fun StatusScreen(
         ?.sorted()
         .orEmpty()
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = { vm.refresh() },
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
             SectionCard("Reviewer bridge", "Serves the add-on renderer to AnkiDroid's card WebView.") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(
@@ -346,6 +353,7 @@ private fun StatusScreen(
         }
 
         item { Spacer(Modifier.height(8.dp)) }
+    }
     }
 }
 
