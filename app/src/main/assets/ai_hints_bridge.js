@@ -901,7 +901,7 @@
                     var cardEl = document.getElementById("ai-hints-card-id");
                     if (cardEl) {
                         var txt = (cardEl.textContent || cardEl.innerText || "").trim();
-                        if (/^\\d{10,}$/.test(txt)) _nid = txt;
+                        if (/^\d{10,}$/.test(txt)) _nid = txt;
                     }
                 } catch (e) {}
             }
@@ -910,7 +910,7 @@
                     var noteEl = document.getElementById("ai-hints-note-id");
                     if (noteEl) {
                         var txt = (noteEl.textContent || noteEl.innerText || "").trim();
-                        if (/^\\d{10,}$/.test(txt)) _nid = txt;
+                        if (/^\d{10,}$/.test(txt)) _nid = txt;
                     }
                 } catch (e) {}
             }
