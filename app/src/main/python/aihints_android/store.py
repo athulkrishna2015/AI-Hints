@@ -111,6 +111,21 @@ class ConfigStore:
             os.fsync(handle.fileno())
         os.replace(tmp, self.path)
 
+        # Also write meta.json in the core dir so the vendor's
+        # read_meta_config() (which looks for _ADDON_DIR/meta.json) finds
+        # the user's actual config instead of falling back to defaults.
+        try:
+            meta_path = os.path.join(CORE_DIR, "meta.json")
+            meta_tmp = meta_path + ".tmp"
+            with open(meta_tmp, "w", encoding="utf-8") as handle:
+                json.dump({"config": config}, handle, indent=2, ensure_ascii=False, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(meta_tmp, meta_path)
+        except Exception:
+            pass
+
 
 class UndoStack:
     """Per-note field snapshots. AnkiDroid exposes no collection undo to us."""
