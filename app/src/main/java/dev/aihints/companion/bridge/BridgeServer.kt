@@ -59,11 +59,6 @@ class BridgeServer(
     }
 
     // --------------------------------------------------------------- handlers
-    private fun debug(session: IHTTPSession, origin: String?): Response {
-        val models = backend.port()?.listModels() ?: "[]"
-        return text(session, Response.Status.OK, models, origin)
-    }
-
     private fun health(session: IHTTPSession, origin: String?): Response {
         val status = backend.status()
         val body = JSONObject()
