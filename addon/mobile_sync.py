@@ -138,6 +138,39 @@ def _insert_template_block(template_html: str, block: str, is_cloze: bool = Fals
 
     return clean_html + "\n\n" + block
 
+def build_mobile_config_js(config, use_emojis=None, show_extra=None):
+    """Build the inline ``window.aiHintsMobileConfig`` snippet for a config dict.
+
+    Pure helper shared by the desktop auto-update, the Mobile settings tab,
+    and the Android companion (which must not re-implement this string).
+    ``use_emojis``/``show_extra`` override the config values when given
+    (the settings tab passes its checkbox state).
+    """
+    import json
+
+    config = config or {}
+    if use_emojis is None:
+        use_emojis = config.get("mobile_use_emojis", False)
+    if show_extra is None:
+        show_extra = config.get("mobile_show_extra_buttons", False)
+
+    def flag(value):
+        return "true" if value else "false"
+
+    return (
+        "window.aiHintsMobileConfig = { "
+        f"useEmojis: {flag(use_emojis)}, "
+        f"showExtraButtons: {flag(show_extra)}, "
+        f"autoShowHints: {flag(config.get('auto_show_hints', True))}, "
+        f"autoShowOptions: {flag(config.get('auto_show_options', True))}, "
+        f"autoShowHintsAnswer: {flag(config.get('auto_show_hints_answer', True))}, "
+        f"autoShowOptionsAnswer: {flag(config.get('auto_show_options_answer', True))}, "
+        f"optionsBeforeHints: {flag(config.get('options_before_hints', True))}, "
+        f"shortcuts: {json.dumps(config.get('shortcuts', {}) or {})} "
+        "};"
+    )
+
+
 def auto_update_mobile_setup():
     """Silently updates script file and all templates IF the user previously opted-in 
     via the 'One-Click Install' button."""
@@ -149,30 +182,7 @@ def auto_update_mobile_setup():
     sync_mobile_script()
 
     # 2. Update templates
-    use_emojis = config.get("mobile_use_emojis", False)
-    show_extra = config.get("mobile_show_extra_buttons", False)
-    shortcuts = config.get("shortcuts", {})
-    import json
-    shortcuts_json = json.dumps(shortcuts)
-
-    auto_show_hints = config.get("auto_show_hints", True)
-    auto_show_options = config.get("auto_show_options", True)
-    auto_show_hints_answer = config.get("auto_show_hints_answer", True)
-    auto_show_options_answer = config.get("auto_show_options_answer", True)
-    options_before_hints = config.get("options_before_hints", True)
-
-    config_js = (
-        "window.aiHintsMobileConfig = { "
-        f"useEmojis: {'true' if use_emojis else 'false'}, "
-        f"showExtraButtons: {'true' if show_extra else 'false'}, "
-        f"autoShowHints: {'true' if auto_show_hints else 'false'}, "
-        f"autoShowOptions: {'true' if auto_show_options else 'false'}, "
-        f"autoShowHintsAnswer: {'true' if auto_show_hints_answer else 'false'}, "
-        f"autoShowOptionsAnswer: {'true' if auto_show_options_answer else 'false'}, "
-        f"optionsBeforeHints: {'true' if options_before_hints else 'false'}, "
-        f"shortcuts: {shortcuts_json} "
-        "};"
-    )
+    config_js = build_mobile_config_js(config)
     
     pattern = r"<!-- AI-HINTS-BEGIN -->.*?<!-- AI-HINTS-END -->"
 

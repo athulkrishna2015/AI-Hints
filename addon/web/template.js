@@ -1579,6 +1579,7 @@
                 if (isAddonActive) {
                     const genBtn = document.createElement('button');
                     genBtn.className = 'ai-hints-btn';
+                    genBtn.dataset.aiHintsAction = 'generate';
                     genBtn.textContent = hasContent ? "Regenerate" : "Generate AI Hints";
                     // Resting label, used to restore the button after a failed/offline
                     // attempt. The click handler overwrites textContent with the
@@ -1644,6 +1645,7 @@
                     if (!hasContent && !data?._skipped) {
                         const skipBtn = document.createElement('button');
                         skipBtn.className = 'ai-hints-btn';
+                        skipBtn.dataset.aiHintsAction = 'skip';
                         skipBtn.textContent = labels.skip;
                         skipBtn.title = "Skip AI generation for this card permanently";
                         skipBtn.onclick = (e) => {
@@ -1676,6 +1678,7 @@
                 if (hasContent) {
                     const addHintsBtn = hSection ? () => {
                         const btn = createControl();
+                        btn.dataset.aiHintsAction = 'toggle-hints';
                         if (hasWarning) {
                             btn.classList.add('ai-hints-btn-warning');
                         }
@@ -1700,6 +1703,7 @@
 
                     const addOptionsBtn = oSection ? () => {
                         const btn = createControl();
+                        btn.dataset.aiHintsAction = 'toggle-options';
                         btn.textContent = state.options ? labels.hideOptions : labels.options;
                         setControlHandler(btn, (e) => {
                             if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -1733,6 +1737,7 @@
                 // observation.
                 if (isAddonActive && data) {
                     const clrBtn = createControl();
+                    clrBtn.dataset.aiHintsAction = 'clear';
                     clrBtn.textContent = labels.clear;
                     clrBtn.title = "Permanently clear hints from this card";
                     setControlHandler(clrBtn, (e) => {
@@ -1744,6 +1749,7 @@
 
                 if (showExtra && !(data?._skipped && !isAddonActive)) {
                     const refBtn = createControl();
+                    refBtn.dataset.aiHintsAction = 'refresh';
                     refBtn.textContent = labels.refresh;
                     setControlHandler(refBtn, (e) => {
                         if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -1775,6 +1781,7 @@
                 // extra-buttons toggle may be off. On mobile, skipped cards show no buttons.
                 if (data && !(data?._skipped && !isAddonActive)) {
                     const jsonBtn = createControl();
+                    jsonBtn.dataset.aiHintsAction = 'show-json';
                     jsonBtn.textContent = labels.json;
                     jsonBtn.title = "Show raw JSON data";
                     setControlHandler(jsonBtn, (e) => {

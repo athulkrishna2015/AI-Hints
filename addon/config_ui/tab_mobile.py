@@ -102,29 +102,14 @@ class MobileTabMixin:
         self.script_edit.setPlainText(self._get_full_template_block())
 
     def _get_config_js(self):
+        from ..mobile_sync import build_mobile_config_js
         config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
-        shortcuts = config.get("shortcuts", {})
-        import json
-        shortcuts_json = json.dumps(shortcuts)
-        use_emojis = self.mobile_emojis_cb.isChecked()
-        show_extra = self.mobile_extra_cb.isChecked()
-        auto_show_hints = config.get("auto_show_hints", True)
-        auto_show_options = config.get("auto_show_options", True)
-        auto_show_hints_answer = config.get("auto_show_hints_answer", True)
-        auto_show_options_answer = config.get("auto_show_options_answer", True)
-        options_before_hints = config.get("options_before_hints", True)
-        return (
-            "window.aiHintsMobileConfig = { "
-            f"useEmojis: {'true' if use_emojis else 'false'}, "
-            f"showExtraButtons: {'true' if show_extra else 'false'}, "
-            f"autoShowHints: {'true' if auto_show_hints else 'false'}, "
-            f"autoShowOptions: {'true' if auto_show_options else 'false'}, "
-            f"autoShowHintsAnswer: {'true' if auto_show_hints_answer else 'false'}, "
-            f"autoShowOptionsAnswer: {'true' if auto_show_options_answer else 'false'}, "
-            f"optionsBeforeHints: {'true' if options_before_hints else 'false'}, "
-            f"shortcuts: {shortcuts_json} "
-            "};"
+        return build_mobile_config_js(
+            config,
+            use_emojis=self.mobile_emojis_cb.isChecked(),
+            show_extra=self.mobile_extra_cb.isChecked(),
         )
+
 
     def _get_full_template_block(self, field_name: str = None, template_html: str = "", is_cloze: bool = False, is_front: bool = False):
         config_js = self._get_config_js()

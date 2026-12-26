@@ -340,6 +340,34 @@ def write_pretty_config(addon_package, config):
         logger.error(f"AI-Hints: write_pretty_config via addonManager failed: {e}")
 
 
+
+def merge_config_preserving_keys(on_disk, incoming):
+    """Pure preserve-merge used by desktop config writes and the Android store.
+
+    Starts from ``on_disk``; every incoming key wins except ``api_keys``,
+    where on-disk keys are kept unless the incoming value for that provider
+    is non-empty. Returns a new dict; inputs are not mutated (shallow).
+    """
+    on_disk = dict(on_disk or {})
+    incoming = dict(incoming or {})
+    merged = dict(on_disk)
+    for k, v in incoming.items():
+        if k == "api_keys":
+            continue
+        merged[k] = v
+    merged_keys = {}
+    on_disk_keys = on_disk.get("api_keys") or {}
+    if isinstance(on_disk_keys, dict):
+        merged_keys.update(on_disk_keys)
+    incoming_keys = incoming.get("api_keys") or {}
+    if isinstance(incoming_keys, dict):
+        for provider, value in incoming_keys.items():
+            if value:
+                merged_keys[provider] = value
+    merged["api_keys"] = merged_keys
+    return merged
+
+
 def write_pretty_config_preserve_keys(addon_package, config):
     """Merge ``config`` onto the on-disk config and write it back.
 
@@ -384,22 +412,7 @@ def write_pretty_config_preserve_keys(addon_package, config):
                 f"present in incoming snapshot: {sorted(preserved)[:10]}..."
             )
 
-        merged = dict(on_disk)
-        for k, v in incoming.items():
-            if k == "api_keys":
-                continue
-            merged[k] = v
-
-        merged_keys = {}
-        on_disk_keys = on_disk.get("api_keys") or {}
-        if isinstance(on_disk_keys, dict):
-            merged_keys.update(on_disk_keys)
-        incoming_keys = incoming.get("api_keys") or {}
-        if isinstance(incoming_keys, dict):
-            for p, v in incoming_keys.items():
-                if v:
-                    merged_keys[p] = v
-        merged["api_keys"] = merged_keys
+        merged = merge_config_preserving_keys(on_disk, incoming)
 
         # Skip the write entirely when the merged result is identical to what
         # is already on disk. Without this, every tab switch / timer tick that
