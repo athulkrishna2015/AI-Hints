@@ -46,14 +46,6 @@ def build_block(
         is_cloze=is_cloze,
         is_front=is_front,
     )
-    # Inject Anki card/note IDs as hidden elements so the bridge can identify
-    # the card even on AnkiDroid 2.26's new study screen (no JS API).
-    block = block.replace(
-        "<!-- AI-HINTS-BEGIN -->",
-        "<!-- AI-HINTS-BEGIN -->\n"
-        '<div style="display:none;" id="ai-hints-card-id">{{cid}}</div>\n'
-        '<div style="display:none;" id="ai-hints-note-id">{{nid}}</div>',
-    )
     # Both scripts come from the companion's local bridge, so no media sync is
     # needed and the renderer always matches the bundled add-on core. Order
     # matters: bridge.js installs window.aiHintsUiConfig (which flips

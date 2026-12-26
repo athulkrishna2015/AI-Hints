@@ -847,99 +847,24 @@
         if (booted) return;
         booted = true;
 
-        // Diagnostic: check what's available
-        var _diag = "AnkiDroidJS=" + typeof window.AnkiDroidJS +
-            " ankiGetCardNid=" + typeof window.ankiGetCardNid +
-            " pycmd=" + typeof window.pycmd +
-            " nativePycmd=" + typeof nativePycmd;
-        var _d = document.createElement("div");
-        _d.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:999999;background:#00f;color:#fff;padding:4px;font:11px monospace;";
-        _d.textContent = _diag;
-        (document.getElementById("qa") || document.body || document.documentElement).appendChild(_d);
-
         var apiReady = false;
-        for (var _a = 0; _a < 20 && !apiReady; _a++) {
+        for (var _a = 0; _a < 6 && !apiReady; _a++) {
             if (getApi()) { apiReady = true; break; }
-            await new Promise(function (resolve) { setTimeout(resolve, 500); });
+            await new Promise(function (resolve) { setTimeout(resolve, 250); });
         }
         if (!apiReady) {
-            var _nid = null;
-            // Try document.title
-            try { var m = (document.title || "").match(/\d{10,}/); _nid = m ? m[0] : null; } catch (e) {}
-            // Try URL hash/query
-            if (!_nid) {
-                try { var m = (window.location.href || "").match(/nid=(\d+)/); _nid = m ? m[1] : null; } catch (e) {}
-            }
-            if (!_nid) {
-                try { var m = (window.location.hash || "").match(/nid=(\d+)/); _nid = m ? m[1] : null; } catch (e) {}
-            }
-            // Try meta tags
-            if (!_nid) {
-                try {
-                    var metas = document.querySelectorAll('meta[name*="card"], meta[name*="note"], meta[property*="card"], meta[property*="note"]');
-                    for (var mi = 0; mi < metas.length; mi++) {
-                        var c = metas[mi].getAttribute('content') || '';
-                        var m = c.match(/\d{10,}/);
-                        if (m) { _nid = m[0]; break; }
-                    }
-                } catch (e) {}
-            }
-            // Try data attributes on body or root elements
-            if (!_nid) {
-                try {
-                    var els = document.querySelectorAll('[data-nid], [data-card-id], [data-card-nid], [data-note-id]');
-                    for (var ei = 0; ei < els.length; ei++) {
-                        var v = els[ei].getAttribute('data-nid') || els[ei].getAttribute('data-card-id') ||
-                            els[ei].getAttribute('data-card-nid') || els[ei].getAttribute('data-note-id');
-                        if (v && /^\d{10,}$/.test(v)) { _nid = v; break; }
-                    }
-                } catch (e) {}
-            }
-            // Try injected hidden card/note ID elements (Anki template variables)
-            if (!_nid) {
-                try {
-                    var cardEl = document.getElementById("ai-hints-card-id");
-                    if (cardEl) {
-                        var txt = (cardEl.textContent || cardEl.innerText || "").trim();
-                        if (/^\d{10,}$/.test(txt)) _nid = txt;
-                    }
-                } catch (e) {}
-            }
-            if (!_nid) {
-                try {
-                    var noteEl = document.getElementById("ai-hints-note-id");
-                    if (noteEl) {
-                        var txt = (noteEl.textContent || noteEl.innerText || "").trim();
-                        if (/^\d{10,}$/.test(txt)) _nid = txt;
-                    }
-                } catch (e) {}
-            }
-            // Try pycmd to get card id
-            if (!_nid && nativePycmd) {
-                try {
-                    var _pyResult = null;
-                    nativePycmd(JSON.stringify({ action: "ai_hints_get_card_id" }));
-                } catch (e) {}
-            }
-            if (_nid) {
-                CARD.nid = parseInt(_nid, 10);
-                CARD.ord = detectOrd();
-                CARD.isAnswer = await detectAnswer();
-                lastSignature = "";
-                await refreshState();
-                return;
-            }
-            var _d = document.getElementById("ai-hints-diag");
-            if (_d) _d.textContent = "NO AnkiDroidJS after retries; no nid in DOM";
-            showBanner("AI-Hints: cannot identify this card on the new study screen. Please review a card with the legacy study screen, or add a nid to the card template.");
+            showBanner(
+                "AI-Hints: AnkiDroid's 'New study screen' does not expose the JavaScript API yet. " +
+                "Disable 'New study screen' in AnkiDroid settings to use live AI-Hints controls."
+            );
             return;
         }
 
         var nid = null;
-        for (var _b = 0; _b < 20; _b++) {
+        for (var _b = 0; _b < 10; _b++) {
             nid = await apiCall("ankiGetCardNid");
             if (!(nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown")) break;
-            await new Promise(function (resolve) { setTimeout(resolve, 500); });
+            await new Promise(function (resolve) { setTimeout(resolve, 250); });
         }
         if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
             showBanner("AI-Hints: this AnkiDroid version did not expose the note id. Update AnkiDroid.");
@@ -982,13 +907,14 @@
     }
 
     window.aiHintsBoot = function () { if (!booted) boot(); };
-    // Poll for AnkiDroidJS to be defined, then boot.
+    // Poll briefly for AnkiDroidJS to be defined, then stop once booted.
     (function waitForApi() {
+        if (booted) return;
         if (typeof window.AnkiDroidJS !== "undefined") {
-            setTimeout(function () { if (!booted) boot(); }, 500);
+            setTimeout(function () { if (!booted) boot(); }, 200);
             return;
         }
-        setTimeout(waitForApi, 300);
+        setTimeout(waitForApi, 250);
     })();
     window.addEventListener("load", function () { if (!booted) boot(); });
 })();
