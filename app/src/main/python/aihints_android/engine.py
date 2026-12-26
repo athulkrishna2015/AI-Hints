@@ -79,6 +79,103 @@ class Engine:
         self._emit(nid, {"type": "toast", "message": message})
 
     # ----------------------------------------------------------------- state
+    @staticmethod
+    def _norm_text(value: str) -> str:
+        t = html.unescape(str(value or ""))
+        t = re.sub(r"<br\s*/?>", " ", t, flags=re.IGNORECASE)
+        t = re.sub(r"<[^>]+>", " ", t)
+        t = t.replace("\u00a0", " ")
+        return re.sub(r"\s+", " ", t).strip().lower()
+
+    @staticmethod
+    def _strip_cloze_placeholders(value: str) -> str:
+        return re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", value)).strip()
+
+    @staticmethod
+    def _anki_escape(value: str) -> str:
+        return str(value or "").replace("\\", "\\\\").replace('"', '\\"')
+
+    def resolve_card(
+        self, deck: str, note_type: str, text: str, ord_: int = 0
+    ) -> Dict[str, Any]:
+        """Resolve a card's nid via AnkiDroid's search when AnkiDroidJS is absent.
+
+        Strictly requires an exact unique match (never guesses among multiple
+        candidate notes).
+        """
+        dom_norm = self._norm_text(text)
+        if not dom_norm:
+            return {"ok": False, "error": "empty-card-text"}
+
+        parts: List[str] = []
+        if deck.strip():
+            parts.append(f'deck:"{self._anki_escape(deck.strip())}"')
+        if note_type.strip():
+            parts.append(f'note:"{self._anki_escape(note_type.strip())}"')
+
+        # Add up to 3 distinctive words from the visible text to narrow search.
+        words = re.findall(r"[A-Za-z0-9\u00c0-\u024f\u0d00-\u0d7f]{3,}", dom_norm)
+        seen_w = set()
+        tokens: List[str] = []
+        for w in sorted(words, key=len, reverse=True):
+            if w not in seen_w:
+                seen_w.add(w)
+                tokens.append(w)
+            if len(tokens) >= 3:
+                break
+        for tok in tokens:
+            parts.append(f'"{self._anki_escape(tok)}"')
+
+        query = " ".join(parts)
+        try:
+            raw = self.port.findCards(query, 50)
+            cards = json.loads(raw or "[]")
+        except Exception as exc:
+            return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+        if not isinstance(cards, list) or not cards:
+            return {"ok": False, "error": "not-found"}
+
+        parser = self._parser()
+        dom_no_cloze = self._strip_cloze_placeholders(dom_norm)
+        exact_matches: List[int] = []
+        contains_matches: List[int] = []
+        seen_nids = set()
+
+        for entry in cards:
+            try:
+                nid = int(entry.get("nid") or 0)
+            except Exception:
+                continue
+            if not nid or nid in seen_nids:
+                continue
+            seen_nids.add(nid)
+            note = self.read_note(nid)
+            if note is None:
+                continue
+            card = CardProxy(nid, ord_)
+            try:
+                front, _ = parser.get_note_content(note, card)
+            except Exception:
+                continue
+            front_norm = self._norm_text(front)
+            if not front_norm:
+                continue
+            front_no_cloze = self._strip_cloze_placeholders(front_norm)
+            if front_norm == dom_norm or (front_no_cloze and front_no_cloze == dom_no_cloze):
+                exact_matches.append(nid)
+            elif len(front_norm) >= 4 and (
+                front_norm in dom_norm or (len(front_no_cloze) >= 4 and front_no_cloze in dom_no_cloze)
+            ):
+                contains_matches.append(nid)
+
+        if len(exact_matches) == 1:
+            return {"ok": True, "nid": exact_matches[0], "ord": int(ord_)}
+        if not exact_matches and len(contains_matches) == 1:
+            return {"ok": True, "nid": contains_matches[0], "ord": int(ord_)}
+        if len(exact_matches) > 1 or len(contains_matches) > 1:
+            return {"ok": False, "error": "ambiguous"}
+        return {"ok": False, "error": "not-found"}
+
     def read_note(self, nid: int) -> Optional[NoteProxy]:
         raw = self.port.readNote(int(nid))
         return note_from_json(raw or "")

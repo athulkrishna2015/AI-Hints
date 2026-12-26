@@ -254,10 +254,30 @@
         return await response.json();
     }
 
-    function sendCommand(payload) {
+    function resetGeneratingUi(reason) {
+        isGenerating = false;
+        updateToolbar();
+        if (typeof window.aiHintsSetGenerating === "function") {
+            window.aiHintsSetGenerating(false, null, reason || null, CARD.id, false);
+        }
+    }
+
+    async function sendCommand(payload) {
         if (CARD.nid === null) {
-            showBanner("AI-Hints: cannot identify this card. Disable 'New study screen' in AnkiDroid settings and enable the JavaScript API.");
-            return Promise.resolve(null);
+            // Try resolving once on demand (e.g. if user tapped before boot finished)
+            var resolved = await resolveViaBridge();
+            if (resolved !== null) {
+                CARD.nid = resolved;
+                CARD.ord = detectOrd();
+                CARD.isAnswer = await detectAnswer();
+                lastSignature = "";
+                await refreshState();
+            }
+        }
+        if (CARD.nid === null) {
+            resetGeneratingUi("Cannot identify card");
+            showBanner("AI-Hints: cannot identify this card. Reinstall templates in AI-Hints app or disable 'New study screen' in AnkiDroid settings.");
+            return null;
         }
         return postJson("/cmd", {
             nid: CARD.nid,
@@ -842,32 +862,89 @@
         }
     }, true);
 
+    function extractCardFrontText() {
+        var root = document.getElementById("qa") || document.body;
+        if (!root) return "";
+        var clone = root.cloneNode(true);
+        var drop = clone.querySelectorAll(
+            ".ai-hints-container, .ai-hints-json, #ai-hints-bridge-banner, " +
+            "#ai-hints-meta, #ai-hints-action-panel, #ai-hints-fab, " +
+            "#ai-hints-model-sheet, script, style, button, ae-tldraw"
+        );
+        for (var i = 0; i < drop.length; i++) {
+            if (drop[i].parentNode) drop[i].parentNode.removeChild(drop[i]);
+        }
+        // If on the answer side, keep only content before <hr id="answer"> when present
+        var hr = clone.querySelector("hr#answer");
+        if (hr) {
+            var node = hr;
+            while (node) {
+                var next = node.nextSibling;
+                if (node.parentNode) node.parentNode.removeChild(node);
+                node = next;
+            }
+        }
+        return (clone.textContent || "").replace(/\s+/g, " ").trim();
+    }
+
+    async function resolveViaBridge() {
+        var meta = document.getElementById("ai-hints-meta");
+        var deck = meta ? (meta.getAttribute("data-deck") || "") : "";
+        var noteType = meta ? (meta.getAttribute("data-type") || "") : "";
+        var text = extractCardFrontText();
+        if (!text) return null;
+        try {
+            var res = await postJson("/resolve", {
+                deck: deck,
+                noteType: noteType,
+                text: text,
+                ord: detectOrd()
+            });
+            if (res && res.ok && res.nid) {
+                return parseInt(res.nid, 10);
+            }
+        } catch (e) { /* bridge unreachable or ambiguous */ }
+        return null;
+    }
+
+    function hideLiveOnlyButtons() {
+        var buttons = document.querySelectorAll(".ai-hints-container .ai-hints-btn");
+        for (var i = 0; i < buttons.length; i++) {
+            var text = (buttons[i].textContent || "").trim();
+            if (/^(generate|regenerate|clear|skip|unskip|refresh|cancel)$/i.test(text)) {
+                buttons[i].style.display = "none";
+            }
+        }
+    }
+
     // ------------------------------------------------------------------- boot
     async function boot() {
         if (booted) return;
         booted = true;
 
         var apiReady = false;
-        for (var _a = 0; _a < 6 && !apiReady; _a++) {
+        for (var _a = 0; _a < 4 && !apiReady; _a++) {
             if (getApi()) { apiReady = true; break; }
-            await new Promise(function (resolve) { setTimeout(resolve, 250); });
-        }
-        if (!apiReady) {
-            showBanner(
-                "AI-Hints: AnkiDroid's 'New study screen' does not expose the JavaScript API yet. " +
-                "Disable 'New study screen' in AnkiDroid settings to use live AI-Hints controls."
-            );
-            return;
+            await new Promise(function (resolve) { setTimeout(resolve, 200); });
         }
 
         var nid = null;
-        for (var _b = 0; _b < 10; _b++) {
-            nid = await apiCall("ankiGetCardNid");
-            if (!(nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown")) break;
-            await new Promise(function (resolve) { setTimeout(resolve, 250); });
+        if (apiReady) {
+            for (var _b = 0; _b < 10; _b++) {
+                nid = await apiCall("ankiGetCardNid");
+                if (!(nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown")) break;
+                await new Promise(function (resolve) { setTimeout(resolve, 250); });
+            }
         }
         if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
-            showBanner("AI-Hints: this AnkiDroid version did not expose the note id. Update AnkiDroid.");
+            nid = await resolveViaBridge();
+        }
+        if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
+            hideLiveOnlyButtons();
+            showBanner(
+                "AI-Hints: could not uniquely identify this card on the new study screen. " +
+                "Reinstall templates in the AI-Hints app or disable 'New study screen' in AnkiDroid settings."
+            );
             return;
         }
         CARD.nid = parseInt(nid, 10);
@@ -876,45 +953,74 @@
         lastSignature = "";
         await refreshState();
 
-        // Safety net for reviewers that reveal the answer without reloading.
+        // Safety net for reviewers that reveal the answer or advance cards without reloading.
         var lastDomAnswer = detectAnswerDom();
         var lastOrd = CARD.ord;
-        setInterval(function () {
-            if (!booted || CARD.nid === null) return;
-            // AnkiDroid can replace the card body in place without re-running
-            // this script; re-attach the floating panel if that happened.
-            if (toolbar && !document.documentElement.contains(toolbar)) {
-                toolbar = null;
-                panel = null;
-                toolbarButtons = {};
-                panelOpen = false;
-                ensureToolbar();
-                updateToolbar();
+        var lastFrontText = extractCardFrontText();
+        var pollBusy = false;
+        setInterval(async function () {
+            if (!booted || CARD.nid === null || pollBusy) return;
+            pollBusy = true;
+            try {
+                var nextNid = null;
+                if (apiReady) {
+                    var liveNid = await apiCall("ankiGetCardNid");
+                    if (!(liveNid === null || liveNid === undefined || String(liveNid) === "-1" || String(liveNid) === "unknown")) {
+                        nextNid = parseInt(liveNid, 10);
+                    }
+                } else {
+                    var currentText = extractCardFrontText();
+                    if (currentText && currentText !== lastFrontText) {
+                        lastFrontText = currentText;
+                        nextNid = await resolveViaBridge();
+                    }
+                }
+                if (nextNid && nextNid !== CARD.nid) {
+                    CARD.nid = nextNid;
+                    if (events) {
+                        try { events.close(); } catch (e) {}
+                        events = null;
+                    }
+                    lastSignature = "";
+                    await refreshState();
+                    lastDomAnswer = detectAnswerDom();
+                    lastOrd = CARD.ord;
+                    return;
+                }
+                // AnkiDroid can replace the card body in place without re-running
+                // this script; re-attach the floating panel if that happened.
+                if (toolbar && !document.documentElement.contains(toolbar)) {
+                    toolbar = null;
+                    panel = null;
+                    toolbarButtons = {};
+                    panelOpen = false;
+                    ensureToolbar();
+                    updateToolbar();
+                    injectInlineButtons();
+                    lastSignature = "";
+                    refreshState();
+                }
                 injectInlineButtons();
-                lastSignature = "";
-                refreshState();
-            }
-            injectInlineButtons();
-            var answer = detectAnswerDom();
-            var ord = detectOrd();
-            if (answer !== lastDomAnswer || ord !== lastOrd) {
-                lastDomAnswer = answer;
-                lastOrd = ord;
-                lastSignature = "";
-                refreshState();
+                var answer = detectAnswerDom();
+                var ord = detectOrd();
+                if (answer !== lastDomAnswer || ord !== lastOrd) {
+                    lastDomAnswer = answer;
+                    lastOrd = ord;
+                    lastSignature = "";
+                    refreshState();
+                }
+            } finally {
+                pollBusy = false;
             }
         }, 700);
     }
 
     window.aiHintsBoot = function () { if (!booted) boot(); };
-    // Poll briefly for AnkiDroidJS to be defined, then stop once booted.
-    (function waitForApi() {
-        if (booted) return;
-        if (typeof window.AnkiDroidJS !== "undefined") {
-            setTimeout(function () { if (!booted) boot(); }, 200);
-            return;
-        }
-        setTimeout(waitForApi, 250);
-    })();
-    window.addEventListener("load", function () { if (!booted) boot(); });
+    // AnkiDroid injects card HTML into #qa after window.load has already fired,
+    // so boot immediately when the document is already ready.
+    if (document.readyState === "complete" || document.readyState === "interactive") {
+        setTimeout(function () { if (!booted) boot(); }, 0);
+    } else {
+        window.addEventListener("load", function () { if (!booted) boot(); });
+    }
 })();

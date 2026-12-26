@@ -46,10 +46,10 @@ class BridgeServer(
                 path == "/health" && session.method == Method.GET -> health(session, origin)
                 path == "/bridge.js" && session.method == Method.GET -> asset(session, origin, "ai_hints_bridge.js")
                 path == "/template.js" && session.method == Method.GET -> asset(session, origin, "_ai_hints_template.js")
+                path == "/resolve" && session.method == Method.POST -> resolve(session, origin)
                 path == "/state" && session.method == Method.POST -> state(session, origin)
                 path == "/cmd" && session.method == Method.POST -> command(session, origin)
                 path == "/install-templates" && session.method == Method.POST -> installTemplates(session, origin)
-                path == "/import-config" && session.method == Method.POST -> importConfig(session, origin)
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
@@ -86,9 +86,13 @@ class BridgeServer(
         return text(session, Response.Status.OK, result, origin)
     }
 
-    private fun importConfig(session: IHTTPSession, origin: String?): Response {
-        val configText = body(session)
-        val result = py.call("import_config", configText)
+    private fun resolve(session: IHTTPSession, origin: String?): Response {
+        val payload = JSONObject(body(session))
+        val deck = payload.optString("deck", "")
+        val noteType = payload.optString("noteType", "")
+        val text = payload.optString("text", "")
+        val ord = payload.optInt("ord", 0)
+        val result = py.call("resolve_card", deck, noteType, text, ord)
         return text(session, Response.Status.OK, result, origin)
     }
 

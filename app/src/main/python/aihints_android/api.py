@@ -167,6 +167,18 @@ def export_config() -> str:
 
 
 # ---------------------------------------------------------------------- cards
+def resolve_card(deck: str, note_type: str, text: str, ord_: int = 0) -> str:
+    try:
+        return _json(
+            _require().resolve_card(
+                str(deck or ""), str(note_type or ""), str(text or ""), int(ord_)
+            )
+        )
+    except Exception as exc:
+        logger.error(f"AI-Hints: resolve_card failed: {exc}")
+        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
+
+
 def state(nid: int, ord_: int, is_answer: bool) -> str:
     try:
         return _json(_require().state(int(nid), int(ord_), bool(is_answer)))

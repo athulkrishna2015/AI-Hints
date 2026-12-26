@@ -46,6 +46,15 @@ def build_block(
         is_cloze=is_cloze,
         is_front=is_front,
     )
+    # Inject valid Anki built-in special fields ({{Deck}}, {{Type}}, {{Card}})
+    # so the bridge can resolve the exact note via the ContentProvider when
+    # AnkiDroidJS is unavailable (e.g. AnkiDroid 2.26's new study screen).
+    block = block.replace(
+        "<!-- AI-HINTS-BEGIN -->",
+        "<!-- AI-HINTS-BEGIN -->\n"
+        '<div style="display:none;" id="ai-hints-meta" '
+        'data-deck="{{Deck}}" data-type="{{Type}}" data-card="{{Card}}"></div>',
+    )
     # Both scripts come from the companion's local bridge, so no media sync is
     # needed and the renderer always matches the bundled add-on core. Order
     # matters: bridge.js installs window.aiHintsUiConfig (which flips
