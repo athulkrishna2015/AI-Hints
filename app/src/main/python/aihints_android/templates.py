@@ -51,8 +51,8 @@ def build_block(
     block = block.replace(
         "<!-- AI-HINTS-BEGIN -->",
         "<!-- AI-HINTS-BEGIN -->\n"
-        '<div style="display:none;" id="ai-hints-card-id">{{Card}}</div>\n'
-        '<div style="display:none;" id="ai-hints-note-id">{{Note}}</div>',
+        '<div style="display:none;" id="ai-hints-card-id">{{cid}}</div>\n'
+        '<div style="display:none;" id="ai-hints-note-id">{{nid}}</div>',
     )
     # Both scripts come from the companion's local bridge, so no media sync is
     # needed and the renderer always matches the bundled add-on core. Order
