@@ -137,6 +137,13 @@ class UndoStack:
                 return None
             return stack[-1]
 
+    def peek_redo(self, nid: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            stack = self._redo.get(int(nid)) or []
+            if not stack:
+                return None
+            return stack[-1]
+
     def commit_undo(self, nid: int, current: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         with self._lock:
             stack = self._undo.get(int(nid)) or []
