@@ -320,18 +320,6 @@ def template_status(port: int) -> str:
     except Exception as exc:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
-def debug_list_notes(query: str = "", limit: int = 20) -> str:
-    try:
-        engine = _require()
-        raw = engine.port.findCards(query or "", int(limit))
-        cards = json.loads(raw or "[]")
-        return _json({"ok": True, "count": len(cards), "cards": cards})
-    except Exception as exc:
-        logger.error(f"AI-Hints: debug_list_notes failed: {exc}")
-        logger.debug(traceback.format_exc())
-        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
-
-
 # ---------------------------------------------------------------- model tests
 def test_provider(provider: str, model: str = "") -> str:
     try:
