@@ -102,9 +102,12 @@ class NoteProxy:
 
 
 class CardProxy:
-    def __init__(self, nid: int, ord_: int):
+    def __init__(self, nid: int, ord_: int, cid: Optional[int] = None):
         self.nid = int(nid)
-        self.id = int(nid)
+        # Never substitute nid for Anki's card id: CardParser matches
+        # data-ai-hints-card-id before card-ord, so stamping nid breaks
+        # desktop <-> companion block matching. Leave empty unless cid is known.
+        self.id = int(cid) if cid is not None else ""
         self.ord = int(ord_)
 
     def note(self) -> "NoteProxy":  # pragma: no cover - defensive compatibility

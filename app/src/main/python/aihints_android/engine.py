@@ -9,6 +9,7 @@ from Anki/Qt: note access, persistence, UI state and event delivery.
 from __future__ import annotations
 
 import copy
+import html
 import json
 import re
 import threading
@@ -46,7 +47,6 @@ class Engine:
         self._generating: Dict[int, threading.Event] = {}
         self._choices_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._review_token = str(int(time.time() * 1000))
-        self._last_error: Optional[str] = None
 
     # ------------------------------------------------------------------ util
     def config(self) -> Dict[str, Any]:
@@ -106,13 +106,6 @@ class Engine:
         except Exception as exc:
             logger.debug(f"AI-Hints: payload parse failed: {exc}")
             return None
-        if not isinstance(parsed, dict):
-            try:
-                extracted = parser._extract_data_from_html_block(block)
-            except Exception:
-                extracted = None
-            return extracted if isinstance(extracted, dict) and extracted else None
-
         key = f"c{card.ord + 1}"
         if parser._is_keyed_payload(parsed):
             if key not in parsed:
@@ -163,8 +156,19 @@ class Engine:
         return bool(data and data.get("_skipped"))
 
     # -------------------------------------------------------------- ui config
+    def invalidate_choices_cache(self) -> None:
+        with self._lock:
+            self._choices_cache.clear()
+
     def _model_choices(self, config: Dict[str, Any]) -> List[Dict[str, Any]]:
         import hashlib
+
+        try:
+            from ai_hints_core.ai_client import FAILED_COMBOS_CACHE
+
+            runtime_bl = sorted(str(k) for k in FAILED_COMBOS_CACHE.keys())
+        except Exception:
+            runtime_bl = []
 
         raw_fp = json.dumps(
             [
@@ -176,6 +180,7 @@ class Engine:
                 config.get("custom_providers"),
                 config.get("models"),
                 config.get("model_blacklist_data"),
+                runtime_bl,
                 config.get("global_model_priority"),
                 config.get("use_global_model_priority"),
                 config.get("disabled_global_model_priority"),
@@ -496,14 +501,17 @@ class Engine:
                     "The AI returned no usable hints. Check the provider settings."
                 )
 
-            # Phase 3 (locked): re-read the fresh note so edits made during
-            # the network call are not clobbered (desktop does the same).
+            # Phase 3 (locked): re-read the fresh note and current config so
+            # edits or settings changes made during the network call are not
+            # clobbered (desktop does the same).
             with lock:
                 fresh = self.read_note(nid)
                 if fresh is None:
                     raise RuntimeError("Note not found (was it deleted?)")
                 if cancel.is_set() or vendor_state.GLOBAL_STOP:
                     raise GenerationCancelled()
+                config = self.config()
+                parser = self._parser()
                 snapshot = fresh.snapshot()
                 toggles = {
                     "show_hints_button": config.get("show_hints_button", True),
@@ -559,7 +567,6 @@ class Engine:
             return {"ok": False, "error": "cancelled"}
         except Exception as exc:
             message = str(exc) or exc.__class__.__name__
-            self._last_error = message
             logger.error(f"AI-Hints: generation failed for note {nid}: {message}")
             logger.debug(traceback.format_exc())
             self._emit(
@@ -576,7 +583,8 @@ class Engine:
             return {"ok": False, "error": message}
         finally:
             with self._lock:
-                self._generating.pop(nid, None)
+                if self._generating.get(nid) is cancel:
+                    self._generating.pop(nid, None)
 
     def cancel(self, nid: Optional[int] = None) -> Dict[str, Any]:
         # Desktop parity: the vendor client polls the process-global
@@ -586,8 +594,9 @@ class Engine:
         with self._lock:
             if nid is None:
                 events = list(self._generating.values())
+                self._generating.clear()
             else:
-                event = self._generating.get(int(nid))
+                event = self._generating.pop(int(nid), None)
                 events = [event] if event else []
         for event in events:
             event.set()
@@ -756,6 +765,21 @@ class Engine:
             self._write_note(note, snapshot, "tag-hinted")
             return {"ok": True, "changed": True}
 
+    @staticmethod
+    def _option_is_correct(option: Any, correct_answer: Any) -> bool:
+        if not correct_answer:
+            return False
+
+        def _norm(val: Any) -> str:
+            t = html.unescape(str(val or ""))
+            t = re.sub(r"<br\s*/?>", " ", t, flags=re.IGNORECASE)
+            t = re.sub(r"<[^>]+>", " ", t)
+            t = t.replace("\u00a0", " ")
+            return re.sub(r"\s+", " ", t).strip().lower()
+
+        normalized = _norm(option)
+        return bool(normalized) and normalized == _norm(correct_answer)
+
     def edit_item(
         self, nid: int, ord_: int, item_type: str, index: int, value: str
     ) -> Dict[str, Any]:
@@ -772,9 +796,16 @@ class Engine:
                     return False
                 items.append(text)
             elif text:
+                old_val = items[index]
                 items[index] = text
+                if key == "options" and self._option_is_correct(
+                    old_val, data.get("correct_answer")
+                ):
+                    data["correct_answer"] = text
             else:
                 items.pop(index)
+                if key == "options" and not items and "correct_answer" in data:
+                    del data["correct_answer"]
             data[key] = items
             data.pop("_skipped", None)
             toggles = {
@@ -803,15 +834,17 @@ class Engine:
             note = self.read_note(nid)
             if note is None:
                 return {"ok": False, "error": "note-not-found"}
-            entry = self.undo.pop(nid)  # peek; commit only after the write lands
+            entry = self.undo.peek_undo(nid)
             if entry is None:
                 return {"ok": False, "error": "nothing-to-undo"}
             current_before = note.current()
             note.restore(entry["snapshot"])
             try:
-                self._write_note(note, None, "")
+                changed = self._write_note(note, None, "")
             except Exception as exc:
                 return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+            if not changed:
+                return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_undo(nid, current_before)
             parser = self._parser()
             data = self.payload_for_card(parser, note, CardProxy(nid, ord_))
@@ -833,9 +866,11 @@ class Engine:
             current_before = note.current()
             note.restore(entry["snapshot"])
             try:
-                self._write_note(note, None, "")
+                changed = self._write_note(note, None, "")
             except Exception as exc:
                 return {"ok": False, "error": str(exc) or exc.__class__.__name__}
+            if not changed:
+                return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_redo(nid, current_before)
             parser = self._parser()
             data = self.payload_for_card(parser, note, CardProxy(nid, ord_))

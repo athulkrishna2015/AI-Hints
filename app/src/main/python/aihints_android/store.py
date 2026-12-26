@@ -130,12 +130,14 @@ class UndoStack:
                 del stack[0]
             self._redo[int(nid)] = []
 
-    def pop(self, nid: int) -> Optional[Dict[str, Any]]:
+    def peek_undo(self, nid: int) -> Optional[Dict[str, Any]]:
         with self._lock:
             stack = self._undo.get(int(nid)) or []
             if not stack:
                 return None
             return stack[-1]
+
+    pop = peek_undo
 
     def peek_redo(self, nid: int) -> Optional[Dict[str, Any]]:
         with self._lock:

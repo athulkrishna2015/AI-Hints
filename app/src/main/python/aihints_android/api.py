@@ -95,7 +95,7 @@ def set_config(config_json: str) -> str:
             raise ValueError("config must be a JSON object")
         saved = _store.replace(incoming)
         if _engine is not None:
-            _engine._choices_cache.clear()
+            _engine.invalidate_choices_cache()
         return _json({"ok": True, "config": saved})
     except Exception as exc:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
@@ -108,7 +108,7 @@ def patch_config(patch_json: str) -> str:
             raise ValueError("patch must be a JSON object")
         saved = _store.update(patch)
         if _engine is not None:
-            _engine._choices_cache.clear()
+            _engine.invalidate_choices_cache()
         return _json({"ok": True, "config": saved})
     except Exception as exc:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
@@ -117,7 +117,7 @@ def patch_config(patch_json: str) -> str:
 def reset_config() -> str:
     saved = _store.reset()
     if _engine is not None:
-        _engine._choices_cache.clear()
+        _engine.invalidate_choices_cache()
     return _json({"ok": True, "config": saved})
 
 
@@ -142,7 +142,7 @@ def import_config(text: str) -> str:
     before = _store.get()
     saved = _store.replace(incoming)
     if _engine is not None:
-        _engine._choices_cache.clear()
+        _engine.invalidate_choices_cache()
 
     changed = sorted(
         key for key in set(before) | set(saved) if before.get(key) != saved.get(key)

@@ -8,7 +8,6 @@ loads the bridge from this app before the upstream renderer runs.
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any, Dict, List, Optional
 
@@ -19,24 +18,8 @@ MEDIA_SCRIPT = "<script src='_ai_hints_template.js'></script>"
 
 
 def _config_js(config: Dict[str, Any]) -> str:
-    """Mirror mobile_sync.auto_update_mobile_setup's inline config exactly."""
-
-    def flag(key: str, default: bool) -> str:
-        return "true" if config.get(key, default) else "false"
-
-    shortcuts = json.dumps(config.get("shortcuts", {}) or {})
-    return (
-        "window.aiHintsMobileConfig = { "
-        f"useEmojis: {flag('mobile_use_emojis', False)}, "
-        f"showExtraButtons: {flag('mobile_show_extra_buttons', False)}, "
-        f"autoShowHints: {flag('auto_show_hints', True)}, "
-        f"autoShowOptions: {flag('auto_show_options', True)}, "
-        f"autoShowHintsAnswer: {flag('auto_show_hints_answer', True)}, "
-        f"autoShowOptionsAnswer: {flag('auto_show_options_answer', True)}, "
-        f"optionsBeforeHints: {flag('options_before_hints', True)}, "
-        f"shortcuts: {shortcuts} "
-        "};"
-    )
+    """Delegate inline mobile config generation to vendor mobile_sync."""
+    return mobile_sync.build_mobile_config_js(config)
 
 
 def bridge_tag(port: int) -> str:

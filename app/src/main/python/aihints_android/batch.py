@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from ai_hints_core.logger import logger
+from ai_hints_core.logger import logger, state as vendor_state
 
 
 class BatchRunner:
@@ -70,6 +70,9 @@ class BatchRunner:
                 return {"ok": False, "error": "already-running"}
             self._pause.clear()
             self._cancel.clear()
+            # Mirror desktop batch_manager: clear any prior emergency stop
+            # when explicitly starting a new batch run.
+            vendor_state.GLOBAL_STOP = False
             self._state = {
                 "running": True,
                 "paused": False,
@@ -168,6 +171,7 @@ class BatchRunner:
                 override_model=model or None,
                 is_pregen=False,
                 is_manual=False,
+                is_batch=True,
             )
             with self._lock:
                 self._state["done"] += 1
