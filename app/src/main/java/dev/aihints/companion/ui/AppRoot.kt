@@ -346,12 +346,25 @@ private fun StatusScreen(
         }
 
         if (state.templates.isNotEmpty()) {
-            items(state.templates, key = { it.id }) { model ->
-                TemplateRow(
-                    model = model,
-                    onInstallModel = { onInstallModel(model.id) },
-                    onRemoveModel = { onRemoveModel(model.id) },
+            item {
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                ExpandableHeader(
+                    title = "Note types",
+                    subtitle = "$total installed/missing templates",
+                    expanded = expanded,
+                    onToggle = { expanded = !expanded },
                 )
+                if (expanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.templates.forEach { model ->
+                            TemplateRow(
+                                model = model,
+                                onInstallModel = { onInstallModel(model.id) },
+                                onRemoveModel = { onRemoveModel(model.id) },
+                            )
+                        }
+                    }
+                }
             }
         }
 
