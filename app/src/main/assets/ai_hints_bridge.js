@@ -864,9 +864,62 @@
         }
         if (!apiReady) {
             var _nid = null;
-            try { _nid = (document.title || "").match(/\d{10,}/); _nid = _nid ? _nid[0] : null; } catch (e) {}
+            // Try document.title
+            try { var m = (document.title || "").match(/\d{10,}/); _nid = m ? m[0] : null; } catch (e) {}
+            // Try URL hash/query
             if (!_nid) {
-                try { _nid = (window.location.href || "").match(/nid=(\d+)/); _nid = _nid ? _nid[1] : null; } catch (e) {}
+                try { var m = (window.location.href || "").match(/nid=(\d+)/); _nid = m ? m[1] : null; } catch (e) {}
+            }
+            if (!_nid) {
+                try { var m = (window.location.hash || "").match(/nid=(\d+)/); _nid = m ? m[1] : null; } catch (e) {}
+            }
+            // Try meta tags
+            if (!_nid) {
+                try {
+                    var metas = document.querySelectorAll('meta[name*="card"], meta[name*="note"], meta[property*="card"], meta[property*="note"]');
+                    for (var mi = 0; mi < metas.length; mi++) {
+                        var c = metas[mi].getAttribute('content') || '';
+                        var m = c.match(/\d{10,}/);
+                        if (m) { _nid = m[0]; break; }
+                    }
+                } catch (e) {}
+            }
+            // Try data attributes on body or root elements
+            if (!_nid) {
+                try {
+                    var els = document.querySelectorAll('[data-nid], [data-card-id], [data-card-nid], [data-note-id]');
+                    for (var ei = 0; ei < els.length; ei++) {
+                        var v = els[ei].getAttribute('data-nid') || els[ei].getAttribute('data-card-id') ||
+                            els[ei].getAttribute('data-card-nid') || els[ei].getAttribute('data-note-id');
+                        if (v && /^\d{10,}$/.test(v)) { _nid = v; break; }
+                    }
+                } catch (e) {}
+            }
+            // Try injected hidden card/note ID elements (Anki template variables)
+            if (!_nid) {
+                try {
+                    var cardEl = document.getElementById("ai-hints-card-id");
+                    if (cardEl) {
+                        var txt = (cardEl.textContent || cardEl.innerText || "").trim();
+                        if (/^\\d{10,}$/.test(txt)) _nid = txt;
+                    }
+                } catch (e) {}
+            }
+            if (!_nid) {
+                try {
+                    var noteEl = document.getElementById("ai-hints-note-id");
+                    if (noteEl) {
+                        var txt = (noteEl.textContent || noteEl.innerText || "").trim();
+                        if (/^\\d{10,}$/.test(txt)) _nid = txt;
+                    }
+                } catch (e) {}
+            }
+            // Try pycmd to get card id
+            if (!_nid && nativePycmd) {
+                try {
+                    var _pyResult = null;
+                    nativePycmd(JSON.stringify({ action: "ai_hints_get_card_id" }));
+                } catch (e) {}
             }
             if (_nid) {
                 CARD.nid = parseInt(_nid, 10);
@@ -877,8 +930,8 @@
                 return;
             }
             var _d = document.getElementById("ai-hints-diag");
-            if (_d) _d.textContent = "NO AnkiDroidJS after retries";
-            showBanner("AI-Hints: disable New study screen in AnkiDroid settings and enable the JavaScript API.");
+            if (_d) _d.textContent = "NO AnkiDroidJS after retries; no nid in DOM";
+            showBanner("AI-Hints: cannot identify this card on the new study screen. Please review a card with the legacy study screen, or add a nid to the card template.");
             return;
         }
 
