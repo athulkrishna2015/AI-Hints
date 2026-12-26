@@ -150,6 +150,7 @@ fun AppRoot(
             0 -> StatusScreen(
                 state = state,
                 modifier = Modifier.padding(padding),
+                onRefresh = { vm.refresh() },
                 onStartBridge = { vm.startBridge() },
                 onStopBridge = { vm.stopBridge() },
                 onRestartBridge = { vm.restartBridge() },
@@ -199,10 +200,12 @@ fun AppRoot(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StatusScreen(
     state: UiState,
     modifier: Modifier,
+    onRefresh: () -> Unit,
     onStartBridge: () -> Unit,
     onStopBridge: () -> Unit,
     onRestartBridge: () -> Unit,
@@ -228,7 +231,7 @@ private fun StatusScreen(
 
     PullToRefreshBox(
         isRefreshing = state.loading,
-        onRefresh = { vm.refresh() },
+        onRefresh = onRefresh,
         modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
