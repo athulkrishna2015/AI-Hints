@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.0.3 (2026-12-27) — versionCode 5
+
+### Fixed
+- Companion-installed mobile templates now fall back to the synced renderer when the Companion bridge is stopped, keeping the standalone hint, options, and JSON controls available.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.0.3.apk` from the [AI-Hints v11.0.2 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.2). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.0.2 (2026-12-27) — versionCode 4
 
 ### Fixed

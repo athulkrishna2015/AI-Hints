@@ -19,18 +19,21 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 - Always end released sections with the Anki restart reminder.
 -->
 
-## 11.0.1 (2026-12-27)
+## 11.0.2 (2026-12-27)
 
 ### Fixed
 - **Mobile controls without the Companion bridge:** AnkiDroid and AnkiWeb keep the default hint, options, and JSON controls visible even when the local bridge is unavailable. Compact emoji labels are used on mobile; the Anki desktop add-on controls are unchanged.
-- **Android Companion v1.0.2:** Includes the same renderer fix for AnkiDroid users and installs as an in-place update.
+- **Fresh mobile template installation:** Companion-installed templates now load the synced renderer when the Companion is stopped, and desktop installation syncs renderer updates even when template HTML is unchanged.
+- **Android Companion v1.0.3:** Includes the offline renderer fallback and installs as an in-place update.
 
 ### Upgrade & Install
 - **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
 - **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
-- **AnkiDroid Companion:** Download `AI-Hints-Companion-v1.0.2.apk` from this same release. It is signed with the existing Companion key and updates earlier Companion versions in place.
+- **AnkiDroid Companion:** Download `AI-Hints-Companion-v1.0.3.apk` from this same release. It is signed with the existing Companion key and updates earlier Companion versions in place.
 
-**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v11.0.0...v11.0.1
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v11.0.1...v11.0.2
+
+## 11.0.1 (2026-12-27)
 
 ## 11.0.0 (2026-12-27)
 

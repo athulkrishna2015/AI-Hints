@@ -28,6 +28,10 @@ Every build goes through GitHub Actions:
 - Never dispatch the `Release` workflow, create or publish a GitHub release,
   upload to AnkiWeb, or attach release assets unless the user separately gives
   explicit release permission for that version.
+- Explicit release permission also authorizes the release-version and
+  changelog edits required by the repository release workflow, plus its
+  required version-tag commit/push. Do not change application behavior in
+  that release-preparation commit.
 - Keep the APK as a CI artifact for testing until that explicit permission is
   given. Do not treat a successful Build Companion APK workflow as a release.
 
