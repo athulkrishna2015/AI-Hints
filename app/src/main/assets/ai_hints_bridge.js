@@ -314,10 +314,6 @@
         }
         ensureToolbar();
         updateToolbar();
-        try {
-            injectInlineButtons();
-        } catch (e) {
-        }
         hideBanner();
     }
 
@@ -405,13 +401,11 @@
                     window.aiHintsUpdateData(event.data, !!event.isManual);
                 }
                 setTimeout(updateToolbar, 0);
-                setTimeout(injectInlineButtons, 0);
                 break;
             case "clear":
                 refreshHintsState(null);
                 if (typeof window.aiHintsClearData === "function") window.aiHintsClearData();
                 setTimeout(updateToolbar, 0);
-                setTimeout(injectInlineButtons, 0);
                 break;
             case "cancelled":
                 isGenerating = false;
@@ -509,22 +503,11 @@
                 sendCommand({ action: "clear" });
             });
         });
-        toolbarButtons.undo = panelButton("\u21b6 Undo", "Undo the last AI-Hints change", function () {
-            sendCommand({ action: "undo" });
-        });
-        toolbarButtons.redo = panelButton("\u21b7 Redo", "Redo the last AI-Hints change", function () {
-            sendCommand({ action: "redo" });
-        });
-        toolbarButtons.app = panelButton("App\u2026", "Open the AI-Hints companion app", function () {
-            sendCommand({ action: "open_app", tab: "settings" });
-        });
-
         [
             toolbarButtons.generate, toolbarButtons.model,
             toolbarButtons.hints, toolbarButtons.options,
             toolbarButtons.refresh, toolbarButtons.skip,
-            toolbarButtons.clear, toolbarButtons.undo,
-            toolbarButtons.redo, toolbarButtons.app
+            toolbarButtons.clear
         ].forEach(function (button) { panel.appendChild(button); });
 
         toolbar = document.createElement("button");
@@ -768,42 +751,10 @@
         (document.body || document.documentElement).appendChild(overlay);
     }
 
-    // ------------------------------------------------------- inline extra buttons
-    // The renderer rebuilds its button row on every card; re-inject the desktop
-    // parity controls (model picker, undo/redo, app shortcut) after each render
-    // so they survive AnkiDroid's card reloads even if the floating FAB does not.
-    function injectInlineButtons() {
-        var boxes = document.querySelectorAll(".ai-hints-container .ai-hints-btn-box");
-        if (!boxes.length) return;
-        var box = boxes[boxes.length - 1];
-        if (box.querySelector(".ai-hints-inline-extra")) return;
-
-        function add(label, title, handler) {
-            var button = document.createElement("button");
-            button.type = "button";
-            button.className = "ai-hints-btn ai-hints-inline-extra";
-            button.textContent = label;
-            button.title = title;
-            button.setAttribute("aria-label", title);
-            button.addEventListener("click", function (event) {
-                event.preventDefault();
-                event.stopPropagation();
-                handler();
-            });
-            box.appendChild(button);
-        }
-
-        add("Model\u2026", "Choose a provider and model for this generation", openModelSheet);
-        add("\u21b6 Undo", "Undo the last AI-Hints change", function () {
-            sendCommand({ action: "undo" });
-        });
-        add("\u21b7 Redo", "Redo the last AI-Hints change", function () {
-            sendCommand({ action: "redo" });
-        });
-        add("App\u2026", "Open the AI-Hints companion app", function () {
-            sendCommand({ action: "open_app", tab: "settings" });
-        });
-    }
+    // ------------------------------------------------------- inline buttons
+    // The inline button row is exactly the vendor renderer's (desktop add-on)
+    // buttons. Companion-only controls (model picker) live in the floating
+    // panel behind the FAB, not in the inline row.
 
     // The renderer's inline edit / add / model picker are desktop mouse gestures
     // (Ctrl+click, Alt+click). On touch, a long press synthesizes them.
@@ -996,11 +947,9 @@
                     panelOpen = false;
                     ensureToolbar();
                     updateToolbar();
-                    injectInlineButtons();
                     lastSignature = "";
                     refreshState();
                 }
-                injectInlineButtons();
                 var answer = detectAnswerDom();
                 var ord = detectOrd();
                 if (answer !== lastDomAnswer || ord !== lastOrd) {
