@@ -2,7 +2,7 @@
 
 Welcome to the complete documentation for the **AI-Hints** Anki add-on.
 
-For Android review in AnkiDroid, see the separately installed [AI-Hints Companion app](../companion/README.md) (**v1.0.0**). The desktop add-on and Companion share the same core and reviewer renderer; see [Mobile Support](mobile-setup.md) for the distinction between template-based mobile display and the Companion app.
+For Android review in AnkiDroid, see the separately installed [AI-Hints Companion app](../companion/README.md) (**v1.0.1**). The desktop add-on and Companion share the same core and reviewer renderer; see [Mobile Support](mobile-setup.md) for the distinction between template-based mobile display and the Companion app.
 
 AI-Hints uses Artificial Intelligence to generate helpful hints and multiple-choice options for your flashcards during review, simulating real exam conditions by including the correct answer alongside plausible distractors.
 
@@ -28,7 +28,7 @@ AI-Hints uses Artificial Intelligence to generate helpful hints and multiple-cho
 - **GitHub**: https://github.com/athulkrishna2015/AI-Hints
 - **Report an Issue**: https://github.com/athulkrishna2015/AI-Hints/issues
 - **Releases**: https://github.com/athulkrishna2015/AI-Hints/releases
-- **Android Companion v1.0.0 APK**: https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0
+- **Android Companion v1.0.1 APK**: https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0
 - **Changelog**: https://github.com/athulkrishna2015/AI-Hints/blob/master/changelog.md
 - **Configuration Reference**: https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/config-reference.md
 - **Data & Storage Format**: https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/data-format.md

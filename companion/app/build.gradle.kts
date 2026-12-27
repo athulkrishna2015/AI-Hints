@@ -69,8 +69,8 @@ android {
         applicationId = "dev.aihints.companion"
         minSdk = 24
         targetSdk = 34
-        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 2
-        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.0.0"
+        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 3
+        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.0.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -92,7 +92,7 @@ android {
     buildTypes {
         debug {
             // Keep CI debug artifacts update-compatible across workflow runs.
-            if (signingConfigs.findByName("ci") != null) {
+            if (providers.gradleProperty("companionVersionName").isPresent && signingConfigs.findByName("ci") != null) {
                 signingConfig = signingConfigs.getByName("ci")
             }
         }

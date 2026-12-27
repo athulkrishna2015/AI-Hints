@@ -2,7 +2,7 @@
 
 ## Versioned releases
 
-The production Companion release is v1.0.0 (`versionCode` 2). Versioned APKs
+The production Companion release is v1.0.1 (`versionCode` 3). Versioned APKs
 are signed by the persistent CI key and published as `companion-v<version>`
 GitHub releases on the canonical [AI-Hints repository](https://github.com/athulkrishna2015/AI-Hints/releases).
 Each release carries `AI-Hints-Companion-v<version>.apk` and `SHA256SUMS`.
@@ -18,9 +18,9 @@ draft release** enabled and `release_version` and `release_version_code` set to
 the values committed in the app.
 CI validates the version, builds/signs the APK, and creates a **draft** release
 with the APK and checksum. Review and publish that draft as the approval step.
-If preparing from a tagged release, dispatch with
-`release_tag=companion-vX.Y.Z` to rebuild and attach to an existing draft;
-never overwrite or delete a published release.
+When an AI-Hints add-on release is published, the release workflow also builds
+the configured Companion version from that same commit and attaches its signed
+APK beside the `.ankiaddon`. Never overwrite or delete a published release.
 
 ## Toolchain
 

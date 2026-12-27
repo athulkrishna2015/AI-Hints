@@ -1,7 +1,7 @@
 # Setup
 
-**Current version:** AI-Hints Companion v1.0.0. Get the signed APK from the
-[versioned release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+**Current version:** AI-Hints Companion v1.0.1. Get the signed APK from the
+[AI-Hints v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0).
 The Android app source and development instructions are in this repository's
 [`companion/`](../) directory.
 For the desktop add-on and its template-based mobile setup, see the [AI-Hints

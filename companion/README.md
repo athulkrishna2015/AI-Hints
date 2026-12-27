@@ -1,11 +1,10 @@
 # AI-Hints Companion
 
-**Current release: v1.0.0**
+**Current release: v1.0.1**
 
-Download the signed **AI-Hints-Companion-v1.0.0.apk** from the
-[AI-Hints v1.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
-The same APK will also be attached to the next published AI-Hints add-on
-release so the two products can be downloaded together.
+Download the signed **AI-Hints-Companion-v1.0.1.apk** from the
+[AI-Hints v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0).
+The Companion APK and desktop add-on are released together there.
 
 The Companion complements rather than replaces the [AI-Hints desktop add-on](../README.md).
 Both use the shared `addon/` core and reviewer renderer. For template-based
@@ -89,8 +88,8 @@ specific setup and operational docs are linked above.
 
 ## Release and versioning
 
-The current app release is **v1.0.0** (Android `versionCode` 2). Install or
-update from the [signed v1.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+The current app release is **v1.0.1** (Android `versionCode` 3). Install or
+update from the [signed v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0).
 Future versioned releases use tags named `companion-v<version>`; CI builds the
 APK with the tag's version, signs with the persistent project key, and attaches
 the APK and `SHA256SUMS` to the existing GitHub release. The rolling

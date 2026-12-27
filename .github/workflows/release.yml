@@ -1,16 +1,18 @@
 name: Release
 
-# Automated release pipeline. The manual flow stays the same up to publishing:
-# commit on master, bump + build locally, changelog entry, commit, then
-#   gh release create vX.Y.Z --title "AI-Hints vX.Y.Z" --notes "<release notes>"
+# Automated release pipeline. Push the version and changelog updates, then
+# publish the GitHub release to build and publish the .ankiaddon in CI.
 # Publishing fires this workflow (no asset needed on the create call), which:
 #   1. runs the stable unit-test subset (fail fast: nothing broken ships),
 #   2. rebuilds the .ankiaddon from the tag (version forced to the tag),
-#   3. attaches it to the GitHub release (overwriting on re-runs),
+#   3. attaches it to the GitHub release (overwriting the add-on asset on re-runs),
 #   4. uploads the same file to AnkiWeb (addon 2119980872) via
 #      athulkrishna2015/ankiweb-api@v1, preserving the listing's title,
 #      tags, support page and single open-ended branch, and refreshing the
 #      listing description from README.md.
+# On release publication, CI also builds the signed Companion APK configured
+# in companion/app/build.gradle.kts and attaches it to this same release.
+# (versionName/versionCode are read from the committed Gradle defaults).
 #
 # One-time setup (repo Settings → Secrets and variables → Actions → Secrets):
 #   - ANKIWEB_USERNAME  (AnkiWeb login email)
@@ -81,8 +83,11 @@ jobs:
             echo "::warning::No GitHub release for '$ref'; a dry run skips the uploads anyway."
           fi
           if [ "$DRY_RUN" = "true" ]; then
+            echo "tagged=$is_tag" >> "$GITHUB_OUTPUT"
             echo "dry_run=true" >> "$GITHUB_OUTPUT"
             echo "Dry run: the release and AnkiWeb upload steps will be skipped."
+          else
+            echo "tagged=$is_tag" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check out the ref
@@ -94,7 +99,46 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
+
+      - name: Set up Java
+        if: github.event_name == 'release'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        if: github.event_name == 'release'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Prepare Companion signing key
+        if: github.event_name == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 is missing; refusing an update-incompatible APK." >&2
+            exit 1
+          fi
+          key="$RUNNER_TEMP/aihints-ci.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          echo "ANDROID_KEYSTORE_FILE=$key" >> "$GITHUB_ENV"
+
+      - name: Resolve Companion version
+        if: github.event_name == 'release'
+        working-directory: companion
+        run: |
+          set -euo pipefail
+          version=$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')
+          code=$(grep -E 'versionCode = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          echo "COMPANION_VERSION=$version" >> "$GITHUB_ENV"
+          echo "COMPANION_VERSION_CODE=$code" >> "$GITHUB_ENV"
 
       - name: Derive version
         id: version
@@ -149,6 +193,36 @@ jobs:
           echo "ankiaddon=$file" >> "$GITHUB_OUTPUT"
           echo "Built $file"
 
+      - name: Build Companion APK
+        id: companion
+        if: github.event_name == 'release'
+        working-directory: companion
+        env:
+          CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
+          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
+          COMPANION_VERSION_CODE: ${{ env.COMPANION_VERSION_CODE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$COMPANION_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "companion_version must be a semantic X.Y.Z version." >&2
+            exit 1
+          fi
+          if ! [[ "$COMPANION_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Companion versionCode must be a positive integer." >&2
+            exit 1
+          fi
+          ./gradlew :app:assembleDebug \
+            -PcompanionVersionName="$COMPANION_VERSION" \
+            -PcompanionVersionCode="$COMPANION_VERSION_CODE" --console=plain
+          apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          sha256sum "$apk" > SHA256SUMS
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          echo "checksum=SHA256SUMS" >> "$GITHUB_OUTPUT"
+
       - name: Check AnkiWeb description size
         run: |
           set -euo pipefail
@@ -168,17 +242,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.ref.outputs.ref }}
+          IS_TAG: ${{ steps.ref.outputs.tagged }}
           VERSION: ${{ steps.version.outputs.version }}
           ASSET: ${{ steps.build.outputs.ankiaddon }}
+          COMPANION_APK: ${{ steps.companion.outputs.apk }}
+          COMPANION_CHECKSUM: ${{ steps.companion.outputs.checksum }}
+          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
         run: |
           set -euo pipefail
+          if [ "$IS_TAG" != "true" ]; then
+            echo "Branch dry run: skipping GitHub release upload."
+            exit 0
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
           fi
-          gh release upload "$TAG" "$ASSET" --clobber
+          if [ -n "$COMPANION_APK" ]; then
+            gh release upload "$TAG" "$ASSET" "$COMPANION_APK" "$COMPANION_CHECKSUM" --clobber
+          else
+            gh release upload "$TAG" "$ASSET" --clobber
+          fi
 
-      - name: Upload to AnkiWeb
-        if: steps.ref.outputs.dry_run != 'true'
+      - name: Upload .ankiaddon to AnkiWeb
+        if: steps.ref.outputs.dry_run != 'true' && steps.ref.outputs.tagged == 'true'
         uses: athulkrishna2015/ankiweb-api@v1
         with:
           username: ${{ secrets.ANKIWEB_USERNAME }}

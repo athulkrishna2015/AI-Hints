@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.0.1 (2026-12-27) — versionCode 3
+
+### Fixed
+- Support popup UPI, Bitcoin, and Ethereum QR images now fill the available width to improve scanability on tablets and phones.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.0.1.apk` from the [AI-Hints v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0). It is signed with the existing project key and updates v1.0.0 in place.
+
 ## v1.0.0 (2026-12-27) — versionCode 2
 
 First versioned release of the AI-Hints Companion for AnkiDroid.

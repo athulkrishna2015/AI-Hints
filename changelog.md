@@ -19,7 +19,20 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 - Always end released sections with the Anki restart reminder.
 -->
 
-## Unreleased
+## 11.0.0 (2026-12-27)
+
+AI-Hints adds an improved Android Companion experience, distributed alongside the desktop add-on.
+
+### Added
+- **AI-Hints Companion v1.0.1:** The Android Companion APK is included with this release for AnkiDroid users.
+- **Full-width Companion support QR codes:** UPI, Bitcoin, and Ethereum QR images now use the available dialog width for easier scanning.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+- **AnkiDroid Companion:** Download `AI-Hints-Companion-v1.0.1.apk` from this same release. It is signed with the existing Companion key and updates v1.0.0 in place.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v10.2.4...v11.0.0
 
 ## 10.2.4 (2026-12-21)
 

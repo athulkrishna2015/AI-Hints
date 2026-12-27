@@ -9,6 +9,9 @@ on:
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
       - "README.md"
+      - "companion/README.md"
+      - "companion/CHANGELOG.md"
+      - "companion/docs/**"
       - "changelog.md"
       - ".github/workflows/sync-wiki.yml"
   workflow_dispatch:
@@ -37,6 +40,9 @@ on:
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
       - "README.md"
+      - "companion/README.md"
+      - "companion/CHANGELOG.md"
+      - "companion/docs/**"
       - "changelog.md"
       - ".github/workflows/sync-wiki.yml"
 
