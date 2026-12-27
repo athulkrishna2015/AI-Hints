@@ -1784,8 +1784,40 @@
                     jsonBtn.dataset.aiHintsAction = 'show-json';
                     jsonBtn.textContent = labels.json;
                     jsonBtn.title = "Show raw JSON data";
+                    let companionHoldTimer = null;
+                    let companionHoldTriggered = false;
+                    const startCompanionHold = () => {
+                        companionHoldTriggered = false;
+                        companionHoldTimer = setTimeout(() => {
+                            companionHoldTriggered = true;
+                            try {
+                                fetch('http://127.0.0.1:8766/open-app', { method: 'POST' })
+                                    .catch(() => {});
+                            } catch (_) {}
+                        }, 650);
+                    };
+                    const cancelCompanionHold = () => {
+                        if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
+                        companionHoldTimer = null;
+                    };
+                    jsonBtn.addEventListener('touchstart', startCompanionHold, { passive: true });
+                    jsonBtn.addEventListener('touchend', cancelCompanionHold, { passive: true });
+                    jsonBtn.addEventListener('touchcancel', cancelCompanionHold, { passive: true });
+                    jsonBtn.addEventListener('mousedown', startCompanionHold);
+                    jsonBtn.addEventListener('mouseup', cancelCompanionHold);
+                    jsonBtn.addEventListener('mouseleave', cancelCompanionHold);
+                    jsonBtn.addEventListener('contextmenu', (event) => {
+                        event.preventDefault();
+                        companionHoldTriggered = true;
+                        cancelCompanionHold();
+                        try { fetch('http://127.0.0.1:8766/open-app', { method: 'POST' }).catch(() => {}); } catch (_) {}
+                    });
                     setControlHandler(jsonBtn, (e) => {
                         if (e) { e.stopPropagation(); e.preventDefault(); }
+                        if (companionHoldTriggered) {
+                            companionHoldTriggered = false;
+                            return;
+                        }
                         let view = container.querySelector('.ai-hints-json-view');
                         if (view) {
                             view.remove();
