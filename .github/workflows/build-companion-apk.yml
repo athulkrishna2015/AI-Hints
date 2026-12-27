@@ -126,7 +126,7 @@ jobs:
           fi
 
       - name: Validate release tag
-        if: inputs.release_tag != ''
+        if: inputs.release_tag != '' && inputs.prepare_release != true
         working-directory: companion
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -154,7 +154,8 @@ jobs:
           retention-days: 14
 
       - name: Attach signed APK to versioned release
-        if: inputs.release_tag != ''
+        if: inputs.release_tag != '' && inputs.prepare_release != true
+        working-directory: companion
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -163,12 +164,12 @@ jobs:
           tag_version="${RELEASE_TAG#companion-v}"
           built_version="$(awk -F'"' '/versionName = / {print $2; exit}' companion/app/build.gradle.kts)"
           test "$tag_version" = "$built_version" || { echo "Tag version $tag_version does not match built app version $built_version" >&2; exit 1; }
-          cp companion/app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk"
           sha256sum "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" > SHA256SUMS
           gh release upload "$RELEASE_TAG" "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY"
 
       - name: Publish latest Companion APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.prepare_release != true && inputs.release_version == '')
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.prepare_release != true && inputs.release_version == '')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
