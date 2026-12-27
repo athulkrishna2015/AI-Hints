@@ -1609,6 +1609,80 @@
                         genBtn.classList.add('ai-hints-btn-pregenerating');
                         genBtn.title = "Background pre-generation active...";
                     }
+
+                    // On touch, a long press opens the model picker. Keep this
+                    // gesture local to Generate: the bridge's generic long-press
+                    // handler synthesizes Ctrl-clicks for inline text editing.
+                    let modelPickerHoldTimer = null;
+                    let modelPickerHoldTriggered = false;
+                    const generateWithSelectedModel = (provider, model, variant) => {
+                        genBtn.classList.add('ai-hints-btn-generating');
+                        genBtn.textContent = '✨ Generating... (Stop)';
+                        genBtn.title = 'Click to stop generation';
+                        if (typeof pycmd === 'function') {
+                            const payload = {action: 'ai_hints_generate_override', provider, model};
+                            if (variant && Object.keys(variant).length) payload.variant = variant;
+                            pycmd(JSON.stringify(payload));
+                        }
+                    };
+                    const startModelPickerHold = (event) => {
+                        if (event.type === 'pointerdown') {
+                            if (event.pointerType === 'mouse') return;
+                        }
+                        if (modelPickerHoldTimer !== null) clearTimeout(modelPickerHoldTimer);
+                        modelPickerHoldTriggered = false;
+                        modelPickerHoldTimer = setTimeout(() => {
+                            modelPickerHoldTimer = null;
+                            modelPickerHoldTriggered = true;
+                            openModelPicker(generateWithSelectedModel);
+                        }, 500);
+                    };
+                    const cancelModelPickerHold = () => {
+                        if (modelPickerHoldTimer !== null) clearTimeout(modelPickerHoldTimer);
+                        modelPickerHoldTimer = null;
+                    };
+                    genBtn.addEventListener('pointerdown', startModelPickerHold, true);
+                    genBtn.addEventListener('pointerup', cancelModelPickerHold, true);
+                    genBtn.addEventListener('pointercancel', cancelModelPickerHold, true);
+                    genBtn.addEventListener('pointerleave', cancelModelPickerHold, true);
+                    genBtn.addEventListener('contextmenu', (event) => {
+                        event.preventDefault();
+                        cancelModelPickerHold();
+                        if (!modelPickerHoldTriggered) {
+                            modelPickerHoldTriggered = true;
+                            openModelPicker(generateWithSelectedModel);
+                        }
+                    });
+                    genBtn.addEventListener('click', (event) => {
+                        if (modelPickerHoldTriggered) {
+                            modelPickerHoldTriggered = false;
+                            event.preventDefault();
+                            event.stopImmediatePropagation();
+                            return;
+                        }
+                    }, true);
+                    const openModelPickerForTouch = () => {
+                        if (modelPickerHoldTriggered) return;
+                        modelPickerHoldTriggered = true;
+                        openModelPicker(generateWithSelectedModel);
+                    };
+                    genBtn.addEventListener('touchstart', (event) => {
+                        if (!event.touches || event.touches.length !== 1) return;
+                        if (modelPickerHoldTimer !== null) clearTimeout(modelPickerHoldTimer);
+                        modelPickerHoldTriggered = false;
+                        modelPickerHoldTimer = setTimeout(() => {
+                            modelPickerHoldTimer = null;
+                            openModelPickerForTouch();
+                        }, 500);
+                    }, {passive: true, capture: true});
+                    genBtn.addEventListener('touchmove', cancelModelPickerHold, {passive: true, capture: true});
+                    genBtn.addEventListener('touchend', cancelModelPickerHold, {passive: true, capture: true});
+                    genBtn.addEventListener('touchcancel', cancelModelPickerHold, {passive: true, capture: true});
+                    genBtn.addEventListener('contextmenu', (event) => {
+                        event.preventDefault();
+                        cancelModelPickerHold();
+                        openModelPickerForTouch();
+                    });
                     
                     genBtn.onclick = (e) => {
                         if (e) { e.stopPropagation(); e.preventDefault(); }
@@ -1786,31 +1860,49 @@
                     jsonBtn.title = "Show raw JSON data";
                     let companionHoldTimer = null;
                     let companionHoldTriggered = false;
-                    const startCompanionHold = () => {
+                    const openCompanionFromJson = async () => {
+                        companionHoldTriggered = true;
+                        try {
+                            const response = await fetch('http://127.0.0.1:8766/open-app', { method: 'POST' });
+                            const result = await response.json();
+                            if (!response.ok || !result || !result.ok) {
+                                throw new Error((result && result.error) || 'bridge did not open the app');
+                            }
+                        } catch (error) {
+                            console.warn('AI-Hints Companion could not be opened:', error);
+                            if (typeof window.ankiShowToast === 'function') {
+                                window.ankiShowToast('AI-Hints Companion could not open. Start it from its app icon, then try again.');
+                            }
+                        }
+                    };
+                    const startCompanionHold = (event) => {
+                        if (event && event.type === 'mousedown' && event.button !== 0) return;
+                        if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTriggered = false;
                         companionHoldTimer = setTimeout(() => {
-                            companionHoldTriggered = true;
-                            try {
-                                fetch('http://127.0.0.1:8766/open-app', { method: 'POST' })
-                                    .catch(() => {});
-                            } catch (_) {}
-                        }, 650);
+                            companionHoldTimer = null;
+                            openCompanionFromJson();
+                        }, 500);
                     };
                     const cancelCompanionHold = () => {
                         if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTimer = null;
                     };
-                    jsonBtn.addEventListener('touchstart', startCompanionHold, { passive: true });
-                    jsonBtn.addEventListener('touchend', cancelCompanionHold, { passive: true });
-                    jsonBtn.addEventListener('touchcancel', cancelCompanionHold, { passive: true });
-                    jsonBtn.addEventListener('mousedown', startCompanionHold);
-                    jsonBtn.addEventListener('mouseup', cancelCompanionHold);
-                    jsonBtn.addEventListener('mouseleave', cancelCompanionHold);
+                    jsonBtn.addEventListener('pointerdown', startCompanionHold);
+                    jsonBtn.addEventListener('pointerup', cancelCompanionHold);
+                    jsonBtn.addEventListener('pointercancel', cancelCompanionHold);
+                    jsonBtn.addEventListener('pointerleave', cancelCompanionHold);
+                    jsonBtn.addEventListener('click', (event) => {
+                        if (companionHoldTriggered) {
+                            companionHoldTriggered = false;
+                            event.preventDefault();
+                            event.stopPropagation();
+                        }
+                    }, true);
                     jsonBtn.addEventListener('contextmenu', (event) => {
                         event.preventDefault();
-                        companionHoldTriggered = true;
                         cancelCompanionHold();
-                        try { fetch('http://127.0.0.1:8766/open-app', { method: 'POST' }).catch(() => {}); } catch (_) {}
+                        if (!companionHoldTriggered) openCompanionFromJson();
                     });
                     setControlHandler(jsonBtn, (e) => {
                         if (e) { e.stopPropagation(); e.preventDefault(); }

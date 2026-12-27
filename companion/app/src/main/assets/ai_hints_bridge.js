@@ -923,7 +923,19 @@
             pressTimer = null;
             var element = document.elementFromPoint(x, y);
             if (!element) return;
-            var alt = !!(element.closest && element.closest(".ai-hints-btn"));
+            // Preserve native text selection: only synthesize modifier-clicks
+            // on controls whose renderer handlers explicitly use them. A long
+            // press on ordinary card text must remain available to select text.
+            var target = element.closest && element.closest(
+                ".ai-hints-container .ai-hints-btn, .ai-hints-container .ai-hints-add-item, " +
+                ".ai-hints-container li, .ai-hints-container [data-ai-hints-action]"
+            );
+            if (!target) return;
+            var action = target.getAttribute("data-ai-hints-action") || "";
+            var inlineTarget = target.matches("li, .ai-hints-add-item");
+            var alt = target.classList.contains("ai-hints-btn") && action !== "generate";
+            // Generate has a dedicated hold handler in the shared renderer.
+            if (action === "generate" || (!inlineTarget && !alt)) return;
             swallowClickUntil = Date.now() + 600;
             if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
             var synthetic = new MouseEvent("click", {
