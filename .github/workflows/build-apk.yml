@@ -79,9 +79,12 @@ jobs:
         run: ./gradlew :app:assembleDebug --console=plain
 
       - name: Verify stable APK signer
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
         run: |
           set -euo pipefail
-          apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/apk-certs.txt"
+          APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/apk-certs.txt"
           grep -F "35:FE:A4:ED:42:23:CC:D7:C6:2E:90:26:2C:5E:B2:CD:95:7D:98:0E:B5:AD:F6:F4:86:67:C6:E7:85:15:4C:65" "$RUNNER_TEMP/apk-certs.txt"
 
       - uses: actions/upload-artifact@v4
