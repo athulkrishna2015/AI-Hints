@@ -20,6 +20,10 @@ on:
         description: "Companion Android versionCode"
         required: false
         type: string
+    outputs:
+      artifact_name:
+        description: "Name of the generated APK artifact"
+        value: ${{ jobs.build.outputs.artifact_name }}
   push:
     branches: [master]
     paths:
@@ -180,7 +184,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug
+          name: app-debug-${{ inputs.release_version || 'default' }}
           path: companion/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 

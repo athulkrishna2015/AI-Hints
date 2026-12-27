@@ -113,6 +113,23 @@ jobs:
           ref: ${{ steps.ref.outputs.ref }}
           submodules: recursive
 
+      - name: Download Companion APK artifact
+        if: inputs.companion_version != '' && inputs.companion_version_code != '' && inputs.dry_run != true
+        uses: actions/download-artifact@v4
+        with:
+          name: app-debug-${{ inputs.companion_version || 'default' }}
+          path: companion-artifact
+
+      - name: Stage Companion APK for release upload
+        if: inputs.companion_version != '' && inputs.companion_version_code != '' && inputs.dry_run != true
+        env:
+          COMPANION_VERSION: ${{ inputs.companion_version }}
+        run: |
+          set -euo pipefail
+          apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
+          cp companion-artifact/app-debug.apk "$apk"
+          sha256sum "$apk" > SHA256SUMS
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -206,10 +223,8 @@ jobs:
             gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
           fi
           if [ -n "$COMPANION_VERSION" ]; then
-            apk="companion/AI-Hints-Companion-v${COMPANION_VERSION}.apk"
-            sha="companion/SHA256SUMS"
-            test -f "$apk" || { echo "Missing Companion APK: $apk" >&2; exit 1; }
-            gh release upload "$TAG" "$ASSET" "$apk" "$sha" --clobber
+            apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
+            gh release upload "$TAG" "$ASSET" "$apk" SHA256SUMS --clobber
           else
             gh release upload "$TAG" "$ASSET" --clobber
           fi
