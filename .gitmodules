@@ -1,3 +1,6 @@
 [submodule "addon/latex_fixer"]
 	path = addon/latex_fixer
 	url = https://github.com/athulkrishna2015/ai-latex-fixer.git
+[submodule "companion/vendor/AI-Hints"]
+	path = companion/vendor/AI-Hints
+	url = https://github.com/athulkrishna2015/AI-Hints.git
