@@ -204,7 +204,7 @@ jobs:
           fi
 
       - name: Attach to GitHub release
-        if: steps.ref.outputs.dry_run != 'true'
+        if: steps.ref.outputs.dry_run != 'true' && steps.ref.outputs.tagged == 'true'
         working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -220,7 +220,8 @@ jobs:
             exit 0
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
+            echo "Release $TAG does not exist; refusing to create one from a dispatch run." >&2
+            exit 1
           fi
           if [ -n "$COMPANION_VERSION" ]; then
             apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"

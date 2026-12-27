@@ -4,6 +4,7 @@
 
 ### Fixed
 - Support popup UPI, Bitcoin, and Ethereum QR images now fill the available width to improve scanability on tablets and phones.
+- AnkiDroid keeps its default hint, options, and JSON controls visible when the local Companion bridge is unavailable, using compact emoji labels for the small screen.
 
 ### Install and update
 - Download `AI-Hints-Companion-v1.0.1.apk` from the [AI-Hints v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0). It is signed with the existing project key and updates v1.0.0 in place.
