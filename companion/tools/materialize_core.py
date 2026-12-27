@@ -141,14 +141,6 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         )
         return 2
 
-    fixer = addon / "latex_fixer" / "latex_fixer.py"
-    if not fixer.is_file():
-        print(
-            f"error: shared latex_fixer source is missing at {fixer}.",
-            file=sys.stderr,
-        )
-        return 2
-
     version = (addon / "VERSION").read_text(encoding="utf-8").strip()
     rev = git_rev(addon)
     plan = build_plan(addon, dest, assets)
