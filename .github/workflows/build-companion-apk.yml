@@ -204,7 +204,10 @@ jobs:
           gh release upload "$RELEASE_TAG" "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY"
 
       - name: Publish latest signed Companion APK
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.prepare_release != true && inputs.release_version == '')
+        # This workflow is build/test-only. Release assets are attached by the
+        # Release workflow after explicit release approval, never to the
+        # mutable companion-latest release from an ordinary push or dispatch.
+        if: false
         working-directory: companion
         env:
           GH_TOKEN: ${{ github.token }}
