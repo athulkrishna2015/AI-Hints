@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Materialise the AI-Hints core from the ``vendor/AI-Hints`` submodule.
+"""Materialise the AI-Hints core from the parent repo's desktop add-on source.
 
 The app never forks the add-on's AI/parsing code. This script copies the exact
 files the add-on ships into a *generated* source tree that Gradle feeds to
-Chaquopy and to the asset merger. Nothing is committed: the submodule is the
-single source of truth, so updating the add-on is just
+Chaquopy and to the asset merger. Nothing is committed: the parent repo's add-on
+is the shared source of truth.
 
-    git -C vendor/AI-Hints fetch && git -C vendor/AI-Hints checkout <tag>
-    git add vendor/AI-Hints
+    git fetch origin master
 
 Usage:
     python3 tools/materialize_core.py                     # build/ layout
     python3 tools/materialize_core.py --check             # verify only
-    python3 tools/materialize_core.py --addon PATH        # override submodule
+    python3 tools/materialize_core.py --addon PATH        # override add-on dir
 """
 
 from __future__ import annotations
@@ -20,14 +19,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ADDON = REPO_ROOT / "vendor" / "AI-Hints"
+DEFAULT_ADDON = REPO_ROOT.parent / "addon"
 BUILD_DIR = REPO_ROOT / "build" / "generated" / "aihints"
 
 # Files copied verbatim. Keep this list explicit: adding a file is a deliberate
@@ -45,7 +43,6 @@ FILES = [
 
 DIRS = [
     "json_repair",
-    "latex_fixer",
     # The renderer ships inside the vendored core too: upstream regression tests
     # read addon/web/template.js, and keeping it here lets those tests run.
     "web",
@@ -69,9 +66,9 @@ def sha256(path: Path) -> str:
 
 def iter_payload_files(addon: Path):
     for name in FILES:
-        yield addon / "addon" / name
+        yield addon / name
     for name in DIRS:
-        root = addon / "addon" / name
+        root = addon / name
         for path in sorted(root.rglob("*")):
             if not path.is_file():
                 continue
@@ -106,9 +103,9 @@ def git_rev(addon: Path) -> dict:
 def build_plan(addon: Path, dest: Path, assets: Path) -> list[tuple[Path, Path]]:
     plan = []
     for src in iter_payload_files(addon):
-        plan.append((src, dest / Path(src).relative_to(addon / "addon")))
+        plan.append((src, dest / Path(src).relative_to(addon)))
     for src_rel, dst_name in ASSET_FILES.items():
-        plan.append((addon / "addon" / src_rel, assets / dst_name))
+        plan.append((addon / src_rel, assets / dst_name))
     return plan
 
 
@@ -118,7 +115,7 @@ def write_generated_files(dest: Path, version: str, rev: dict) -> list[tuple[Pat
 
     init = dest / "__init__.py"
     init.write_text(
-        '"""Generated AI-Hints core. Do not edit; the source is vendor/AI-Hints."""\n'
+        '"""Generated AI-Hints core. Do not edit; source is parent addon/."""\n'
         'ADDON_PACKAGE = "ai_hints"\n'
         f'ADDON_VERSION = "{version}"\n'
         f'ADDON_COMMIT = "{rev.get("commit_short", "")}"\n',
@@ -136,15 +133,22 @@ def write_generated_files(dest: Path, version: str, rev: dict) -> list[tuple[Pat
 
 
 def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bool) -> int:
-    if not (addon / "addon").is_dir():
+    if not addon.is_dir() or not (addon / "config.json").is_file():
         print(
-            f"error: {addon}/addon not found.\n"
-            "       Run: git submodule update --init --recursive",
+            f"error: add-on source directory {addon} not found.",
             file=sys.stderr,
         )
         return 2
 
-    version = (addon / "addon" / "VERSION").read_text(encoding="utf-8").strip()
+    fixer = addon / "latex_fixer" / "latex_fixer.py"
+    if not fixer.is_file():
+        print(
+            f"error: shared latex_fixer source is missing at {fixer}.",
+            file=sys.stderr,
+        )
+        return 2
+
+    version = (addon / "VERSION").read_text(encoding="utf-8").strip()
     rev = git_rev(addon)
     plan = build_plan(addon, dest, assets)
 
@@ -160,7 +164,7 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         entries.append(
             {
                 "source": str(src.relative_to(addon)),
-                "target": str(dst),
+                "target": str(dst.relative_to(REPO_ROOT)),
                 "sha256": digest,
             }
         )
@@ -191,12 +195,13 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         entries.append(
             {
                 "source": f"<generated:{src.name}>",
-                "target": str(dst),
+                "target": str(dst.relative_to(REPO_ROOT)),
                 "sha256": sha256(dst),
             }
         )
 
-    # Settings screen schema, generated from the same submodule checkout.
+    assets.mkdir(parents=True, exist_ok=True)
+    # Settings screen schema, generated from the same add-on source directory.
     sys.path.insert(0, str(REPO_ROOT / "tools"))
     import gen_schema  # noqa: E402  (local tool module)
 

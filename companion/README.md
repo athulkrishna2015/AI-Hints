@@ -1,5 +1,13 @@
 # AI-Hints Companion
 
+Android companion project, kept under the AI-Hints repository so the add-on
+core/renderer and Android adapter can evolve together. The app's existing Git
+history remains intact in this repository.
+
+The [standalone Companion repository](https://github.com/athulkrishna2015/AI-Hints-Companion)
+is archived; current APKs are published from the canonical
+[AI-Hints repository](https://github.com/athulkrishna2015/AI-Hints/releases).
+
 An Android companion app that runs the [AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 reviewer experience alongside AnkiDroid — without forking either app.
 
@@ -22,7 +30,7 @@ AI-Hints Companion (foreground service)
 ```
 
 - The renderer and core are **never forked**. They are materialised from the
-  `vendor/AI-Hints` git submodule at build time into `build/generated/aihints/`.
+  parent repository's `addon/` source at build time into `build/generated/aihints/`.
 - The renderer is delivered by the bridge rather than installed into collection
   media, so a renderer change only needs a new APK — no AnkiWeb media sync.
 - Card templates get two script tags. Installing them changes the note type,
@@ -30,13 +38,15 @@ AI-Hints Companion (foreground service)
 
 ## Documentation
 
+The Companion's existing Git history is preserved in this repository.
+
 | Document | Contents |
 | --- | --- |
 | [Setup](docs/setup.md) | AnkiDroid API, install, permissions, first card |
 | [Architecture](docs/architecture.md) | Components, data flow, security, undo |
 | [Bridge protocol](docs/bridge-protocol.md) | HTTP/SSE endpoints, commands, JS API |
 | [Configuration](docs/configuration.md) | `meta.json` import, API keys, batch |
-| [Updating the add-on](docs/updating-the-addon.md) | Submodule bump, verify, CI |
+| [Updating shared code](docs/updating-the-addon.md) | Shared source, verify, CI |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
 | [Development](docs/development.md) | Toolchain, layout, adding commands |
 
@@ -50,23 +60,18 @@ AI-Hints Companion (foreground service)
 ## First checkout
 
 ```bash
-git clone --recurse-submodules <this repo>
-# or, if already cloned:
-just submodule          # git submodule update --init --recursive
-
+git clone <AI-Hints repo>
+cd AI-Hints/companion
 just build              # ./gradlew :app:assembleDebug
 just install            # adb install of the debug build
 ```
 
-`vendor/AI-Hints` has a nested submodule (`addon/latex_fixer`); a non-recursive
-checkout fails the build with an explicit message.
+Shared core code is in the parent repository's `addon/` directory.
 
-## Updating the add-on
+## Updating shared add-on code
 
 ```bash
-git -C vendor/AI-Hints fetch --tags
-git -C vendor/AI-Hints checkout v8.7.0     # or any commit
-git add vendor/AI-Hints                    # record the new gitlink
+git pull --ff-only origin master
 just sync                                  # optional: refresh IDE view
 just verify                                # run the add-on's core test suites
 just build
@@ -74,8 +79,8 @@ just build
 
 That is the whole update loop. `app/build.gradle.kts` runs
 `tools/materialize_core.py` on every build, so the APK always contains the
-submodule's exact `ai_client.py`, `card_parser.py`, renderer, providers and
-defaults. `just sync-check` fails if the generated tree is stale.
+parent add-on's exact `ai_client.py`, `card_parser.py`, renderer, providers and
+defaults.
 
 ## Using the app
 
@@ -98,20 +103,19 @@ the AnkiDroid API.
 The desktop add-on uses Ctrl+click to edit/add items and Alt+click to open the
 model picker. On touch, **long-press** synthesizes those gestures.
 
-On the review screen a floating **✨** button opens the companion's action panel
-whenever the bridge is active. It mirrors the desktop reviewer's **AI Hints**
-bottom-bar menu and adds the rest of the card actions:
+Reviewer actions stay inline; long-press the inline **JSON** control to open
+the Companion app. The duplicate action panel is removed.
 
 | Action | Equivalent on desktop |
 | --- | --- |
-| Generate / Regenerate / Stop | Panel Generate button, Ctrl+Alt+G |
-| Model… | Alt+click the Generate button |
-| Hints / Options | Show Hint / Show Options menu items |
-| Refresh | Refresh menu item |
-| Skip / Unskip | Skip AI Generation (and browser Unskip) |
-| Clear | Clear button in the panel |
+| Generate / Regenerate / Stop | Inline controls, Ctrl+Alt+G |
+| Model… | Alt+click Generate or use the inline model control |
+| Hints / Options | Inline Show Hint / Show Options controls |
+| Refresh | Inline Refresh control |
+| Skip / Unskip | Inline Skip AI control (and browser Unskip) |
+| Clear | Inline Clear control |
 | Undo / Redo | Ctrl+Alt+Z / Ctrl+Alt+Y |
-| App… | Opens this app on the Settings tab |
+| Open Companion | Long-press the inline JSON control |
 
 ### Collection actions
 
@@ -128,10 +132,9 @@ app/src/main/java/dev/aihints/companion/   Kotlin: bridge, backends, service, Co
 app/src/main/python/aihints_android/       Python app layer (engine, templates, store)
 app/src/main/assets/ai_hints_bridge.js     Reviewer glue (hand-written)
 build/generated/aihints/                   core, renderer, schema (never committed)
-tools/materialize_core.py                  submodule → build/generated/aihints
+tools/materialize_core.py                  parent addon/ → generated tree
 tools/gen_schema.py                        config.json + docs → settings schema
 tools/verify_core.py                       add-on test suites against the generated copy
-vendor/AI-Hints/                           git submodule (single source of truth)
 ```
 
 ## Security notes
@@ -144,6 +147,6 @@ vendor/AI-Hints/                           git submodule (single source of truth
 
 ## License
 
-MIT. The AI-Hints core and reviewer renderer are MIT-licensed and are used
-verbatim from the `vendor/AI-Hints` submodule; see [LICENSE](LICENSE) and
+MIT. The AI-Hints core and reviewer renderer are shared from the parent add-on;
+see [LICENSE](LICENSE) and
 [THIRD-PARTY.md](THIRD-PARTY.md).

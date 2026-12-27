@@ -4,15 +4,14 @@
 
 - Source: https://github.com/athulkrishna2015/AI-Hints
 - License: MIT
-- Used as: git submodule at `vendor/AI-Hints`
+- Used as: shared parent-repository add-on source; see `../addon/`.
 
-The app materialises the following from the submodule at build time and does not
+The app materialises the following from the parent add-on at build time and does not
 modify them:
 
 - `addon/ai_client.py`, `card_parser.py`, `logger.py`, `config_io.py`,
   `mobile_sync.py`, `model_updater.py`, `config.json`, `VERSION`
-- `addon/json_repair/`, `addon/latex_fixer/` (itself a submodule:
-  https://github.com/athulkrishna2015/ai-latex-fixer, MIT)
+- `addon/json_repair/`, `addon/latex_fixer/` (MIT)
 - `addon/web/template.js` (served as `_ai_hints_template.js`)
 
 The Android app layer (`app/src/main/python/aihints_android/`), the Kotlin code,

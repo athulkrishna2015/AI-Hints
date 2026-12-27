@@ -10,7 +10,7 @@ machine. Ever.** Local Gradle builds are forbidden for this repo.
 
 Every build goes through GitHub Actions:
 
-1. Commit and push to `origin` (`athulkrishna2015/AI-Hints-Companion`).
+1. Commit and push to the canonical AI-Hints `origin`.
 2. Wait for the **Build APK** workflow:
    `gh run watch` (or `gh run list --limit 1`).
 3. Download the APK artifact from the successful run:
@@ -44,20 +44,17 @@ builds; anything that produces an APK must happen in CI.
 
 ## Source layout and reuse
 
-- `vendor/AI-Hints` is a git submodule of the desktop add-on. The
-  companion must **reuse the add-on's own files** (materialised into
-  `build/generated/aihints/` by `tools/materialize_core.py` at build
+- The Companion lives under `companion/` in the AI-Hints repository. It must
+  **reuse the add-on's own files** (materialised from the parent `addon/`
+  into `build/generated/aihints/` by `tools/materialize_core.py` at build
   time) instead of mirroring their logic in the Android layer.
-  Pure helpers that both sides need belong in the vendor submodule
+  Pure helpers that both sides need belong in the shared add-on source
   (e.g. `mobile_sync.build_mobile_config_js`,
   `config_io.merge_config_preserving_keys`, `card_parser` cleanup
   helpers) with the desktop call sites refactored to use them too.
-- To change vendor code: edit inside `vendor/AI-Hints`, run its tests
-  (`just verify` in the parent runs the vendor suites against the
-  materialised copy), commit in the submodule, push
-  `athulkrishna2015/AI-Hints`, then bump the gitlink in this repo and
-  push. Keep the submodule on the latest release tag unless a commit
-  says otherwise.
+- To change shared code, edit the parent add-on source and keep desktop and
+  Android behaviour in sync. `just verify` runs the add-on suites against the
+  materialised copy. Keep Android changes under `companion/`.
 - Everything is open source: read the add-on source and AnkiDroid docs
   instead of decompiling binaries. Do not use reverse-engineering/DEA
   tooling on AnkiDroid or the add-on unless the user explicitly asks.
@@ -75,9 +72,7 @@ silently guess a card identity.
 
 ## Git
 
-- Push to `origin` (`athulkrishna2015/AI-Hints-Companion`) only.
-  The `fork` remote (`jifofe6294`) is not authoritative — do not push
-  releases there.
+- Push to the canonical AI-Hints `origin` only.
 - Releases: build in CI (above); attach the CI artifact APK to a
-  GitHub Release on `athulkrishna2015/AI-Hints-Companion` when asked.
+  GitHub Release on `athulkrishna2015/AI-Hints` when asked.
 - No AI co-author trailers in commits. Use the repo's git identity.

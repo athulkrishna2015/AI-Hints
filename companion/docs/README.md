@@ -1,5 +1,8 @@
 # AI-Hints Companion documentation
 
+This Android project is maintained under the AI-Hints repository in
+`companion/`; its source history was imported without rewriting commits.
+
 AI-Hints Companion brings the [AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 Anki add-on to Android. It runs next to **unmodified AnkiDroid** and reuses the
 add-on's own AI client, card parser and reviewer renderer.
@@ -28,8 +31,8 @@ AI-Hints Companion foreground service
   └─ AnkiDroid ContentProvider (or AnkiConnect fallback)
 ```
 
-- The add-on is a git submodule at `vendor/AI-Hints`. Nothing from it is copied
-  into this repository; Gradle materialises it into `build/generated/aihints/`.
+- Shared add-on source lives in the parent `addon/` directory; Gradle
+  materialises Android-compatible files into `build/generated/aihints/`.
 - AnkiDroid stays stock. The app only needs its external API permission.
 - The renderer is served over loopback, so renderer fixes ship with an APK and
   do not require an AnkiWeb media sync.

@@ -1,10 +1,16 @@
 # AI-Hints Anki Add-on
 
+The Android [AI-Hints Companion](companion/README.md) is maintained alongside this add-on in [`companion/`](companion/). Its existing commit history was imported without rewriting commits; it now builds against the shared add-on source here.
+
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/D1D01W6NQT)
 
 AI-Hints is a powerful Anki add-on that uses Artificial Intelligence to generate helpful hints or multiple-choice options for your flashcards during review. It helps simulate real exam conditions by including the correct answer alongside plausible distractors even for open-ended cards.
 
-Install from [anki web ](https://ankiweb.net/shared/info/2119980872)
+Install from [AnkiWeb](https://ankiweb.net/shared/info/2119980872). The Android
+[AI-Hints Companion](companion/README.md) is maintained in this repository and
+shares the add-on's portable core and reviewer renderer. Its prior Git history
+was merged without rewriting existing commits; download its latest debug APK
+from the [AI-Hints repository's GitHub Releases](https://github.com/athulkrishna2015/AI-Hints/releases).
 
 github:[https://github.com/athulkrishna2015/AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 

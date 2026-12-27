@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ADDON = REPO_ROOT / "vendor" / "AI-Hints"
+DEFAULT_ADDON = REPO_ROOT.parent / "addon"
 OUT = REPO_ROOT / "build" / "generated" / "aihints" / "assets" / "config_schema.json"
 
 WIDGET_OVERRIDES = {
@@ -90,8 +90,8 @@ def build(addon: Path, out: Path) -> dict:
     """Generate the settings schema for ``addon`` into ``out``."""
     addon = Path(addon).resolve()
     out = Path(out)
-    config = json.loads((addon / "addon" / "config.json").read_text(encoding="utf-8"))
-    docs = parse_docs(addon / "docs" / "config-reference.md")
+    config = json.loads((addon / "config.json").read_text(encoding="utf-8"))
+    docs = parse_docs(addon.parent / "docs" / "config-reference.md")
 
     entries = []
     for key in sorted(config, key=lambda k: (docs.get(k, {}).get("section", "~"), k)):
@@ -111,7 +111,7 @@ def build(addon: Path, out: Path) -> dict:
         )
 
     payload = {
-        "addonVersion": (addon / "addon" / "VERSION").read_text(encoding="utf-8").strip(),
+        "addonVersion": (addon / "VERSION").read_text(encoding="utf-8").strip(),
         "keys": entries,
     }
     out.parent.mkdir(parents=True, exist_ok=True)

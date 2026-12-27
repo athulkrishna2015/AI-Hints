@@ -20,8 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - uses: actions/setup-java@v4
         with:
@@ -73,7 +71,9 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Verify materialised add-on core
-        run: python3 tools/materialize_core.py
+        run: |
+          python3 tools/materialize_core.py
+          python3 tools/verify_core.py
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
@@ -95,3 +95,15 @@ jobs:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+      - name: Publish APK to canonical AI-Hints release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view companion-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create companion-latest --repo "$GITHUB_REPOSITORY" \
+              --title "AI-Hints Companion (latest CI build)" \
+              --notes "Latest debug APK built from the Companion source in this repository."
+          gh release upload companion-latest app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber

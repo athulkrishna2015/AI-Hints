@@ -114,7 +114,7 @@ its own stack of field/tag snapshots (limit 40) in `aihints_android/store.py`:
 - Every write path (`generate`, `edit_item`, `add_item`, `skip`, `unskip`,
   `clear`) pushes a snapshot before modifying the note.
 - Undo/redo re-applies a snapshot through the backend and is per note.
-- The ✨ panel's Undo/Redo buttons call `undo` / `redo` commands.
+- Undo/Redo commands remain available through the bridge API.
 
 This stack is app-local and does not affect AnkiDroid's own undo history.
 
@@ -124,9 +124,9 @@ The companion reproduces the desktop surfaces that make sense on a phone:
 
 | Desktop | Companion |
 | --- | --- |
-| Reviewer panel (generate, hints, options, refresh, JSON, clear, skip) | Renderer in the card, plus the floating ✨ panel |
-| AI Hints bottom-bar menu | Floating ✨ panel |
-| Alt+click model picker | **Model…** in the panel |
+| Reviewer actions (generate, hints, options, refresh, JSON, clear, skip) | Inline renderer controls |
+| Open Companion | Long-press inline JSON control |
+| Alt+click model picker | Inline model control |
 | Browser/deck menu: batch, skip, unskip, clear | **Cards** tab (search + actions) and **Batch** tab |
 | Add-on config dialog (all tabs) | **Settings** tab (schema + raw JSON) |
 | Provider test, fetch models | **Settings → Provider** |
@@ -160,8 +160,9 @@ except in requests to the provider you configured.
 
 ## Build-time materialisation
 
-`vendor/AI-Hints` is a git submodule. On every build, `syncAddonCore` runs
-`tools/materialize_core.py`, which copies the whitelisted add-on files into
+The Android app is under `companion/` in the AI-Hints repository. On every build,
+`syncAddonCore` runs `tools/materialize_core.py`, which copies the whitelisted
+parent `addon/` files into
 `build/generated/aihints/`:
 
 ```text
@@ -175,4 +176,4 @@ build/generated/aihints/
 ```
 
 The generated tree is a Chaquopy source directory and an asset directory. It is
-never committed. See [Updating the add-on](updating-the-addon.md).
+never committed. See [Updating shared code](updating-the-addon.md).

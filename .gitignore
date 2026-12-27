@@ -34,6 +34,16 @@ addon/pregen_cache.json
 bugs/
 session*.md
 
+# Android companion generated/build output
+companion/.gradle/
+companion/build/
+companion/local.properties
+companion/*.apk
+companion/*.aab
+companion/*.iml
+companion/.opencode/
+companion/app/src/main/python/**/__pycache__/
+
 # Test-generated state files (redirected by AIHINTS_DATA_DIR)
 tests/.aihints_data/
 .ci-stubs/

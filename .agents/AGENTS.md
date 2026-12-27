@@ -6,6 +6,7 @@ Guidance for AI coding assistants and contributors working on the **AI-Hints** A
 
 ```
 addon/                       # The actual add-on payload (zipped into .ankiaddon)
+companion/                   # Android Companion, with its imported history intact
   __init__.py                # Add-on entry point; startup, profile open, config migration
   ai_client.py               # Provider registry, fetch_models, chat calls, model blacklist
   reviewer_hooks.py          # Reviewer integration: card load, generation, bleed guard, undo

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the add-on's own unit tests against the generated Android core.
+"""Run the shared AI-Hints unit tests against the generated Android core.
 
 This is the drift alarm: if an upstream change breaks behaviour the Android app
 relies on, this fails before a build ships. The tested tree is exactly the one
-Gradle materialises from ``vendor/AI-Hints`` (see ``tools/materialize_core.py``).
+Gradle materialises from the parent repository's ``addon/`` source.
 
 The add-on tests import ``addon.*`` and hardcode their repo root, so we build a
 throwaway root that exposes the generated copy under that name.
@@ -70,7 +70,7 @@ def default_addon_dir() -> Path:
     env = os.environ.get("AIHINTS_ADDON_DIR")
     if env:
         return Path(env).expanduser().resolve()
-    return (REPO_ROOT / "vendor" / "AI-Hints").resolve()
+    return (REPO_ROOT.parent / "addon").resolve()
 
 
 def main() -> int:
@@ -80,7 +80,7 @@ def main() -> int:
     args = parser.parse_args()
 
     addon = (args.addon or default_addon_dir()).expanduser().resolve()
-    tests_dir = addon / "tests"
+    tests_dir = addon.parent / "tests" if addon.name == "addon" else addon / "tests"
     if not tests_dir.is_dir():
         print(f"error: {tests_dir} not found", file=sys.stderr)
         return 2
@@ -95,6 +95,16 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="aihints-verify-") as tmp:
         root = Path(tmp)
         (root / "addon").symlink_to(CORE, target_is_directory=True)
+        fixer = addon / "latex_fixer"
+        if not fixer.is_dir() and addon.name == "addon":
+            fixer = addon / "addon" / "latex_fixer"
+        if fixer.is_dir():
+            (root / "latex_fixer").symlink_to(fixer, target_is_directory=True)
+        else:
+            # Repository-level tests import the nested add-on's bundled fixer.
+            local_fixer = tests_dir.parent / "addon" / "latex_fixer"
+            if local_fixer.is_dir():
+                (root / "latex_fixer").symlink_to(local_fixer, target_is_directory=True)
         (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
         (root / "tests").mkdir()
         for name in TESTS:

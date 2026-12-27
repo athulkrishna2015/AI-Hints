@@ -90,11 +90,11 @@ you remove the templates.
 
 - Long-press is the touch equivalent of Ctrl/Alt+click; a normal tap may do
   nothing on controls that require a modifier.
-- Undo/redo live in the floating ✨ panel, together with Generate, Model,
-  Hints, Options, Refresh, Skip/Unskip, Clear and App….
+- Reviewer actions are inline in the card. Long-press the inline JSON control
+  to open the Companion app.
 - If `pycmd` is not defined, `bridge.js` did not load; verify the script tags and
   `/bridge.js` in a browser.
-- If the panel is visible but stale, use **Refresh** or reload the card.
+- If inline controls are stale, use **Refresh** or reload the card.
 
 ## Buttons do nothing / “cannot identify this card”
 

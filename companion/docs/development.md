@@ -26,9 +26,7 @@ exporting anything.
 ## Common commands
 
 ```bash
-just submodule      # git submodule update --init --recursive
-just sync           # materialise vendor/AI-Hints into build/generated/aihints
-just sync-check     # fail if the generated tree is stale
+just sync           # materialise parent addon/ into build/generated/aihints
 just verify         # add-on's 20 core suites against the generated copy
 just schema         # regenerate the settings schema only
 just build          # assembleDebug
@@ -68,10 +66,9 @@ app/src/main/python/aihints_android/
   proxies.py               note/model/card proxies over AnkiPort
 
 app/src/main/assets/ai_hints_bridge.js   reviewer glue (hand-written)
-tools/materialize_core.py                submodule → generated tree
+tools/materialize_core.py                parent addon/ → generated tree
 tools/gen_schema.py                      config.json + docs → schema
 tools/verify_core.py                     upstream tests against generated tree
-vendor/AI-Hints/                         submodule (do not edit)
 ```
 
 ## Adding a reviewer command
@@ -87,7 +84,7 @@ vendor/AI-Hints/                         submodule (do not edit)
 
 Most settings need no code:
 
-1. Add the key and default to the add-on (`vendor/AI-Hints/addon/config.json`).
+1. Add the key and default to the add-on (`../addon/config.json`).
 2. Add a description to the add-on's `docs/config-reference.md`.
 3. Rebuild. `config_schema.json` is generated, so the key appears under its
    documented group with the right widget.
@@ -110,11 +107,11 @@ PY
 
 `verify_core.py` builds a throwaway root with an `aqt` stub and the generated
 core, then runs the add-on's suites in script mode. It is the fastest way to
-catch a bad submodule bump.
+catch a shared-core compatibility regression.
 
 ## Style and invariants
 
-- Never edit `vendor/AI-Hints`. Fix the adapter or bump the submodule.
+- Shared source is in the parent `addon/`; keep desktop and Android consumers in sync.
 - Never commit generated files (`build/generated/aihints/`, `config_schema.json`,
   `_ai_hints_template.js`).
 - API keys must never be logged or committed.
@@ -133,10 +130,8 @@ imported keys).
 
 ```yaml
 - uses: actions/checkout@v4
-  with: { submodules: recursive }
 - uses: actions/setup-java@v4
   with: { distribution: temurin, java-version: 21 }
-- run: just sync-check
 - run: just verify
 - run: just build
 ```

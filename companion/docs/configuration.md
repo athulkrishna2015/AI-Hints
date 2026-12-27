@@ -7,7 +7,7 @@ files/ai_hints/config.json
 ```
 
 It is the same 72-key schema as the desktop add-on's `config.json`. Defaults come
-from the add-on's shipped `config.json` (materialised from the submodule), so a
+from the parent add-on's shipped `config.json`, so a
 new add-on release adds new keys with their defaults automatically.
 
 ## Where values come from

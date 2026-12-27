@@ -20,15 +20,14 @@ fun findBuildPython(): String {
         ?: error("Set CHAQUOPY_BUILD_PYTHON to a Python 3.8-3.13 interpreter (see justfile).")
 }
 
-// The add-on is a git submodule: updating it is `git -C vendor/AI-Hints checkout <tag>`.
-// Everything below is generated into build/ so no add-on source is ever committed
-// into this app.
-val addonRepo = rootProject.layout.projectDirectory.dir("vendor/AI-Hints")
+// Shared add-on source comes from the parent repository. Android-compatible
+// generated Python/assets stay under build/.
+val addonRepo = rootProject.layout.projectDirectory.dir("../addon")
 val generatedAddon = layout.buildDirectory.dir("generated/aihints")
 
 val syncAddonCore = tasks.register<Exec>("syncAddonCore") {
     group = "aihints"
-    description = "Materialise the AI-Hints core and renderer from vendor/AI-Hints."
+    description = "Materialise shared AI-Hints core and renderer from parent addon/."
     workingDir = rootProject.projectDir
     val out = generatedAddon.get().asFile
     commandLine(
@@ -39,23 +38,15 @@ val syncAddonCore = tasks.register<Exec>("syncAddonCore") {
         "--assets", File(out, "assets").absolutePath,
         "--manifest", File(out, "MANIFEST.json").absolutePath,
     )
-    inputs.dir(addonRepo.dir("addon"))
+    inputs.dir(addonRepo)
     inputs.file(rootProject.file("tools/materialize_core.py"))
     inputs.file(rootProject.file("tools/gen_schema.py"))
     outputs.dir(generatedAddon)
     doFirst {
-        val addon = addonRepo.dir("addon").asFile
-        if (!addon.isDirectory) {
+        val addon = addonRepo.asFile
+        if (!addon.isDirectory || !File(addon, "config.json").isFile) {
             throw GradleException(
-                "vendor/AI-Hints is not checked out.\n" +
-                    "Run: git submodule update --init --recursive"
-            )
-        }
-        // addon/latex_fixer is itself a submodule; a non-recursive checkout leaves it empty.
-        if (!File(addon, "latex_fixer/latex_fixer.py").isFile) {
-            throw GradleException(
-                "vendor/AI-Hints submodules are not checked out.\n" +
-                    "Run: git submodule update --init --recursive"
+                "Shared AI-Hints add-on source is missing at ${addon.absolutePath}."
             )
         }
     }

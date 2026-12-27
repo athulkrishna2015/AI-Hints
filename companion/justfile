@@ -7,18 +7,10 @@ export JAVA_HOME := `mise where java 2>/dev/null || echo "${JAVA_HOME:-}"`
 default:
     @just --list
 
-# Initialise or update the add-on submodule (includes the nested latex_fixer).
-submodule:
-    git submodule update --init --recursive
-
-# Materialise vendor/AI-Hints into build/generated/aihints.
+# Materialise parent addon/ source into build/generated/aihints.
 # Every Gradle build runs this automatically; use it for IDE indexing.
 sync:
     python3 tools/materialize_core.py
-
-# Fail if the generated tree is stale (useful in CI).
-sync-check:
-    python3 tools/materialize_core.py --check
 
 # Run the add-on's own 20 core test suites against the generated copy.
 verify:

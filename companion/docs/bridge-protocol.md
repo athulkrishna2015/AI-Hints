@@ -96,9 +96,8 @@ other actions return their result synchronously.
 
 Responses are `{ "ok": true, ... }` or `{ "ok": false, "error": "..." }`.
 
-The floating **✨** reviewer panel calls these actions directly. It is created
-only after `/state` returns successfully, so its presence means the bridge is
-active for the current card.
+Inline template controls call these actions directly. The bridge also exposes
+`POST /open-app` to launch the Companion from the inline JSON button's long-press.
 
 ### `GET /events?nid=<id>`
 
@@ -152,9 +151,8 @@ The add-on renderer calls `pycmd("ai_hints_…")`. `bridge.js` wraps the native
 Answering is handled entirely in JavaScript so it uses AnkiDroid's own
 scheduler. The Python side only reports which ease a UI button represents.
 
-The companion's ✨ panel translates taps straight into `/cmd` actions, so it
-does not depend on the renderer's DOM. Hint/option toggles click the renderer's
-existing control, keeping the two interfaces in sync.
+The hand-written `bridge.js` glue forwards renderer commands to `/cmd` and
+provides state/generation polling for AnkiDroid's reviewer WebView.
 
 ## App → JavaScript
 

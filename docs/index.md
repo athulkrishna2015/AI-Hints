@@ -2,6 +2,10 @@
 
 Welcome to the complete documentation for the **AI-Hints** Anki add-on.
 
+For Android review, setup and development, see the [AI-Hints Companion guide](../companion/README.md).
+
+For Android review and setup, see the [AI-Hints Companion guide](../companion/README.md).
+
 AI-Hints uses Artificial Intelligence to generate helpful hints and multiple-choice options for your flashcards during review, simulating real exam conditions by including the correct answer alongside plausible distractors.
 
 ## Quick Start
