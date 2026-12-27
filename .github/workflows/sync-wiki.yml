@@ -42,7 +42,6 @@ jobs:
           set -euo pipefail
           cp docs/*.md .wiki/
           cp README.md .wiki/Add-on-README.md
-          rm -f .wiki/index.md .wiki/features.md .wiki/configuration.md .wiki/config-reference.md .wiki/batch-generation.md .wiki/mobile-setup.md .wiki/troubleshooting.md .wiki/data-format.md .wiki/storage.md .wiki/frontend.md .wiki/architecture.md .wiki/setup.md
           cp companion/README.md .wiki/Companion-README.md
           for page in companion/docs/*.md; do
             cp "$page" ".wiki/Companion-$(basename "$page")"
