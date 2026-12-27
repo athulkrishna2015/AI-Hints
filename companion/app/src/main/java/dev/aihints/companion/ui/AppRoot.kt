@@ -244,6 +244,7 @@ fun AppRoot(
                                 settings.domStorageEnabled = true
                                 isVerticalScrollBarEnabled = false
                                 isHorizontalScrollBarEnabled = false
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 webViewClient = object : WebViewClient() {
                                     @Suppress("DEPRECATION")
                                     override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
