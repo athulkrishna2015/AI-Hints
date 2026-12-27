@@ -1456,7 +1456,7 @@
             targetBlocks = [null];
         } else if (isAddonActive && targetBlocks.length > 1) targetBlocks = targetBlocks.slice(0, 1);
 
-        if (targetBlocks.length === 0 && !isAddonActive && !hasOverrideData && jsonBlocks.length === 0 && containers.length === 0 && !window.aiHintsCurrentCard) {
+        if (targetBlocks.length === 0 && !isAddonActive && !hasOverrideData && jsonBlocks.length === 0 && containers.length === 0) {
             targetBlocks = [null];
         }
 
@@ -1882,6 +1882,9 @@
                     jsonBtn.title = 'No JSON data is available for this card';
                     setControlHandler(jsonBtn, (event) => {
                         if (event) { event.stopPropagation(); event.preventDefault(); }
+                        if (typeof window.ankiShowToast === 'function') {
+                            window.ankiShowToast('AI-Hints card data is not available. Sync the note with AI-Hints first.');
+                        }
                     });
                     btnBox.appendChild(jsonBtn);
                 } else if (data && !(data?._skipped && !isAddonActive)) {

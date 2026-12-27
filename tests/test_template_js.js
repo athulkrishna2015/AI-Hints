@@ -894,6 +894,44 @@ eval(scriptContent);
 const missingC2Controls = mobileMissingC2.getRendered().filter(el => el.className && el.className.includes('ai-hints-container'));
 if (missingC2Controls.length !== 0) throw new Error("Mobile c2 card without c2 data should render no AI-Hints container or controls");
 
+console.log("\n--- TEST 29b: STANDALONE NO-DATA CARD AFTER CARD TRANSITION STILL SHOWS 💡, 🎯, 📝 ---");
+global.window.aiHintsCurrentCard = { id: 'prev_standalone_card', ord: 0 };
+const standaloneAfterTransition = createMockDOM({
+    isAddonActive: false,
+    hasData: false,
+    isAnswerSide: false,
+    showExtraButtons: false
+});
+eval(scriptContent);
+const transContainer = standaloneAfterTransition.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!transContainer) throw new Error("Standalone no-data card should still render default controls when aiHintsCurrentCard is already set");
+const transLabels = transContainer.querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').map(btn => btn.textContent);
+for (const label of ['💡', '🎯', '📝']) {
+    if (!transLabels.includes(label)) throw new Error(`Standalone no-data card after transition missing default control ${label}: ${transLabels}`);
+}
+if (transLabels.includes('Generate AI Hints') || transLabels.includes('Clear') || transLabels.includes('🔄')) {
+    throw new Error(`Standalone no-data card rendered unexpected controls: ${transLabels}`);
+}
+
+console.log("\n--- TEST 29c: STANDALONE MOBILE CARD WITH DATA RENDERS EMOJI CONTROLS AND TOGGLES ---");
+global.window.aiHintsCurrentCard = undefined;
+const standaloneWithData = createMockDOM({
+    isAddonActive: false,
+    hasData: true,
+    isAnswerSide: false,
+    showExtraButtons: false,
+    data: { hints: ["Atomic number 6"], options: ["C", "O"], correct_answer: "C" }
+});
+eval(scriptContent);
+const swdContainer = standaloneWithData.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!swdContainer) throw new Error("Standalone mobile card with data should render container");
+const swdLabels = swdContainer.querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').map(btn => btn.textContent);
+for (const label of ['💡', '🎯', '📝']) {
+    if (!swdLabels.includes(label)) throw new Error(`Standalone mobile card with data missing control ${label}: ${swdLabels}`);
+}
+const swdHints = swdContainer.querySelector('.ai-hints-hint-list').querySelectorAll('li').map(li => li.innerHTML || li.textContent);
+if (!swdHints.includes("Atomic number 6")) throw new Error("Standalone mobile card with data should render its hint content");
+
 console.log("\n--- TEST 30: AUTHORITATIVE NULL IGNORES A STALE RAW C2 BLOCK ---");
 global.window.aiHintsCurrentCard = { id: 'stale_c2_card', ord: 1 };
 global.window.aiHintsUiConfig = { is_generating: false };

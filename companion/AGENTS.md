@@ -21,6 +21,16 @@ Every build goes through GitHub Actions:
 5. Test on the tablet (see below), fix, and **repeat**: commit → push →
    CI → download → install → test.
 
+### Build/test is not a release
+
+- A user request to build, install, or test authorizes only a CI APK build and
+  the requested device test. It does **not** authorize publishing a release.
+- Never dispatch the `Release` workflow, create or publish a GitHub release,
+  upload to AnkiWeb, or attach release assets unless the user separately gives
+  explicit release permission for that version.
+- Keep the APK as a CI artifact for testing until that explicit permission is
+  given. Do not treat a successful Build Companion APK workflow as a release.
+
 The workflow lives at `.github/workflows/build-apk.yml`. If it is missing
 or broken, fix and push the workflow first — do not fall back to a local
 build. Offline Python/JS syntax checks (`python3 -m py_compile`,

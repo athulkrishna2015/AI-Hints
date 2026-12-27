@@ -30,6 +30,18 @@ def renderer_tag(port: int) -> str:
     return f'<script src="http://127.0.0.1:{port}/template.js"></script>'
 
 
+def fallback_renderer_tag() -> str:
+    return (
+        "<script>"
+        "if(typeof window.aiHintsSetup!=='function'){"
+        "var s=document.createElement('script');"
+        "s.src='_ai_hints_template.js';"
+        "(document.head||document.documentElement).appendChild(s);"
+        "}"
+        "</script>"
+    )
+
+
 def build_block(
     field_name: str,
     template_html: str,
@@ -55,12 +67,15 @@ def build_block(
         '<div style="display:none;" id="ai-hints-meta" '
         'data-deck="{{Deck}}" data-type="{{Type}}" data-card="{{Card}}"></div>',
     )
-    # Both scripts come from the companion's local bridge, so no media sync is
-    # needed and the renderer always matches the bundled add-on core. Order
-    # matters: bridge.js installs window.aiHintsUiConfig (which flips
-    # template.js into add-on mode) before the renderer parses.
+    # Both scripts come from the companion's local bridge when it is running,
+    # so the renderer matches the bundled add-on core. Order matters: bridge.js
+    # installs window.aiHintsUiConfig (which flips template.js into add-on
+    # mode) before the renderer parses. When the companion app is stopped, both
+    # loopback script tags fail to load, so fall back to AnkiDroid's synced
+    # _ai_hints_template.js in collection.media for standalone controls.
     block = block.replace(
-        MEDIA_SCRIPT, f"{bridge_tag(port)}\n{renderer_tag(port)}"
+        MEDIA_SCRIPT,
+        f"{bridge_tag(port)}\n{renderer_tag(port)}\n{fallback_renderer_tag()}",
     )
     return block
 
@@ -129,6 +144,7 @@ def block_state(model: Dict[str, Any], port: int) -> List[Dict[str, Any]]:
                     "installed": present,
                     "bridge": bridge_tag(port) in html
                     and renderer_tag(port) in html,
+                    "offline_fallback": fallback_renderer_tag() in html,
                 }
             )
     return out

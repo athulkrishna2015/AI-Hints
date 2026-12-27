@@ -45,12 +45,29 @@ def sync_mobile_script():
                 logger.warning(f"AI-Hints Mobile Sync: could not read existing script ({e}); rewriting.")
 
         if should_copy:
+            # Remove any stale copy first so Anki's media.write_data writes to
+            # the exact _ai_hints_template.js filename instead of deduplicating
+            # to a suffixed copy while leaving the old script in place.
+            if os.path.exists(dest_path):
+                try:
+                    col.media.trash_files([dest_name])
+                except Exception:
+                    pass
+                if os.path.exists(dest_path):
+                    try:
+                        os.remove(dest_path)
+                    except OSError:
+                        pass
+
             # Prefer Anki's media tracker so the file registers with the
             # media DB and syncs to AnkiWeb reliably; fall back to a direct
             # write when the media-tracker API is unavailable or rejects
             # the payload type.
             try:
-                col.media.write_data(dest_name, new_content.encode("utf-8"))
+                written_name = col.media.write_data(dest_name, new_content.encode("utf-8"))
+                if isinstance(written_name, str) and written_name and written_name != dest_name:
+                    with open(dest_path, "w", encoding="utf-8") as f:
+                        f.write(new_content)
             except (AttributeError, TypeError):
                 try:
                     with open(dest_path, "w", encoding="utf-8") as f:

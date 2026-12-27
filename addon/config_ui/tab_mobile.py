@@ -112,36 +112,13 @@ class MobileTabMixin:
 
 
     def _get_full_template_block(self, field_name: str = None, template_html: str = "", is_cloze: bool = False, is_front: bool = False):
-        config_js = self._get_config_js()
-        
-        should_inject = False
-        if field_name:
-            if is_cloze and is_front:
-                # Always inject hidden cloze:field_name on the Front side of Cloze cards
-                # to bypass AnkiDroid's raw field cloze leakage protection.
-                should_inject = True
-            elif template_html:
-                has_field_tag = (
-                    f"{{{{{field_name}}}}}" in template_html or
-                    f":{field_name}}}" in template_html or
-                    f"cloze:{field_name}" in template_html
-                )
-                if not has_field_tag:
-                    should_inject = True
-            else:
-                should_inject = True
-                    
-        field_expr = f"cloze:{field_name}" if (is_cloze and is_front) else field_name
-        field_tag = f'<div style="display:none;">{{{{{field_expr}}}}}</div>' if should_inject else ""
-        return (
-            "<!-- AI-HINTS-BEGIN -->\n"
-            f"{field_tag}\n"
-            "<ai-hints></ai-hints>\n"
-            "<script>\n"
-            f"{config_js}\n"
-            "</script>\n"
-            "<script src='_ai_hints_template.js'></script>\n"
-            "<!-- AI-HINTS-END -->"
+        from ..mobile_sync import _get_full_template_block
+        return _get_full_template_block(
+            field_name,
+            template_html,
+            self._get_config_js(),
+            is_cloze=is_cloze,
+            is_front=is_front,
         )
 
     def _insert_template_block(self, template_html: str, block: str, is_cloze: bool = False, is_front: bool = False) -> str:
@@ -296,7 +273,9 @@ class MobileTabMixin:
             self.status_label.setText(msg)
             self._schedule_status_clear()
 
-            if count > 0 and hasattr(mw, "onSync"):
+            # Always sync on install so updated _ai_hints_template.js media
+            # reaches AnkiDroid even when card templates were already current.
+            if hasattr(mw, "onSync"):
                 mw.onSync()
         except Exception as e:
             self.status_label.setStyleSheet("color: #dc3545; font-weight: bold; font-size: 11px;")

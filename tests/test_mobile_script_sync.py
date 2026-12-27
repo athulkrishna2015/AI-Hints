@@ -108,6 +108,45 @@ class SyncMobileScriptTests(unittest.TestCase):
         self.assertIsInstance(result, str)
         self.assertIn("not found", result.lower())
 
+    def test_overwrites_stale_existing_script_even_if_write_data_deduplicates(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "_ai_hints_template.js")
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write("// stale older template.js")
+
+            col = MagicMock()
+            col.media.dir.return_value = d
+            trashed = []
+
+            def fake_trash(names):
+                trashed.extend(names)
+                for n in names:
+                    p_old = os.path.join(d, n)
+                    if os.path.exists(p_old):
+                        os.remove(p_old)
+
+            def fake_dedup_write_data(name, data):
+                target = name
+                if os.path.exists(os.path.join(d, target)):
+                    target = "_ai_hints_template-dedup.js"
+                with open(os.path.join(d, target), "wb") as f:
+                    f.write(data)
+                return target
+
+            col.media.trash_files.side_effect = fake_trash
+            col.media.write_data.side_effect = fake_dedup_write_data
+            self.mock_mw.col = col
+
+            result = self.sync()
+            self.assertIsNone(result)
+            self.assertEqual(trashed, ["_ai_hints_template.js"])
+            src_path = os.path.join(PROJECT_ROOT, "addon", "web", "template.js")
+            with open(src_path, "r", encoding="utf-8") as f:
+                expected = f.read()
+            self.assertEqual(open(dest, "r", encoding="utf-8").read(), expected)
+            self.assertFalse(os.path.exists(os.path.join(d, "_ai_hints_template-dedup.js")))
+
 
 class InsertTemplateBlockPlacementTests(unittest.TestCase):
     """Regression tests: back-side block placement.
