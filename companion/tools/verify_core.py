@@ -82,8 +82,6 @@ def main() -> int:
     addon = (args.addon or default_addon_dir()).expanduser().resolve()
     tests_dir = addon.parent / "tests" if addon.name == "addon" else addon / "tests"
     repo_tests = REPO_ROOT.parent.parent / "tests"
-    if not repo_tests.is_dir():
-        repo_tests = REPO_ROOT.parent.parent.parent / "tests"
     if addon.resolve() == CORE.resolve() and repo_tests.is_dir():
         tests_dir = repo_tests
     if not tests_dir.is_dir():
@@ -105,12 +103,18 @@ def main() -> int:
             fixer = addon / "addon" / "latex_fixer"
         if not fixer.is_dir() and (CORE / "latex_fixer").is_dir():
             fixer = CORE / "latex_fixer"
-        if fixer.is_dir():
+        if (fixer / "__init__.py").is_file():
             shutil.copytree(fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         else:
             local_fixer = tests_dir.parent / "addon" / "latex_fixer"
-            if local_fixer.is_dir():
+            if (local_fixer / "__init__.py").is_file():
                 shutil.copytree(local_fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            elif (CORE / "latex_fixer" / "__init__.py").is_file():
+                shutil.copytree(
+                    CORE / "latex_fixer",
+                    root / "latex_fixer",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
         (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
         (root / "tests").mkdir()
         for name in TESTS:

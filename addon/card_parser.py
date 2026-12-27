@@ -248,6 +248,12 @@ class CardParser:
                             )
                         except Exception:
                             pass
+                    if (
+                        self._latex_output_format() == "dollars"
+                        and text == str(value).strip()
+                        and re.fullmatch(r"[A-Za-z](?:_[A-Za-z0-9]+|\^[A-Za-z0-9]+)+", text)
+                    ):
+                        text = f"${text}$"
                     if self.mathjax_format == "tags":
                         text = self._convert_to_mathjax_tags(text)
                     
