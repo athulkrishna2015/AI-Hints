@@ -99,6 +99,14 @@ jobs:
             exit 1
           fi
 
+      - name: Read Companion version
+        id: app-version
+        working-directory: companion
+        run: |
+          version="$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
         working-directory: companion
         env:
@@ -168,17 +176,21 @@ jobs:
           sha256sum "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" > SHA256SUMS
           gh release upload "$RELEASE_TAG" "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY"
 
-      - name: Publish latest Companion APK
+      - name: Publish latest signed Companion APK
         if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.prepare_release != true && inputs.release_version == '')
+        working-directory: companion
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.app-version.outputs.version }}
         run: |
+          apk="AI-Hints-Companion-v${VERSION}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          sha256sum "$apk" > SHA256SUMS
           gh release view companion-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create companion-latest --repo "$GITHUB_REPOSITORY" \
               --title "AI-Hints Companion (latest CI build)" \
-              --notes "Latest debug APK built from companion/ in this repository."
-          gh release upload companion-latest companion/app/build/outputs/apk/debug/app-debug.apk \
-            --repo "$GITHUB_REPOSITORY" --clobber
+              --notes "Latest CI APK built from companion/ in this repository. Signed with the persistent Companion project key and suitable for in-place updates."
+          gh release upload companion-latest "$apk" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Stage a versioned release draft
         if: github.event_name == 'workflow_dispatch' && inputs.prepare_release == true && inputs.release_version != '' && inputs.release_version_code != '' && inputs.release_tag == '' && github.ref == 'refs/heads/master'

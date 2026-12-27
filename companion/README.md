@@ -80,7 +80,8 @@ update from the [signed v1.0.0 release](https://github.com/athulkrishna2015/AI-H
 Future versioned releases use tags named `companion-v<version>`; CI builds the
 APK with the tag's version, signs with the persistent project key, and attaches
 the APK and `SHA256SUMS` to the existing GitHub release. The rolling
-`companion-latest` release is for development builds only. Never replace or
+`companion-latest` release carries the latest signed CI APK and checksum; use
+the versioned release for stable downloads. Never replace or
 delete a published versioned release. See [development and release details](docs/development.md).
 
 To prepare a new release, dispatch **Build Companion APK** from `master` with
