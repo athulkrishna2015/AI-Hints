@@ -59,10 +59,27 @@ jobs:
           python3 tools/materialize_core.py
           python3 tools/verify_core.py
 
+      - name: Prepare persistent signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            key="$RUNNER_TEMP/aihints-ci.p12"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+            echo "ANDROID_KEYSTORE_FILE=$key" >> "$GITHUB_ENV"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 is missing; refusing to create an update-incompatible APK." >&2
+            exit 1
+          fi
+
       - name: Build debug APK
         working-directory: companion
         env:
           CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew :app:assembleDebug --console=plain
 
       - uses: actions/upload-artifact@v4
