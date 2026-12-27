@@ -224,6 +224,11 @@ class BridgeServer(
         if (origin == null || origin == "null") return true
         return origin.startsWith("http://127.0.0.1") ||
             origin.startsWith("http://localhost") ||
-            origin.startsWith("http://[::1]")
+            origin.startsWith("http://[::1]") ||
+            // AnkiDroid 2.26 "New study screen" serves card HTML through
+            // AndroidX WebKit's asset loader, so reviewer fetch() calls
+            // arrive with this origin. Only a local WebView using the
+            // asset loader can produce it; a remote web page cannot.
+            origin.startsWith("https://appassets.androidplatform.net")
     }
 }
