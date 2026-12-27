@@ -621,11 +621,18 @@
                 sendCommand({ action: "clear" });
             });
         });
+        toolbarButtons.openApp = panelButton("Open Companion", "Open the AI-Hints Companion app", function () {
+            fetch(BASE + "/open-app", { method: "POST" }).then(function (response) {
+                if (!response.ok) showBanner("AI-Hints Companion could not be opened. Tap here to retry.");
+            }).catch(function () {
+                showBanner("AI-Hints Companion could not be opened. Tap here to retry.");
+            });
+        });
         [
             toolbarButtons.generate, toolbarButtons.model,
             toolbarButtons.hints, toolbarButtons.options,
             toolbarButtons.refresh, toolbarButtons.skip,
-            toolbarButtons.clear
+            toolbarButtons.clear, toolbarButtons.openApp
         ].forEach(function (button) { panel.appendChild(button); });
 
         toolbar = document.createElement("button");
