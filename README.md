@@ -13,9 +13,11 @@
 
 ## Preview
 
-| Reviewer: hints and MCQs | Configuration |
-| --- | --- |
-| <img width="420" alt="AI-Hints reviewer showing progressive hints and multiple-choice options" src="https://github.com/user-attachments/assets/b3b54ab4-fefb-44cf-85c4-3cf02b7cbe88" /> | <img width="420" alt="AI-Hints configuration window" src="https://github.com/user-attachments/assets/90a4fea1-bd1d-4dc8-8052-218b017b6131" /> |
+<p><strong>Reviewer: hints and MCQs</strong></p>
+<p><img width="420" alt="AI-Hints reviewer showing progressive hints and multiple-choice options" src="https://github.com/user-attachments/assets/b3b54ab4-fefb-44cf-85c4-3cf02b7cbe88" /></p>
+
+<p><strong>Configuration</strong></p>
+<p><img width="420" alt="AI-Hints configuration window" src="https://github.com/user-attachments/assets/90a4fea1-bd1d-4dc8-8052-218b017b6131" /></p>
 
 <p align="center"><img width="220" alt="AI-Hints mobile card view" src="https://github.com/user-attachments/assets/1965d9f5-c353-423d-8721-c7581aecae82" /></p>
 

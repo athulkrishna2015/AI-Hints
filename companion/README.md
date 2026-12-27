@@ -26,6 +26,22 @@ AnkiDroid renders the card; the companion app serves the add-on's own renderer
 and AI engine over a loopback HTTP bridge and talks to AnkiDroid through its
 external ContentProvider API.
 
+## Screenshots
+
+Captured from the CI-built Companion on an Android 14 emulator. The Support
+dialog images together show the complete optional support popup, including its
+UPI, Bitcoin, and Ethereum QR codes.
+
+### Status
+
+![AI-Hints Companion status screen](screenshots/companion-status.png)
+
+### Support and QR codes
+
+![Support dialog with Ko-fi, UPI QR code, and Bitcoin QR code](screenshots/companion-support-top.png)
+
+![Support dialog with Bitcoin and Ethereum QR codes and payment addresses](screenshots/companion-support-bottom.png)
+
 ## How it fits together
 
 ```
@@ -51,16 +67,14 @@ AI-Hints Companion (foreground service)
 
 The Companion's existing Git history is preserved in this repository.
 
-| Document | Contents |
-| --- | --- |
-| [Setup](docs/setup.md) | AnkiDroid API, install, permissions, first card |
-| [Architecture](docs/architecture.md) | Components, data flow, security, undo |
-| [Bridge protocol](docs/bridge-protocol.md) | HTTP/SSE endpoints, commands, JS API |
-| [Configuration](docs/configuration.md) | `meta.json` import, API keys, batch |
-| [Updating shared code](docs/updating-the-addon.md) | Shared source, verify, CI |
-| [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
-| [Development](docs/development.md) | Toolchain, layout, adding commands |
-| [Changelog](CHANGELOG.md) | Companion release history and upgrade notes |
+- [Setup](docs/setup.md) — AnkiDroid API, install, permissions, first card
+- [Architecture](docs/architecture.md) — Components, data flow, security, undo
+- [Bridge protocol](docs/bridge-protocol.md) — HTTP/SSE endpoints, commands, JS API
+- [Configuration](docs/configuration.md) — `meta.json` import, API keys, batch
+- [Updating shared code](docs/updating-the-addon.md) — Shared source, verify, CI
+- [Troubleshooting](docs/troubleshooting.md) — Symptoms and fixes
+- [Development](docs/development.md) — Toolchain, layout, adding commands
+- [Changelog](CHANGELOG.md) — Companion release history and upgrade notes
 
 For broader add-on configuration, feature, data, and storage documentation,
 start at the [AI-Hints add-on documentation index](../docs/index.md). Companion
