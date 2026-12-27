@@ -9,7 +9,7 @@
 
 **Install from AnkiWeb:** code **`2119980872`** · [Open the AnkiWeb listing](https://ankiweb.net/shared/info/2119980872)
 
-[User Wiki](https://github.com/athulkrishna2015/AI-Hints/wiki) · [Companion app](https://github.com/athulkrishna2015/AI-Hints-Companion) · [Developer setup](docs/setup.md) · [Architecture](docs/architecture.md)
+[User Wiki](https://github.com/athulkrishna2015/AI-Hints/wiki) · [Companion app](companion/) · [Developer setup](docs/setup.md) · [Architecture](docs/architecture.md)
 
 ## Preview
 
@@ -40,11 +40,11 @@
 
 On desktop, open **Config → Mobile Support → One-Click Install: Setup All Note Types**, then sync your PC and mobile device. The synced renderer displays generated content without a mobile add-on.
 
-See the Wiki's [Mobile Support](https://github.com/athulkrishna2015/AI-Hints/wiki/Mobile-Support) for AnkiMobile tap-zone setup, AnkiWeb behavior, and clean removal. For on-device generation and native AnkiDroid integration, see [AI-Hints Companion](https://github.com/athulkrishna2015/AI-Hints-Companion).
+See the Wiki's [Mobile Support](https://github.com/athulkrishna2015/AI-Hints/wiki/Mobile-Support) for AnkiMobile tap-zone setup, AnkiWeb behavior, and clean removal. For on-device generation and native AnkiDroid integration, see [AI-Hints Companion](companion/).
 
 ## Related Tools
 
-- [AI-Hints Companion](https://github.com/athulkrishna2015/AI-Hints-Companion) — Android app for AnkiDroid with shared AI-Hints functionality.
+- [AI-Hints Companion](companion/) — Android app for AnkiDroid with shared AI-Hints functionality.
 - [Remove-Clozes](https://github.com/athulkrishna2015/Remove-Clozes-Cursor-aware-cloze-remover) — cursor-aware cloze removal that can clean up stale AI hints.
 
 ## Documentation
@@ -55,4 +55,4 @@ See the Wiki's [Mobile Support](https://github.com/athulkrishna2015/AI-Hints/wik
 
 ## License
 
-MIT licensed; see the [Companion repository's license file](https://github.com/athulkrishna2015/AI-Hints-Companion/blob/master/LICENSE).
+MIT licensed; see the [Companion license file](companion/LICENSE).
