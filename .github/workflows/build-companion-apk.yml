@@ -47,7 +47,7 @@ permissions:
 
 concurrency:
   group: companion-apk-${{ github.ref }}
-  cancel-in-progress: true
+  queue: max
 
 jobs:
   build:
