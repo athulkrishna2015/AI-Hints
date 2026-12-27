@@ -237,6 +237,17 @@ class CardParser:
                     text = self._strip_ai_hallucinations(text)
                     
                     text = self._normalize_math_text(text)
+                    if text == str(value).strip() and re.search(r"[\\_^{}]", text):
+                        try:
+                            from .latex_fixer import _wrap_bare_math_tokens
+
+                            text = normalize_math_text(
+                                _wrap_bare_math_tokens(text),
+                                output_format=self._latex_output_format(),
+                                fix_latex=self.fix_latex,
+                            )
+                        except Exception:
+                            pass
                     if self.mathjax_format == "tags":
                         text = self._convert_to_mathjax_tags(text)
                     

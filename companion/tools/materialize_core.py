@@ -43,6 +43,7 @@ FILES = [
 
 DIRS = [
     "json_repair",
+    "latex_fixer",
     # The renderer ships inside the vendored core too: upstream regression tests
     # read addon/web/template.js, and keeping it here lets those tests run.
     "web",
