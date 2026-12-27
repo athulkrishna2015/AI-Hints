@@ -1296,11 +1296,9 @@
 
         // If no data blocks and no containers, and not in active addon mode, we still need to potentially 
         // show the "Generate" button if that's enabled, or check for HTML containers.
-        if (jsonBlocks.length === 0 && containers.length === 0 && !hasOverrideData && !isAddonActive && !mobileCfg.showExtraButtons) {
-            // Ensure any static containers are hidden if we are not rendering the interactive UI
-            containers.forEach(c => c.style.display = 'none');
-            return;
-        }
+        // Standalone mobile/AnkiWeb cards still render the three default
+        // controls when no add-on bridge or JSON block is present. The hints,
+        // options and JSON views remain empty until card data is available.
 
         // Always hide original static containers from the page when rendering the interactive UI
         containers.forEach(c => {
@@ -1309,11 +1307,13 @@
             }
         });
 
-        const useEmojis = !isAddonActive && mobileCfg.useEmojis;
+        // Keep compact icon-only controls on small standalone/mobile screens;
+        // this is independent of the old optional emoji setting.
+        const useEmojis = !isAddonActive;
         const showExtra = isAddonActive || mobileCfg.showExtraButtons;
 
         const labels = {
-            generate: (isAddonActive && !manualData) ? "Generate AI Hints" : "Regenerate",
+            generate: (isAddonActive && !manualData) ? "Generate AI Hints" : (useEmojis ? "✨" : "Regenerate"),
             hints: useEmojis ? "💡" : "Show Hints",
             options: useEmojis ? "🎯" : "Show Options",
             refresh: useEmojis ? "🔄" : "Refresh",
@@ -1456,6 +1456,10 @@
             targetBlocks = [null];
         } else if (isAddonActive && targetBlocks.length > 1) targetBlocks = targetBlocks.slice(0, 1);
 
+        if (targetBlocks.length === 0 && !isAddonActive && !hasOverrideData && jsonBlocks.length === 0 && containers.length === 0 && !window.aiHintsCurrentCard) {
+            targetBlocks = [null];
+        }
+
         // Ensure we clear the placeholder if we are about to render something (or even if we are not, if it was stale)
         const placeholder = document.querySelector('ai-hints');
         if (placeholder) placeholder.innerHTML = '';
@@ -1580,7 +1584,7 @@
                     const genBtn = document.createElement('button');
                     genBtn.className = 'ai-hints-btn';
                     genBtn.dataset.aiHintsAction = 'generate';
-                    genBtn.textContent = hasContent ? "Regenerate" : "Generate AI Hints";
+                    genBtn.textContent = hasContent ? (useEmojis ? "✨" : "Regenerate") : labels.generate;
                     // Resting label, used to restore the button after a failed/offline
                     // attempt. The click handler overwrites textContent with the
                     // optimistic "Generating..." label, so capturing it later is wrong.
@@ -1595,12 +1599,12 @@
                     }
 
                     if (generationEnabled && uiCfg.is_lingering) {
-                        genBtn.textContent = "⏳ Waiting for higher-priority model… (Stop)";
+                        genBtn.textContent = useEmojis ? "⏳" : "⏳ Waiting for higher-priority model… (Stop)";
                         genBtn.disabled = false;
                         genBtn.title = "Click to stop generation";
                         genBtn.classList.add('ai-hints-btn-lingering');
                     } else if (generationEnabled && uiCfg.is_generating) {
-                        genBtn.textContent = "✨ Generating... (Stop)";
+                        genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                         genBtn.disabled = false;
                         genBtn.title = "Click to stop generation";
                         genBtn.classList.add('ai-hints-btn-generating');
@@ -1617,7 +1621,7 @@
                     let modelPickerHoldTriggered = false;
                     const generateWithSelectedModel = (provider, model, variant) => {
                         genBtn.classList.add('ai-hints-btn-generating');
-                        genBtn.textContent = '✨ Generating... (Stop)';
+                        genBtn.textContent = useEmojis ? '✨' : '✨ Generating... (Stop)';
                         genBtn.title = 'Click to stop generation';
                         if (typeof pycmd === 'function') {
                             const payload = {action: 'ai_hints_generate_override', provider, model};
@@ -1688,12 +1692,12 @@
                         if (e) { e.stopPropagation(); e.preventDefault(); }
                         if (genBtn.classList.contains('ai-hints-btn-generating') || genBtn.classList.contains('ai-hints-btn-lingering')) {
                             genBtn.disabled = true;
-                            genBtn.textContent = "Stopping...";
+                            genBtn.textContent = useEmojis ? "⏹️" : "Stopping...";
                             if (typeof pycmd === 'function') pycmd('ai_hints_cancel');
                         } else if (e.altKey) {
                             openModelPicker((provider, model, variant) => {
                                 genBtn.disabled = false;
-                                genBtn.textContent = "✨ Generating... (Stop)";
+                                genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                                 genBtn.title = "Click to stop generation";
                                 genBtn.classList.remove('ai-hints-btn-pregenerating');
                                 genBtn.classList.add('ai-hints-btn-generating');
@@ -1705,7 +1709,7 @@
                             });
                         } else {
                             genBtn.disabled = false;
-                            genBtn.textContent = "✨ Generating... (Stop)";
+                            genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                             genBtn.title = "Click to stop generation";
                             // Switch to foreground style immediately
                             genBtn.classList.remove('ai-hints-btn-pregenerating');
@@ -1803,6 +1807,25 @@
                     if (state.hints && hSection) renderMath(hSection);
                     if (state.options && oSection) renderMath(oSection);
                     if (hasOverrideData) saveState();
+                } else if (!isAddonActive && !data?._skipped) {
+                    // Before the Companion bridge existed, standalone templates
+                    // always showed these controls. Keep them visible on
+                    // AnkiDroid/AnkiWeb even when no bridge supplied card data.
+                    const addUnavailableControl = (action, label, title) => {
+                        const btn = createControl();
+                        btn.dataset.aiHintsAction = action;
+                        btn.textContent = label;
+                        btn.title = title;
+                        setControlHandler(btn, (event) => {
+                            if (event) { event.stopPropagation(); event.preventDefault(); }
+                            if (typeof window.ankiShowToast === 'function') {
+                                window.ankiShowToast('AI-Hints card data is not available. Sync the note with AI-Hints first.');
+                            }
+                        });
+                        btnBox.appendChild(btn);
+                    };
+                    addUnavailableControl('toggle-hints', labels.hints, 'No hints are available for this card');
+                    addUnavailableControl('toggle-options', labels.options, 'No options are available for this card');
                 }
 
                 // Clear stays available for existing/skipped data even when this
@@ -1850,10 +1873,18 @@
                     container.appendChild(view);
                 }
 
-                // Show JSON button: always available whenever there is card data, including on
-                // mobile (AnkiDroid/AnkiMobile) where the Python addon is not active and the
-                // extra-buttons toggle may be off. On mobile, skipped cards show no buttons.
-                if (data && !(data?._skipped && !isAddonActive)) {
+                // Show JSON button: always available on mobile, even if a standalone
+                // card currently has no parsed JSON block.
+                if (!isAddonActive && !data && !data?._skipped) {
+                    const jsonBtn = createControl();
+                    jsonBtn.dataset.aiHintsAction = 'show-json';
+                    jsonBtn.textContent = labels.json;
+                    jsonBtn.title = 'No JSON data is available for this card';
+                    setControlHandler(jsonBtn, (event) => {
+                        if (event) { event.stopPropagation(); event.preventDefault(); }
+                    });
+                    btnBox.appendChild(jsonBtn);
+                } else if (data && !(data?._skipped && !isAddonActive)) {
                     const jsonBtn = createControl();
                     jsonBtn.dataset.aiHintsAction = 'show-json';
                     jsonBtn.textContent = labels.json;
@@ -1876,6 +1907,7 @@
                         }
                     };
                     const startCompanionHold = (event) => {
+                        if (!isAddonActive) return;
                         if (event && event.type === 'mousedown' && event.button !== 0) return;
                         if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTriggered = false;
@@ -1888,10 +1920,12 @@
                         if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTimer = null;
                     };
-                    jsonBtn.addEventListener('pointerdown', startCompanionHold);
-                    jsonBtn.addEventListener('pointerup', cancelCompanionHold);
-                    jsonBtn.addEventListener('pointercancel', cancelCompanionHold);
-                    jsonBtn.addEventListener('pointerleave', cancelCompanionHold);
+                    if (isAddonActive) {
+                        jsonBtn.addEventListener('pointerdown', startCompanionHold);
+                        jsonBtn.addEventListener('pointerup', cancelCompanionHold);
+                        jsonBtn.addEventListener('pointercancel', cancelCompanionHold);
+                        jsonBtn.addEventListener('pointerleave', cancelCompanionHold);
+                    }
                     jsonBtn.addEventListener('click', (event) => {
                         if (companionHoldTriggered) {
                             companionHoldTriggered = false;
@@ -1899,7 +1933,7 @@
                             event.stopPropagation();
                         }
                     }, true);
-                    jsonBtn.addEventListener('contextmenu', (event) => {
+                    if (isAddonActive) jsonBtn.addEventListener('contextmenu', (event) => {
                         event.preventDefault();
                         cancelCompanionHold();
                         if (!companionHoldTriggered) openCompanionFromJson();
@@ -2303,7 +2337,7 @@
                     btn.classList.add('ai-hints-btn-lingering');
                 } else if (uiCfg.is_generating) {
                     btn.disabled = false;
-                    btn.textContent = "✨ Generating... (Stop)";
+                    btn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                     btn.title = "Click to stop generation";
                     btn.classList.remove('ai-hints-btn-pregenerating');
                     btn.classList.remove('ai-hints-btn-lingering');
@@ -2326,7 +2360,7 @@
                         // was just removed, which left a fake generating button with no
                         // pulse background.
                         const oldTxt = btn.dataset.restLabel || btn.textContent;
-                        btn.textContent = "❌ " + (status || "Failed");
+                        btn.textContent = useEmojis ? "❌" : ("❌ " + (status || "Failed"));
                         if (errorMsg) btn.title = errorMsg;
                         setTimeout(() => { btn.textContent = oldTxt; btn.title = ""; }, 3000);
                     } else if (!active) {

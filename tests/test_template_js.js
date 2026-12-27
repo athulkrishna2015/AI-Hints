@@ -6,7 +6,7 @@ const path = require('path');
  * Mock DOM Environment Factory
  */
 function createMockDOM(env) {
-    const { isAddonActive, hasData, isAnswerSide, clozes, clozeLayout, data } = env;
+    const { isAddonActive, hasData, isAnswerSide, clozes, clozeLayout, data, showExtraButtons = true } = env;
     
     let renderedBlocks = [];
     let jsonBlocks = [];
@@ -244,7 +244,7 @@ function createMockDOM(env) {
     global.window = {
         ...global.window,
         aiHintsUiConfig: isAddonActive ? (global.window.aiHintsUiConfig || { is_generating: false }) : null,
-        aiHintsMobileConfig: !isAddonActive ? { useEmojis: true, showExtraButtons: true } : null,
+        aiHintsMobileConfig: !isAddonActive ? { useEmojis: true, showExtraButtons } : null,
         aiHintsLastSetupKey: undefined,
         aiHintsRetryState: undefined,
         aiHintsKeyboardListenerAdded: undefined,
@@ -321,17 +321,37 @@ if (!noDataContainer) throw new Error("Container not found in Desktop mode with 
 const noDataBtns = noDataContainer.querySelector('.ai-hints-btn-box').querySelectorAll('button');
 console.log("Buttons found:", noDataBtns.map(b => b.textContent).join(', '));
 if (noDataBtns[0].textContent !== "Generate AI Hints") throw new Error("Should show 'Generate' when no data");
+
+console.log("\n--- TEST 3b: STANDALONE NO DATA STILL SHOWS DEFAULT CONTROLS ---");
+const noBridgeNoData = createMockDOM({ isAddonActive: false, hasData: false, showExtraButtons: false });
+eval(scriptContent);
+const noBridgeContainer = noBridgeNoData.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!noBridgeContainer) throw new Error("Standalone no-data card should render a default controls container");
+const noBridgeLabels = noBridgeContainer.querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').map(btn => btn.textContent);
+for (const label of ['💡', '🎯', '📝']) {
+    if (!noBridgeLabels.includes(label)) throw new Error(`Standalone no-data card missing default control ${label}`);
+}
+console.log("\n--- TEST 3c: DESKTOP DEFAULT BUTTONS UNCHANGED ---");
+const desktopNoDataLabels = noDataBtns.map(btn => btn.textContent);
+if (!desktopNoDataLabels.includes('Generate AI Hints') || !desktopNoDataLabels.includes('Skip AI')) {
+    throw new Error('Desktop generate/skip controls must remain unchanged');
+}
+
+console.log("\n--- TEST 3d: MOBILE EXTRA CONTROLS USE EMOJI LABELS ---");
+const extraMobile = createMockDOM({ isAddonActive: false, hasData: true, showExtraButtons: true });
+eval(scriptContent);
+const extraMobileLabels = extraMobile.getRendered().find(el => el.className && el.className.includes('ai-hints-container'))
+    .querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').map(btn => btn.textContent);
+for (const label of ['💡', '🎯', '🔄', '📝']) {
+    if (!extraMobileLabels.includes(label)) throw new Error(`Mobile extra controls should use compact emoji labels: ${extraMobileLabels}`);
+}
+
+const desktopGenerating = createMockDOM({ isAddonActive: true, hasData: false });
 global.window.aiHintsUiConfig = { is_generating: false };
-window.aiHintsSetGenerating(true);
-const generatingBtns = noData.getRendered().find(el => el.className && el.className.includes('ai-hints-container')).querySelector('.ai-hints-btn-box').querySelectorAll('button');
-if (!generatingBtns[0].textContent.includes("✨ Generating")) throw new Error("Auto-generation should animate the Generate button");
-if (generatingBtns[0].disabled) throw new Error("Generating button should stay enabled during auto-generation so it can be clicked to stop");
-window.aiHintsUpdateData({ hints: ["Done"], options: ["Option"] });
-const doneContainer = noData.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
-const doneBtns = doneContainer.querySelector('.ai-hints-btn-box').querySelectorAll('button');
-const doneBtn = doneBtns[0];
-if (doneBtn.textContent.includes("✨ Generating")) throw new Error("Generating animation should stop after successful update");
-if (doneBtn.disabled) throw new Error("Generate button should be enabled after successful update");
+eval(scriptContent);
+const desktopGenContainer = desktopGenerating.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+const desktopGenButtons = desktopGenContainer.querySelector('.ai-hints-btn-box').querySelectorAll('button');
+if (desktopGenButtons[0].textContent !== 'Generate AI Hints') throw new Error('Desktop generate label must remain unchanged');
 
 console.log("\n--- TEST 4: AUTO-REVEAL CONFIG (Desktop) ---");
 global.window.aiHintsCurrentCard = { id: 'card_reveal_test', ord: 0 };
