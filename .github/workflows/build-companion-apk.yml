@@ -144,7 +144,7 @@ jobs:
             echo "Release already exists; tag rebuild must not replace a published release." >&2
             exit 1
           fi
-          app_version="$(awk -F'"' '/versionName = / {print $2; exit}' app/build.gradle.kts)"
+          app_version="$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
           test "$version" = "$app_version" || { echo "Release tag $version does not match app version $app_version" >&2; exit 1; }
 
       - uses: actions/upload-artifact@v4
@@ -194,7 +194,7 @@ jobs:
           esac
           app_version="$(awk -F'"' '/versionName = / {print $2; exit}' app/build.gradle.kts)"
           test "$VERSION" = "$app_version" || { echo "Requested $VERSION but app is $app_version" >&2; exit 1; }
-          app_version_code="$(awk '/versionCode = / {print $3; exit}' app/build.gradle.kts)"
+          app_version_code="$(grep -E 'versionCode = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')"
           test "$VERSION_CODE" = "$app_version_code" || { echo "Requested versionCode $VERSION_CODE but app is $app_version_code" >&2; exit 1; }
           case "$VERSION_CODE" in *[!0-9]*|'') echo "versionCode must be a positive integer" >&2; exit 1 ;; esac
           test "$VERSION_CODE" -gt 0
