@@ -99,12 +99,11 @@ def main() -> int:
         if not fixer.is_dir() and addon.name == "addon":
             fixer = addon / "addon" / "latex_fixer"
         if fixer.is_dir():
-            (root / "latex_fixer").symlink_to(fixer, target_is_directory=True)
+            shutil.copytree(fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         else:
-            # Repository-level tests import the nested add-on's bundled fixer.
             local_fixer = tests_dir.parent / "addon" / "latex_fixer"
             if local_fixer.is_dir():
-                (root / "latex_fixer").symlink_to(local_fixer, target_is_directory=True)
+                shutil.copytree(local_fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
         (root / "tests").mkdir()
         for name in TESTS:
