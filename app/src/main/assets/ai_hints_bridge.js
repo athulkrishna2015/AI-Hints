@@ -565,99 +565,11 @@
     // panel inside the card. It is only created after /state succeeds, which is
     // what "the bridge is active" means here.
     function ensureToolbar() {
-        if (toolbar) return;
-
-        panel = document.createElement("div");
-        panel.id = "ai-hints-action-panel";
-        panel.style.cssText = [
-            "position:fixed", "right:10px", "bottom:58px", "z-index:99997",
-            "display:none", "grid-template-columns:1fr 1fr", "gap:6px",
-            "width:min(78vw,280px)", "padding:8px", "border-radius:14px",
-            "background:rgba(255,255,255,.97)", "color:#111",
-            "box-shadow:0 8px 26px rgba(0,0,0,.28)", "font:13px/1.2 sans-serif"
-        ].join(";");
-
-        toolbarButtons.generate = panelButton("Generate", "Generate hints and options", function () {
-            if (isGenerating) {
-                isGenerating = false;
-                updateToolbar();
-                sendCommand({ action: "cancel" });
-                return;
-            }
-            isGenerating = true;
-            updateToolbar();
-            sendCommand({ action: "generate" }).then(function (result) {
-                if (result && result.ok === false) {
-                    isGenerating = false;
-                    stopGenPoll();
-                    updateToolbar();
-                }
-            });
-        });
-        toolbarButtons.model = panelButton("Model\u2026", "Choose a provider and model for this generation", function () {
-            openModelSheet();
-        });
-        toolbarButtons.hints = panelButton("Hints", "Show or hide the hints", function () {
-            clickRendererControl("hints");
-        });
-        toolbarButtons.options = panelButton("Options", "Show or hide the options", function () {
-            clickRendererControl("options");
-        });
-        toolbarButtons.refresh = panelButton("Refresh", "Re-read this card from the companion app", function () {
-            lastSignature = "";
-            refreshState();
-        });
-        toolbarButtons.skip = panelButton("Skip", "Skip AI generation for this card", function () {
-            if (lastHints && lastHints._skipped) {
-                sendCommand({ action: "unskip" });
-            } else {
-                askConfirm("Skip AI generation for this card?", function () {
-                    sendCommand({ action: "skip" });
-                });
-            }
-        });
-        toolbarButtons.clear = panelButton("Clear", "Permanently delete AI-Hints data from this card", function () {
-            askConfirm("Permanently delete hints from this card?", function () {
-                sendCommand({ action: "clear" });
-            });
-        });
-        toolbarButtons.openApp = panelButton("Open Companion", "Open the AI-Hints Companion app", function () {
-            fetch(BASE + "/open-app", { method: "POST" }).then(function (response) {
-                if (!response.ok) showBanner("AI-Hints Companion could not be opened. Tap here to retry.");
-            }).catch(function () {
-                showBanner("AI-Hints Companion could not be opened. Tap here to retry.");
-            });
-        });
-        [
-            toolbarButtons.generate, toolbarButtons.model,
-            toolbarButtons.hints, toolbarButtons.options,
-            toolbarButtons.refresh, toolbarButtons.skip,
-            toolbarButtons.clear, toolbarButtons.openApp
-        ].forEach(function (button) { panel.appendChild(button); });
-
-        toolbar = document.createElement("button");
-        toolbar.type = "button";
-        toolbar.id = "ai-hints-fab";
-        toolbar.textContent = "\u2728";
-        toolbar.title = "AI-Hints";
-        toolbar.setAttribute("aria-label", "AI-Hints actions");
-        toolbar.style.cssText = [
-            "position:fixed", "right:10px", "bottom:10px", "z-index:99997",
-            "width:42px", "height:42px", "border-radius:21px",
-            "border:1px solid rgba(0,0,0,.18)", "background:rgba(255,255,255,.95)",
-            "color:#111", "font-size:20px", "line-height:1",
-            "box-shadow:0 3px 12px rgba(0,0,0,.22)"
-        ].join(";");
-        toolbar.addEventListener("click", function (event) {
-            event.preventDefault();
-            event.stopPropagation();
-            panelOpen = !panelOpen;
-            panel.style.display = panelOpen ? "grid" : "none";
-        });
-
-        var host = document.body || document.documentElement;
-        host.appendChild(panel);
-        host.appendChild(toolbar);
+        // The reviewer template already provides inline actions. Do not add
+        // the former floating sparkle button or its duplicate action popup.
+        panel = null;
+        panelOpen = false;
+        toolbarButtons = {};
     }
 
     function panelButton(label, title, handler) {
