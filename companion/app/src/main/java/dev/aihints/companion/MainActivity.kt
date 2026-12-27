@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import dev.aihints.companion.anki.ContentProviderPort
 import dev.aihints.companion.core.AppLog
 import dev.aihints.companion.service.BridgeService
@@ -100,7 +101,23 @@ class MainActivity : ComponentActivity() {
     private fun handleViewIntent(intent: Intent?) {
         if (intent == null || intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
-        importFrom(uri)
+        val importUri = if (uri.scheme == "file") {
+            runCatching {
+                val file = java.io.File(requireNotNull(uri.path))
+                FileProvider.getUriForFile(
+                    this,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    file,
+                )
+            }.getOrElse {
+                AppLog.e("Could not grant access to JSON import", it)
+                Toast.makeText(this, "Could not access that JSON file", Toast.LENGTH_LONG).show()
+                return
+            }
+        } else {
+            uri
+        }
+        importFrom(importUri)
     }
 
     private fun importFrom(uri: android.net.Uri) {
