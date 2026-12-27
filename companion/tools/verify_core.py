@@ -82,6 +82,8 @@ def main() -> int:
     addon = (args.addon or default_addon_dir()).expanduser().resolve()
     tests_dir = addon.parent / "tests" if addon.name == "addon" else addon / "tests"
     repo_tests = REPO_ROOT.parent.parent / "tests"
+    if not repo_tests.is_dir():
+        repo_tests = REPO_ROOT.parent.parent.parent / "tests"
     if addon.resolve() == CORE.resolve() and repo_tests.is_dir():
         tests_dir = repo_tests
     if not tests_dir.is_dir():
@@ -101,20 +103,14 @@ def main() -> int:
         fixer = addon / "latex_fixer"
         if not fixer.is_dir() and addon.name == "addon":
             fixer = addon / "addon" / "latex_fixer"
+        if not fixer.is_dir() and (CORE / "latex_fixer").is_dir():
+            fixer = CORE / "latex_fixer"
         if fixer.is_dir():
             shutil.copytree(fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         else:
             local_fixer = tests_dir.parent / "addon" / "latex_fixer"
             if local_fixer.is_dir():
                 shutil.copytree(local_fixer, root / "latex_fixer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        if not (root / "latex_fixer").is_dir() and (CORE / "latex_fixer").is_dir():
-            # CI's checkout intentionally excludes the add-on's nested submodule;
-            # use the exact vendored copy the Android app materializes.
-            shutil.copytree(
-                CORE / "latex_fixer",
-                root / "latex_fixer",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
         (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
         (root / "tests").mkdir()
         for name in TESTS:
