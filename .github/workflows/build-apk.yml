@@ -85,7 +85,10 @@ jobs:
           set -euo pipefail
           APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
           "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/apk-certs.txt"
-          grep -F "35:FE:A4:ED:42:23:CC:D7:C6:2E:90:26:2C:5E:B2:CD:95:7D:98:0E:B5:AD:F6:F4:86:67:C6:E7:85:15:4C:65" "$RUNNER_TEMP/apk-certs.txt"
+          cat "$RUNNER_TEMP/apk-certs.txt"
+          ACTUAL="$(grep -i 'certificate SHA-256 digest' "$RUNNER_TEMP/apk-certs.txt" | head -1 | sed 's/.*: *//; s/://g' | tr '[:upper:]' '[:lower:]')"
+          EXPECTED="35fea4ed4223ccd7c62e90262c5eb2cd957d980eb5adf6f48667c6e785154c65"
+          test "$ACTUAL" = "$EXPECTED"
 
       - uses: actions/upload-artifact@v4
         with:
