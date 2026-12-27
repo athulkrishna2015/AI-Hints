@@ -287,8 +287,8 @@ fun AppRoot(
                             Image(
                                 bitmap = image.asImageBitmap(),
                                 contentDescription = "$label support QR code",
-                                modifier = Modifier.fillMaxWidth().height(220.dp).padding(vertical = 8.dp),
-                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                contentScale = ContentScale.FillWidth,
                             )
                         }
                     }
