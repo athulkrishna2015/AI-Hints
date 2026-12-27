@@ -220,8 +220,8 @@ jobs:
           apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           sha256sum "$apk" > SHA256SUMS
-          echo "apk=companion/$apk" >> "$GITHUB_OUTPUT"
-          echo "checksum=companion/SHA256SUMS" >> "$GITHUB_OUTPUT"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          echo "checksum=SHA256SUMS" >> "$GITHUB_OUTPUT"
 
       - name: Check AnkiWeb description size
         run: |
@@ -249,7 +249,6 @@ jobs:
           COMPANION_APK: ${{ steps.companion.outputs.apk }}
           COMPANION_CHECKSUM: ${{ steps.companion.outputs.checksum }}
           COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
-          COMPANION_DIR: ${{ github.workspace }}/companion
         run: |
           set -euo pipefail
           if [ "$IS_TAG" != "true" ]; then
@@ -260,11 +259,7 @@ jobs:
             gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
           fi
           if [ -n "$COMPANION_APK" ]; then
-            cp "$COMPANION_DIR/$COMPANION_APK" .
-            cp "$COMPANION_DIR/$COMPANION_CHECKSUM" .
-            COMPANION_APK="${COMPANION_APK##*/}"
-            COMPANION_CHECKSUM="${COMPANION_CHECKSUM##*/}"
-            gh release upload "$TAG" "$ASSET" "$COMPANION_APK" "$COMPANION_CHECKSUM" --clobber
+            gh release upload "$TAG" "$ASSET" "companion/$COMPANION_APK" "companion/$COMPANION_CHECKSUM" --clobber
           else
             gh release upload "$TAG" "$ASSET" --clobber
           fi
