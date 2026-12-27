@@ -39,8 +39,18 @@ permissions:
   contents: write # attach the .ankiaddon to the release
 
 jobs:
+  publish-companion:
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true && inputs.tag != ''
+    uses: ./.github/workflows/build-companion-apk.yml
+    with:
+      release_version: 1.0.1
+      release_version_code: '3'
+    secrets: inherit
+
   build-test-publish:
     runs-on: ubuntu-latest
+    needs: publish-companion
+    if: always() && (needs.publish-companion.result == 'success' || needs.publish-companion.result == 'skipped')
     steps:
       - name: Resolve and validate ref
         id: ref
@@ -101,44 +111,6 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Java
-        if: steps.ref.outputs.tagged == 'true'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android SDK
-        if: steps.ref.outputs.tagged == 'true'
-        uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
-
-      - name: Prepare Companion signing key
-        if: steps.ref.outputs.tagged == 'true'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 is missing; refusing an update-incompatible APK." >&2
-            exit 1
-          fi
-          key="$RUNNER_TEMP/aihints-ci.p12"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
-          echo "ANDROID_KEYSTORE_FILE=$key" >> "$GITHUB_ENV"
-
-      - name: Resolve Companion version
-        if: steps.ref.outputs.tagged == 'true'
-        working-directory: companion
-        run: |
-          set -euo pipefail
-          version=$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')
-          code=$(grep -E 'versionCode = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$code" =~ ^[1-9][0-9]*$ ]]
-          echo "COMPANION_VERSION=$version" >> "$GITHUB_ENV"
-          echo "COMPANION_VERSION_CODE=$code" >> "$GITHUB_ENV"
 
       - name: Derive version
         id: version
@@ -193,36 +165,6 @@ jobs:
           echo "ankiaddon=$file" >> "$GITHUB_OUTPUT"
           echo "Built $file"
 
-      - name: Build Companion APK
-        id: companion
-        if: steps.ref.outputs.tagged == 'true'
-        working-directory: companion
-        env:
-          CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
-          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
-          COMPANION_VERSION_CODE: ${{ env.COMPANION_VERSION_CODE }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if ! [[ "$COMPANION_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "companion_version must be a semantic X.Y.Z version." >&2
-            exit 1
-          fi
-          if ! [[ "$COMPANION_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Companion versionCode must be a positive integer." >&2
-            exit 1
-          fi
-          ./gradlew :app:assembleDebug \
-            -PcompanionVersionName="$COMPANION_VERSION" \
-            -PcompanionVersionCode="$COMPANION_VERSION_CODE" --console=plain
-          apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          sha256sum "$apk" > SHA256SUMS
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "checksum=SHA256SUMS" >> "$GITHUB_OUTPUT"
-
       - name: Check AnkiWeb description size
         run: |
           set -euo pipefail
@@ -246,9 +188,6 @@ jobs:
           IS_TAG: ${{ steps.ref.outputs.tagged }}
           VERSION: ${{ steps.version.outputs.version }}
           ASSET: ${{ steps.build.outputs.ankiaddon }}
-          COMPANION_APK: ${{ steps.companion.outputs.apk }}
-          COMPANION_CHECKSUM: ${{ steps.companion.outputs.checksum }}
-          COMPANION_VERSION: ${{ env.COMPANION_VERSION }}
         run: |
           set -euo pipefail
           if [ "$IS_TAG" != "true" ]; then
@@ -258,11 +197,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
           fi
-          if [ -n "$COMPANION_APK" ]; then
-            gh release upload "$TAG" "$ASSET" "companion/$COMPANION_APK" "companion/$COMPANION_CHECKSUM" --clobber
-          else
-            gh release upload "$TAG" "$ASSET" --clobber
-          fi
+          gh release upload "$TAG" "$ASSET" --clobber
 
       - name: Upload .ankiaddon to AnkiWeb
         if: steps.ref.outputs.dry_run != 'true' && steps.ref.outputs.tagged == 'true'
