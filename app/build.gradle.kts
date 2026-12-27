@@ -85,7 +85,20 @@ android {
         }
     }
 
+    signingConfigs {
+        create("ci") {
+            storeFile = file(System.getenv("ANDROID_KEYSTORE_FILE") ?: error("ANDROID_KEYSTORE_FILE is required"))
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
+        debug {
+            // Keep CI debug artifacts update-compatible across workflow runs.
+            signingConfig = signingConfigs.getByName("ci")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

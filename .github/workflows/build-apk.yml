@@ -50,11 +50,39 @@ jobs:
         run: |
           echo "CHAQUOPY_BUILD_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
 
+      - name: Configure stable CI signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          KEYSTORE="$RUNNER_TEMP/aihints-ci.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Verify materialised add-on core
         run: python3 tools/materialize_core.py
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: Verify stable APK signer
+        run: |
+          set -euo pipefail
+          apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/apk-certs.txt"
+          grep -F "35:FE:A4:ED:42:23:CC:D7:C6:2E:90:26:2C:5E:B2:CD:95:7D:98:0E:B5:AD:F6:F4:86:67:C6:E7:85:15:4C:65" "$RUNNER_TEMP/apk-certs.txt"
 
       - uses: actions/upload-artifact@v4
         with:

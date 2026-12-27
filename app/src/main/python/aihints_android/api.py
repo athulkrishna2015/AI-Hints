@@ -214,6 +214,8 @@ def command(nid: int, ord_: int, command_json: str) -> str:
             payload,
             provider=payload.get("provider"),
             model=payload.get("model"),
+            only_this_provider=bool(payload.get("provider")),
+            variant=payload.get("variant"),
         )
     if action == "cancel":
         return _json(engine.cancel(nid))
@@ -264,6 +266,8 @@ def _spawn_generate(
     payload: Dict[str, Any],
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    only_this_provider: bool = False,
+    variant: Optional[Dict[str, Any]] = None,
 ) -> str:
     if provider is None:
         provider = payload.get("provider")
@@ -276,6 +280,8 @@ def _spawn_generate(
             "ord_": ord_,
             "override_provider": provider or None,
             "override_model": model or None,
+            "only_this_provider": bool(only_this_provider),
+            "override_variant": variant if isinstance(variant, dict) else None,
             "is_pregen": bool(payload.get("isPregen")),
             "is_manual": True,
         },

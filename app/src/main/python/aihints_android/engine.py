@@ -511,6 +511,8 @@ class Engine:
         *,
         override_provider: Optional[str] = None,
         override_model: Optional[str] = None,
+        only_this_provider: bool = False,
+        override_variant: Optional[Dict[str, Any]] = None,
         is_pregen: bool = False,
         is_manual: bool = True,
         is_batch: bool = False,
@@ -581,7 +583,9 @@ class Engine:
                     front,
                     back,
                     override_provider=override_provider,
+                    only_this_provider=only_this_provider,
                     override_model=override_model,
+                    override_variant=override_variant,
                 )
             finally:
                 log_context.source = None
