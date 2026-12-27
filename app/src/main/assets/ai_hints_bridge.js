@@ -234,9 +234,13 @@
             "box-shadow:0 4px 14px rgba(0,0,0,.25)"
         ].join(";");
         banner.addEventListener("click", function () {
-            if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
-            banner = null;
+            // Ask the companion's foreground bridge service to open the app.
+            // The warning is also used for actual request failures; make the
+            // action useful in either case instead of merely dismissing it.
+            fetch(BASE + "/open-app", { method: "POST" }).catch(function () {});
         });
+        banner.style.cursor = "pointer";
+        banner.title = "Tap to open AI-Hints Companion";
         var host = document.getElementById("qa") || document.body || document.documentElement;
         host.appendChild(banner);
     }
@@ -282,7 +286,7 @@
         genPollTries = 0;
         genPollTimer = setInterval(async function () {
             genPollTries++;
-            if (CARD.nid === null || genPollTries > 90) { stopGenPoll(); return; }
+            if (CARD.nid === null || genPollTries > 900) { stopGenPoll(); return; }
             try {
                 var payload = await postJson("/state", {
                     nid: CARD.nid, ord: CARD.ord, isAnswer: CARD.isAnswer
@@ -293,9 +297,9 @@
                 stopGenPoll();
                 isGenerating = false;
                 applyState(payload);
-                if (!hadHints && typeof window.aiHintsSetGenerating === "function") {
+                if (!hadHints && payload.uiConfig.generation_error && typeof window.aiHintsSetGenerating === "function") {
                     window.aiHintsSetGenerating(false, "Failed",
-                        "Generation finished without hints (provider error).", CARD.id, false);
+                        payload.uiConfig.generation_error, CARD.id, false);
                 }
             } catch (e) { /* keep polling until the try budget runs out */ }
         }, 2000);
@@ -325,6 +329,12 @@
         }).then(function (result) {
             if (result && result.ok === false && result.error) {
                 toast("AI-Hints: " + result.error);
+            }
+            if (result && result.ok === false && (payload.action === "generate" || payload.action === "generate_override")) {
+                isGenerating = false;
+                stopGenPoll();
+                updateToolbar();
+                explainFailure(result);
             }
             if (result && result.ok && (payload.action === "generate" || payload.action === "generate_override")) {
                 startGenPoll();
@@ -517,6 +527,7 @@
             sendCommand({ action: "generate" }).then(function (result) {
                 if (result && result.ok === false) {
                     isGenerating = false;
+                    stopGenPoll();
                     updateToolbar();
                 }
             });
@@ -668,8 +679,7 @@
         closeModelSheet();
         var choices = (lastState && lastState.uiConfig && lastState.uiConfig.model_choices) || [];
         if (!choices.length) {
-            toast("AI-Hints: no models configured. Open the app to add an API key.");
-            return;
+            toast("AI-Hints: no models configured. Select a provider and model after configuring them in the companion app.");
         }
 
         modelSheet = document.createElement("div");
@@ -681,7 +691,7 @@
 
         var sheet = document.createElement("div");
         sheet.style.cssText = [
-            "width:100%", "max-width:520px", "max-height:72vh", "overflow:auto",
+            "width:100%", "max-width:520px", "max-height:82vh", "overflow:auto",
             "background:#fff", "color:#111", "border-radius:16px 16px 0 0",
             "padding:14px", "font:13px/1.3 sans-serif", "box-shadow:0 -6px 30px rgba(0,0,0,.3)"
         ].join(";");
@@ -691,52 +701,142 @@
         title.style.cssText = "font-weight:700;font-size:15px;margin-bottom:10px";
         sheet.appendChild(title);
 
+        function selectStyle() {
+            return "display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;" +
+                "border:1px solid rgba(0,0,0,.16);background:#fff;color:#111;font:500 13px sans-serif";
+        }
+        function fieldLabel(text) {
+            var label = document.createElement("div");
+            label.textContent = text;
+            label.style.cssText = "margin:12px 0 0;font-weight:600;color:#334155";
+            sheet.appendChild(label);
+        }
+        fieldLabel("Provider");
+        var providerSelect = document.createElement("select");
+        providerSelect.style.cssText = selectStyle();
         choices.forEach(function (choice) {
-            var provider = String(choice.provider || "");
-            var models = Array.isArray(choice.models) ? choice.models : [];
-            if (!provider || !models.length) return;
-            var heading = document.createElement("div");
-            heading.textContent = provider + (choice.enabled === false ? " (no key)" : "");
-            heading.style.cssText = "margin:10px 0 6px;font-weight:600;color:" +
-                (choice.enabled === false ? "#9a3412" : "#334155");
-            sheet.appendChild(heading);
-            models.forEach(function (model) {
-                var button = document.createElement("button");
-                button.type = "button";
-                button.textContent = model;
-                button.style.cssText = [
-                    "display:block", "width:100%", "margin:4px 0", "padding:10px",
-                    "border-radius:10px", "border:1px solid rgba(0,0,0,.12)",
-                    "background:#f8fafc", "color:#111", "font:500 13px/1.2 sans-serif",
-                    "text-align:left"
-                ].join(";");
-                button.addEventListener("click", function (event) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    closeModelSheet();
-                    isGenerating = true;
-                    updateToolbar();
-                    sendCommand({
-                        action: "generate_override",
-                        provider: provider,
-                        model: model
-                    });
-                });
-                sheet.appendChild(button);
-            });
+            var option = document.createElement("option");
+            option.value = String(choice.provider || "");
+            option.textContent = String(choice.provider || "") + (choice.enabled === false ? " (no key)" : "");
+            providerSelect.appendChild(option);
         });
+        sheet.appendChild(providerSelect);
+
+        fieldLabel("Model");
+        var modelSelect = document.createElement("select");
+        modelSelect.style.cssText = selectStyle();
+        sheet.appendChild(modelSelect);
+        var choiceForProvider = function () { return choices[providerSelect.selectedIndex] || {}; };
+        var fillModels = function () {
+            var choice = choiceForProvider();
+            modelSelect.innerHTML = "";
+            [["Enabled", choice.models || []], ["Disabled", choice.disabled_models || []]].forEach(function (groupData) {
+                if (!groupData[1].length) return;
+                var group = document.createElement("optgroup");
+                group.label = groupData[0];
+                groupData[1].forEach(function (model) {
+                    var option = document.createElement("option");
+                    option.value = model;
+                    option.textContent = (choice.blacklisted || []).indexOf(model) >= 0
+                        ? model + " (on cooldown)" : model;
+                    group.appendChild(option);
+                });
+                modelSelect.appendChild(group);
+            });
+            fillVariantDefaults();
+        };
+
+        fieldLabel("Variant (this generation only)");
+        function addVariantSelect(labelText, items) {
+            var select = document.createElement("select");
+            select.style.cssText = selectStyle();
+            items.forEach(function (item) {
+                var option = document.createElement("option");
+                option.value = item[0]; option.textContent = item[1];
+                select.appendChild(option);
+            });
+            select.setAttribute("aria-label", labelText);
+            sheet.appendChild(select);
+            return select;
+        }
+        var temperatureSelect = addVariantSelect("Temperature", [["", "Temperature: Saved"], ["0", "0"], ["0.3", "0.3"], ["0.7", "0.7"], ["1", "1.0"], ["1.5", "1.5"]]);
+        var thinkingSelect = addVariantSelect("Thinking", [["", "Thinking: Saved"], ["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]);
+        var maxTokensSelect = addVariantSelect("Max tokens", [["", "Max tokens: Saved"], ["1024", "1024"], ["2048", "2048"], ["4096", "4096"], ["8192", "8192"], ["16384", "16384"]]);
+        function fillVariantDefaults() {
+            var choice = choiceForProvider();
+            var model = modelSelect.value;
+            var saved = (choice.variants && choice.variants[model]) || {};
+            temperatureSelect.options[0].textContent = saved.temperature === undefined
+                ? "Temperature: Saved" : "Temperature: Saved (" + saved.temperature + ")";
+            thinkingSelect.options[0].textContent = saved.thinking
+                ? "Thinking: Saved (" + saved.thinking + ")"
+                : saved.reasoning_effort
+                ? "Thinking: Saved (" + saved.reasoning_effort + ")"
+                : saved.thinking_budget !== undefined ? "Thinking: Saved (budget " + saved.thinking_budget + ")" : "Thinking: Saved";
+            maxTokensSelect.options[0].textContent = saved.max_tokens === undefined
+                ? "Max tokens: Saved" : "Max tokens: Saved (" + saved.max_tokens + ")";
+            temperatureSelect.value = ""; thinkingSelect.value = ""; maxTokensSelect.value = "";
+        }
+        modelSelect.addEventListener("change", fillVariantDefaults);
+        providerSelect.addEventListener("change", fillModels);
+        fillModels();
+        var rememberedChoice = null;
+        try { rememberedChoice = JSON.parse(localStorage.getItem("aiHintsLastModelOverride") || "null"); } catch (e) {}
+        if (rememberedChoice) {
+            var rememberedProviderIndex = choices.findIndex(function (c) { return c.provider === rememberedChoice.provider; });
+            if (rememberedProviderIndex >= 0) {
+                providerSelect.selectedIndex = rememberedProviderIndex;
+                fillModels();
+                if (rememberedChoice.model) modelSelect.value = rememberedChoice.model;
+                fillVariantDefaults();
+                var rememberedVariant = rememberedChoice.variant || {};
+                if (rememberedVariant.temperature !== undefined) temperatureSelect.value = String(rememberedVariant.temperature);
+                if (rememberedVariant.thinking) thinkingSelect.value = String(rememberedVariant.thinking);
+                if (rememberedVariant.max_tokens !== undefined) maxTokensSelect.value = String(rememberedVariant.max_tokens);
+            }
+        }
+
+        var generateChoice = document.createElement("button");
+        generateChoice.type = "button";
+        generateChoice.textContent = "Generate";
+        generateChoice.style.cssText = "display:block;width:100%;margin-top:12px;padding:10px;border:0;border-radius:10px;background:#2563eb;color:white;font:600 13px sans-serif";
+        generateChoice.addEventListener("click", function (event) {
+            event.preventDefault(); event.stopPropagation();
+            var choice = choiceForProvider();
+            var variant = {};
+            if (temperatureSelect.value !== "") variant.temperature = Number(temperatureSelect.value);
+            if (thinkingSelect.value !== "") variant.thinking = thinkingSelect.value;
+            if (maxTokensSelect.value !== "") variant.max_tokens = Number(maxTokensSelect.value);
+            try { localStorage.setItem("aiHintsLastModelOverride", JSON.stringify({ provider: choice.provider, model: modelSelect.value, variant: variant })); } catch (e) {}
+            closeModelSheet();
+            isGenerating = true;
+            updateToolbar();
+            sendCommand({ action: "generate_override", provider: choice.provider, model: modelSelect.value, variant: variant });
+        });
+        sheet.appendChild(generateChoice);
+
+        var openApp = document.createElement("button");
+        openApp.type = "button";
+        openApp.textContent = "Open Companion App";
+        openApp.style.cssText = [
+            "display:block", "width:100%", "margin:10px 0 4px", "padding:10px",
+            "border-radius:10px", "border:1px solid rgba(37,99,235,.35)",
+            "background:#dbeafe", "color:#1e3a8a", "font:600 13px/1.2 sans-serif",
+            "text-align:center"
+        ].join(";");
+        openApp.addEventListener("click", function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            fetch(BASE + "/open-app", { method: "POST" }).catch(function () {});
+        });
+        sheet.appendChild(openApp);
 
         var cancel = document.createElement("button");
         cancel.type = "button";
         cancel.textContent = "Cancel";
-        cancel.style.cssText = [
-            "margin-top:12px", "width:100%", "padding:10px", "border-radius:10px",
-            "border:1px solid rgba(0,0,0,.12)", "background:#e2e8f0", "color:#111",
-            "font:600 13px/1.2 sans-serif"
-        ].join(";");
+        cancel.style.cssText = "display:block;width:100%;margin-top:8px;padding:10px;border:1px solid rgba(0,0,0,.12);border-radius:10px;background:#e2e8f0;color:#111;font:600 13px sans-serif";
         cancel.addEventListener("click", function (event) {
-            event.preventDefault();
-            closeModelSheet();
+            event.preventDefault(); event.stopPropagation(); closeModelSheet();
         });
         sheet.appendChild(cancel);
 

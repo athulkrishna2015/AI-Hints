@@ -78,7 +78,13 @@ fun AppRoot(
     }
 
     LaunchedEffect(tab) {
-        if (tab == 4) vm.refreshLogs()
+        if (tab == 4) {
+            vm.refreshLogs()
+            while (true) {
+                kotlinx.coroutines.delay(2000)
+                vm.refreshLogs()
+            }
+        }
     }
 
     Scaffold(

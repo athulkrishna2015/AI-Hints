@@ -45,7 +45,7 @@ def start(config_json: str, data_dir: str, port: Any) -> str:
                     _store.replace(incoming)
             except Exception as exc:
                 logger.warning(f"AI-Hints: ignoring invalid startup config: {exc}")
-        if not _logger_bound:
+        if not _logger_bound or getattr(_logger_module, "_log_path", lambda: None)() != os.path.join(data_dir, "ai_hints_bin", "ai_hints.log"):
             try:
                 _logger_module.rebind_file_logging()
             except Exception as exc:  # pragma: no cover
@@ -151,12 +151,26 @@ def import_config(text: str) -> str:
     providers_with_keys = sorted(
         str(name) for name, value in keys.items() if str(value or "").strip()
     )
+    global_priority = saved.get("global_model_priority")
+    if not isinstance(global_priority, list):
+        global_priority = []
+    enabled_global_rows = [
+        row
+        for row in global_priority
+        if isinstance(row, (list, tuple)) and len(row) >= 2 and row[0] and row[1]
+    ]
+    disabled_global = saved.get("disabled_global_model_priority")
+    if not isinstance(disabled_global, list):
+        disabled_global = []
     return _json(
         {
             "ok": True,
             "imported": len(incoming),
             "changed": changed,
             "providersWithKeys": providers_with_keys,
+            "advancedFallbackEnabled": bool(saved.get("use_global_model_priority")),
+            "advancedFallbackRows": len(enabled_global_rows),
+            "disabledAdvancedFallbackRows": len(disabled_global),
             "config": saved,
         }
     )
@@ -214,7 +228,7 @@ def command(nid: int, ord_: int, command_json: str) -> str:
             payload,
             provider=payload.get("provider"),
             model=payload.get("model"),
-            only_this_provider=bool(payload.get("provider")),
+            only_this_provider=bool(payload.get("provider") and payload.get("model")),
             variant=payload.get("variant"),
         )
     if action == "cancel":
@@ -390,8 +404,18 @@ def batch_status() -> str:
 
 # ----------------------------------------------------------------------- logs
 def _log_path() -> str:
+    try:
+        path = _logger_module._log_path()
+        if path:
+            return path
+    except Exception:
+        pass
     if _store is not None:
-        return os.path.join(_store.data_dir, "ai_hints.log")
+        # The vendored add-on's config_io.resolve_data_file() places mutable
+        # files under <data_dir>/ai_hints_bin when AIHINTS_DATA_DIR is set.
+        # Keep the Logs screen and Clear Log pointed at that same canonical
+        # file rather than a sibling path that the logger never writes to.
+        return os.path.join(_store.data_dir, "ai_hints_bin", "ai_hints.log")
     return ""
 
 
@@ -408,11 +432,9 @@ def logs_tail(lines: int = 400) -> str:
 
 
 def clear_logs() -> str:
-    path = _log_path()
     try:
-        if path and os.path.exists(path):
-            open(path, "w", encoding="utf-8").close()
-        return _json({"ok": True})
+        _logger_module.clear_log_file()
+        return _json({"ok": True, "path": _log_path()})
     except Exception as exc:
         return _json({"ok": False, "error": str(exc)})
 

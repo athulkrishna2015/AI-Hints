@@ -224,8 +224,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val providers = result.optJSONArray("providersWithKeys")
                 val names = (0 until (providers?.length() ?: 0)).map { providers!!.optString(it) }
                 _state.value = _state.value.copy(
-                    message = "Imported ${result.optInt("imported")} keys" +
-                        if (names.isEmpty()) "" else " · keys: ${names.joinToString(", ")}",
+                    message = buildString {
+                        append("Imported ${result.optInt("imported")} config entries")
+                        if (names.isNotEmpty()) append(" · keys: ${names.joinToString(", ")}")
+                        if (result.optBoolean("advancedFallbackEnabled")) {
+                            append(" · advanced fallback: ${result.optInt("advancedFallbackRows")} enabled")
+                        }
+                    },
                     config = result.optJSONObject("config")?.toDeepMap() ?: _state.value.config,
                 )
             } else {
@@ -474,13 +479,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // -------------------------------------------------------------------- logs
     fun refreshLogs() {
         viewModelScope.launch {
-            val fileLines = withContext(Dispatchers.IO) {
-                val json = JSONObject(graph.py.call("logs_tail", 500))
-                val arr = json.optJSONArray("lines") ?: JSONArray()
-                (0 until arr.length()).map { arr.optString(it).trimEnd() }
-            }
+            val fileLines = runCatching {
+                withContext(Dispatchers.IO) {
+                    val json = JSONObject(graph.py.call("logs_tail", 2000))
+                    val arr = json.optJSONArray("lines") ?: JSONArray()
+                    (0 until arr.length()).map { arr.optString(it).trimEnd() }
+                }
+            }.getOrElse { emptyList() }
             val live = AppLog.entries.value.map { it.format() }
-            _state.value = _state.value.copy(logs = (live + fileLines).takeLast(800))
+            // Android's in-memory events and the Python add-on share some
+            // startup messages; merge exact lines so the screen keeps the
+            // complete recent log without apparent duplicates.
+            _state.value = _state.value.copy(logs = (live + fileLines).distinct().takeLast(2000))
         }
     }
 

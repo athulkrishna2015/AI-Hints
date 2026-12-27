@@ -45,6 +45,8 @@ class Engine:
         self._lock = threading.RLock()
         self._note_locks: Dict[int, threading.RLock] = {}
         self._generating: Dict[int, threading.Event] = {}
+        self._generation_status: Dict[int, Optional[str]] = {}
+        self._generation_errors: Dict[int, str] = {}
         self._choices_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._review_token = str(int(time.time() * 1000))
 
@@ -70,6 +72,15 @@ class Engine:
     def _emit(self, nid: int, event: Dict[str, Any]) -> None:
         event = dict(event)
         event["nid"] = int(nid)
+        if event.get("type") == "generating" and event.get("active"):
+            with self._lock:
+                self._generation_status[nid] = event.get("status")
+        elif event.get("type") == "generating":
+            with self._lock:
+                if event.get("error"):
+                    self._generation_errors[nid] = str(event["error"])
+                else:
+                    self._generation_errors.pop(nid, None)
         try:
             self.port.emit(json.dumps(event, ensure_ascii=False))
         except Exception as exc:  # pragma: no cover - bridge gone
@@ -281,6 +292,7 @@ class Engine:
                 config.get("global_model_priority"),
                 config.get("use_global_model_priority"),
                 config.get("disabled_global_model_priority"),
+                config.get("model_variants"),
                 # Presence (not values) of keys: changing a key changes
                 # which providers are "ready" without retaining secrets.
                 sorted(
@@ -350,6 +362,9 @@ class Engine:
                 disabled_set = disabled_map.get(provider, [])
                 if not isinstance(disabled_set, (list, set)):
                     disabled_set = []
+                variants = config.get("model_variants") or {}
+                if not isinstance(variants, dict):
+                    variants = {}
                 enabled_models: List[str] = []
                 disabled_models: List[str] = []
                 seen = set()
@@ -375,6 +390,17 @@ class Engine:
                         "models": enabled_models,
                         "disabled_models": disabled_models,
                         "blacklisted": blacklisted,
+                        "variants": {
+                            model: {
+                                **client._model_variant(provider, model),
+                                **(
+                                    variants.get(f"{provider}|{model}", {})
+                                    if isinstance(variants.get(f"{provider}|{model}"), dict)
+                                    else {}
+                                ),
+                            }
+                            for model in enabled_models + disabled_models
+                        },
                     }
                 )
             choices.sort(key=lambda c: 0 if c["enabled"] else 1)
@@ -420,7 +446,8 @@ class Engine:
             "review_token": self._review_token,
             "is_generating": generating,
             "is_pregenerating": preg,
-            "is_lingering": False,
+            "is_lingering": generating and self._generation_status.get(nid) == "Lingering",
+            "generation_error": self._generation_errors.get(nid) if not generating else None,
             "shortcuts": config.get("shortcuts", {}),
             "is_answer_side": bool(is_answer),
             "hints_font_size": config.get("hints_font_size", ""),
@@ -522,6 +549,8 @@ class Engine:
             if nid in self._generating:
                 return {"ok": False, "error": "already-generating"}
             self._generating[nid] = cancel
+            self._generation_errors.pop(nid, None)
+            self._generation_status[nid] = None
         if is_manual and not is_batch:
             # Desktop clears the emergency stop when the user explicitly
             # asks for a generation (reviewer_hooks.generate_hints).
@@ -558,17 +587,22 @@ class Engine:
             # Phase 2 (unlocked): network work. Holding the per-note lock
             # here would block clear/edit/undo for the whole request.
             client = AIClient(config, is_pregen=is_pregen, is_batch=is_batch)
-            client.status_cb = lambda status: self._emit(
-                nid,
-                {
-                    "type": "generating",
-                    "active": True,
-                    "status": status,
-                    "error": None,
-                    "cardId": str(nid),
-                    "isPregen": is_pregen,
-                },
-            )
+            def publish_status(status: Optional[str]) -> None:
+                with self._lock:
+                    self._generation_status[nid] = status
+                self._emit(
+                    nid,
+                    {
+                        "type": "generating",
+                        "active": True,
+                        "status": status,
+                        "error": None,
+                        "cardId": str(nid),
+                        "isPregen": is_pregen,
+                    },
+                )
+
+            client.status_cb = publish_status
             if not override_provider and not client.has_any_ready_provider():
                 if not client.is_network_available():
                     raise RuntimeError(
@@ -650,7 +684,7 @@ class Engine:
                         "isPregen": is_pregen,
                     },
                 )
-                return {"ok": True, "data": written}
+            return {"ok": True, "data": written}
         except GenerationCancelled:
             logger.info(f"AI-Hints: generation cancelled for note {nid}")
             self._emit(nid, {"type": "cancelled"})
@@ -665,6 +699,8 @@ class Engine:
                     "isPregen": is_pregen,
                 },
             )
+            with self._lock:
+                self._generation_status.pop(nid, None)
             return {"ok": False, "error": "cancelled"}
         except Exception as exc:
             message = str(exc) or exc.__class__.__name__
@@ -681,11 +717,15 @@ class Engine:
                     "isPregen": is_pregen,
                 },
             )
+            with self._lock:
+                self._generation_status.pop(nid, None)
+                self._generation_errors[nid] = message
             return {"ok": False, "error": message}
         finally:
             with self._lock:
                 if self._generating.get(nid) is cancel:
                     self._generating.pop(nid, None)
+                self._generation_status.pop(nid, None)
 
     def cancel(self, nid: Optional[int] = None) -> Dict[str, Any]:
         # Desktop parity: the vendor client polls the process-global

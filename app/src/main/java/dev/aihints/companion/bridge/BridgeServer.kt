@@ -44,6 +44,7 @@ class BridgeServer(
         return try {
             when {
                 path == "/health" && session.method == Method.GET -> health(session, origin)
+                path == "/open-app" && session.method == Method.POST -> openApp(session, origin, "")
                 path == "/bridge.js" && session.method == Method.GET -> asset(session, origin, "ai_hints_bridge.js")
                 path == "/template.js" && session.method == Method.GET -> asset(session, origin, "_ai_hints_template.js")
                 path == "/resolve" && session.method == Method.POST -> resolve(session, origin)

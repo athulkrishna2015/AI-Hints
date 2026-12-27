@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
     /** Set from the bridge when the reviewer's "App…" button is used. */
-    private val initialTab = mutableIntStateOf(0)
+    private val initialTab = mutableIntStateOf(-1)
     private val tabRequest = mutableIntStateOf(0)
 
     private val requestAnkiPermission = registerForActivityResult(

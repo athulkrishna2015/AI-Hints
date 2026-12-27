@@ -135,6 +135,16 @@ fun SettingsScreen(
                     }
                 }
             }
+            item {
+                val enabled = state.config["use_global_model_priority"] as? Boolean ?: false
+                val rows = (state.config["global_model_priority"] as? List<*>)?.size ?: 0
+                SectionCard("Advanced fallback matrix", "Imported from the add-on meta.json and used by normal Generate requests.") {
+                    KeyValue("Enabled", if (enabled) "Yes" else "No")
+                    KeyValue("Enabled priority rows", rows.toString())
+                    val disabledRows = (state.config["disabled_global_model_priority"] as? List<*>)?.size ?: 0
+                    KeyValue("Disabled rows", disabledRows.toString())
+                }
+            }
             items(ESSENTIALS.filter { it in state.config }) { key ->
                 val schema = schemaByKey[key] ?: SchemaKey(key, "text", "Essentials", "Essentials", "", null)
                 SectionCard(schema.key, null) {

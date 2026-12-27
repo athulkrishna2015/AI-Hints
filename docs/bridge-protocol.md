@@ -79,7 +79,7 @@ other actions return their result synchronously.
 | Action | Extra fields | Effect |
 | --- | --- | --- |
 | `generate` | `isPregen?` | Generate hints/options for the card |
-| `generate_override` | `provider`, `model` | Generate with a one-off provider/model |
+| `generate_override` | `provider`, `model` | Try the selected provider/model first, then continue through the enabled Advanced Fallback Priority matrix if it fails |
 | `cancel` | — | Cancel an in-flight generation |
 | `clear` | — | Remove AI-Hints data from the note |
 | `skip` | — | Mark skipped (adds the skip tag when enabled) |
