@@ -244,22 +244,6 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
         return result.toString()
     }
 
-    override fun readCardIdentity(cid: Long): String {
-        val result = JSONObject()
-        resolver.query(
-            CARD_URI,
-            arrayOf("note_id", "ord"),
-            "id=?",
-            arrayOf(cid.toString()),
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                result.put("nid", cursor.getLong(0)).put("ord", cursor.getInt(1))
-            }
-        }
-        return result.toString()
-    }
-
     override fun peekScheduledCards(deckName: String, limit: Int): String {
         val safeLimit = limit.coerceIn(1, 50)
         // Primary: read-only query against AnkiDroid's FlashCardsContract.ReviewInfo
