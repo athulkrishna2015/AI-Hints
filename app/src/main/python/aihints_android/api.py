@@ -193,6 +193,13 @@ def resolve_card(deck: str, note_type: str, text: str, ord_: int = 0) -> str:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
 
+def resolve_card_id(cid: int) -> str:
+    try:
+        return _json(_require().resolve_card_id(int(cid)))
+    except Exception as exc:
+        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
+
+
 def state(nid: int, ord_: int, is_answer: bool, deck: str = "") -> str:
     try:
         return _json(_require().state(int(nid), int(ord_), bool(is_answer), str(deck or "")))

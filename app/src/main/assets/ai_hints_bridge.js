@@ -163,6 +163,9 @@
                         version: versions[v],
                         developer: "ai-hints-companion"
                     });
+                    // Some AnkiDroid versions expose only a subset of methods
+                    // on the initialized API object. The new study screen can
+                    // omit the legacy globals while retaining this object.
                     return api;
                 } catch (e) {
                     api = null;
@@ -175,6 +178,32 @@
             return api;
         }
         return null;
+    }
+
+    function hasCardId(value) {
+        return value !== null && value !== undefined && String(value) !== "" &&
+            String(value) !== "-1" && String(value) !== "unknown" && Number(value) > 0;
+    }
+
+    var lastResolvedCardId = null;
+
+    async function getCurrentIdentity() {
+        var nid = await apiCall("ankiGetCardNid");
+        if (hasCardId(nid)) return { nid: parseInt(nid, 10), ord: detectOrd() };
+        // New study screen builds may provide the current card ID but not the
+        // legacy note-ID method. Resolve the note through the bridge's
+        // authorized AnkiDroid database port, never from rendered text alone.
+        var cid = await apiCall("ankiGetCardId");
+        if (!hasCardId(cid)) return null;
+        lastResolvedCardId = String(cid);
+        try {
+            var result = await postJson("/card_identity", { cid: parseInt(cid, 10) });
+            return result && result.ok && hasCardId(result.nid)
+                ? { nid: parseInt(result.nid, 10), ord: parseInt(result.ord, 10) || 0 }
+                : null;
+        } catch (e) {
+            return null;
+        }
     }
 
     async function apiCall(name) {
@@ -1060,24 +1089,26 @@
         var nid = null;
         if (apiReady) {
             for (var _b = 0; _b < 10; _b++) {
-                nid = await apiCall("ankiGetCardNid");
-                if (!(nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown")) break;
+                var identity = await getCurrentIdentity();
+                if (identity && hasCardId(identity.nid)) { nid = identity.nid; CARD.ord = identity.ord; break; }
                 await new Promise(function (resolve) { setTimeout(resolve, 250); });
             }
         }
-        if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
+        if (!hasCardId(nid)) {
             nid = await resolveViaBridge();
         }
         if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
             hideLiveOnlyButtons();
             showBanner(
-                "AI-Hints: could not uniquely identify this card on the new study screen. " +
-                "Reinstall templates in the AI-Hints app or disable 'New study screen' in AnkiDroid settings."
+                "AI-Hints: could not get this card's ID from AnkiDroid. Check API access and " +
+                "reinstall templates from the AI-Hints app; New study screen can stay enabled."
             );
             return;
         }
         CARD.nid = parseInt(nid, 10);
-        CARD.ord = detectOrd();
+        // The API/provider identity is authoritative; DOM classes can be
+        // absent or stale under the new study screen.
+        if (!identity) CARD.ord = detectOrd();
         CARD.isAnswer = await detectAnswer();
         lastSignature = "";
         await refreshState();
@@ -1092,11 +1123,15 @@
             pollBusy = true;
             try {
                 var nextNid = null;
+                var nextCid = null;
+                var priorCid = null;
+                var identity = null;
                 if (apiReady) {
-                    var liveNid = await apiCall("ankiGetCardNid");
-                    if (!(liveNid === null || liveNid === undefined || String(liveNid) === "-1" || String(liveNid) === "unknown")) {
-                        nextNid = parseInt(liveNid, 10);
-                    }
+                    priorCid = lastResolvedCardId;
+                    identity = await getCurrentIdentity();
+                    nextNid = identity ? identity.nid : null;
+                    nextCid = lastResolvedCardId;
+                    if (nextCid && priorCid === nextCid) nextNid = CARD.nid;
                 } else {
                     var currentText = extractCardFrontText();
                     if (currentText && currentText !== lastFrontText) {
@@ -1104,8 +1139,9 @@
                         nextNid = await resolveViaBridge();
                     }
                 }
-                if (nextNid && nextNid !== CARD.nid) {
+                if (nextNid && (nextNid !== CARD.nid || (nextCid && priorCid && nextCid !== priorCid))) {
                     CARD.nid = nextNid;
+                    CARD.ord = identity ? identity.ord : detectOrd();
                     if (events) {
                         try { events.close(); } catch (e) {}
                         events = null;

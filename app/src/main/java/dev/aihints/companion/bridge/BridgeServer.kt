@@ -48,6 +48,7 @@ class BridgeServer(
                 path == "/bridge.js" && session.method == Method.GET -> asset(session, origin, "ai_hints_bridge.js")
                 path == "/template.js" && session.method == Method.GET -> asset(session, origin, "_ai_hints_template.js")
                 path == "/resolve" && session.method == Method.POST -> resolve(session, origin)
+                path == "/card_identity" && session.method == Method.POST -> cardIdentity(session, origin)
                 path == "/state" && session.method == Method.POST -> state(session, origin)
                 path == "/cmd" && session.method == Method.POST -> command(session, origin)
                 path == "/install-templates" && session.method == Method.POST -> installTemplates(session, origin)
@@ -96,6 +97,12 @@ class BridgeServer(
         val ord = payload.optInt("ord", 0)
         val result = py.call("resolve_card", deck, noteType, text, ord)
         return text(session, Response.Status.OK, result, origin)
+    }
+
+    private fun cardIdentity(session: IHTTPSession, origin: String?): Response {
+        val cid = JSONObject(body(session)).optLong("cid", -1)
+        if (cid <= 0) return text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"cid required"}""", origin)
+        return text(session, Response.Status.OK, py.call("resolve_card_id", cid), origin)
     }
 
     private fun installTemplates(session: IHTTPSession, origin: String?): Response {

@@ -211,6 +211,18 @@ class Engine:
             return {"ok": False, "error": "ambiguous"}
         return {"ok": False, "error": "not-found"}
 
+    def resolve_card_id(self, cid: int) -> Dict[str, Any]:
+        """Resolve a native Anki card id without guessing from card text."""
+        try:
+            identity = json.loads(self.port.readCardIdentity(int(cid)) or "{}")
+            nid = int(identity.get("nid") or 0)
+            ord_ = int(identity.get("ord") or 0)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc) or "not-found"}
+        if nid <= 0:
+            return {"ok": False, "error": "not-found"}
+        return {"ok": True, "nid": nid, "ord": ord_}
+
     def read_note(self, nid: int) -> Optional[NoteProxy]:
         raw = self.port.readNote(int(nid))
         return note_from_json(raw or "")

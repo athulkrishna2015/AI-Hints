@@ -98,18 +98,19 @@ you remove the templates.
 
 ## Buttons do nothing / “cannot identify this card”
 
-AnkiDroid 2.26+ defaults to a **New study screen** that does not inject the
-JavaScript API the companion needs. To fix:
+AnkiDroid 2.26+ may not expose the legacy note-ID method on its **New study
+screen**. The companion resolves the native current card ID through the
+AnkiDroid cards provider, then uses the returned note ID and ordinal. It never
+guesses card identity from visible text for card-specific actions. To repair
+older templates:
 
-1. In AnkiDroid: **Settings → Reviewing → disable “New study screen”**.
-2. In AnkiDroid: **Settings → Advanced → enable “AnkiDroid JS API”**.
-3. Restart AnkiDroid.
-4. In the companion app: **Status → Install / repair** templates.
-5. Open a card — Generate, Clear, Refresh, JSON, Model…, Undo/Redo should now
-   work.
+1. In the companion app: **Status → Install / repair** templates.
+2. Reopen a card — Generate, Clear, Refresh, JSON, Model…, Undo/Redo should
+   work while keeping New study screen enabled.
 
-The companion's in-card buttons (Regenerate, Hide/Show Hints, etc.) still
-render in the new study screen, but Generate/Clear need the JS API.
+The in-card buttons (Regenerate, Hide/Show Hints, etc.) are supported on the
+new study screen. If card-ID lookup fails, check that the companion has
+AnkiDroid API access and that the app bridge is running.
 
 ## Model… says “no models configured”
 

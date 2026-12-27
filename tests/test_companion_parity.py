@@ -28,6 +28,7 @@ class FakePort:
         self.scheduled = scheduled or []
         self.events = []
         self.writes = []
+        self.card_ids = {}
 
     def emit(self, raw):
         self.events.append(json.loads(raw))
@@ -35,6 +36,9 @@ class FakePort:
     def readNote(self, nid):
         note = self.notes.get(int(nid))
         return json.dumps(note) if note is not None else "{}"
+
+    def readCardIdentity(self, cid):
+        return json.dumps(self.card_ids.get(int(cid), {}))
 
     def updateFields(self, nid, fields_json):
         changed = json.loads(fields_json)
@@ -118,6 +122,13 @@ class TestCompanionParity(unittest.TestCase):
         st = engine.state(101, 0, is_answer=False)
         self.assertTrue(st["ok"])
         self.assertIsNone(st["hints"])
+
+    def test_native_card_id_resolves_exact_nid_and_ordinal(self):
+        port = FakePort({101: _basic_note(101)}, scheduled=[])
+        port.card_ids[123456] = {"nid": 101, "ord": 0}
+        engine = Engine(self.store, port)
+        self.assertEqual(engine.resolve_card_id(123456), {"ok": True, "nid": 101, "ord": 0})
+        self.assertFalse(engine.resolve_card_id(999999)["ok"])
 
     def test_multi_cloze_cards_have_independent_generating_state(self):
         port = FakePort({202: _cloze_note(202)})
