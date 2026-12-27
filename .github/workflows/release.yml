@@ -10,9 +10,8 @@ name: Release
 #      athulkrishna2015/ankiweb-api@v1, preserving the listing's title,
 #      tags, support page and single open-ended branch, and refreshing the
 #      listing description from README.md.
-# On release publication, CI also builds the signed Companion APK configured
-# in companion/app/build.gradle.kts and attaches it to this same release.
-# (versionName/versionCode are read from the committed Gradle defaults).
+# The optional Companion build runs first as a reusable workflow; pass its
+# version and versionCode on dispatch when bundling an APK with the add-on.
 #
 # One-time setup (repo Settings → Secrets and variables → Actions → Secrets):
 #   - ANKIWEB_USERNAME  (AnkiWeb login email)
@@ -34,22 +33,30 @@ on:
         description: "Rehearse only: run tests and the build, skip the release + AnkiWeb uploads"
         type: boolean
         default: false
+      companion_version:
+        description: "Optional Companion APK version to include"
+        required: false
+        type: string
+      companion_version_code:
+        description: "Companion Android versionCode"
+        required: false
+        type: string
 
 permissions:
   contents: write # attach the .ankiaddon to the release
 
 jobs:
   publish-companion:
-    if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true && inputs.tag != ''
+    if: inputs.companion_version != '' && inputs.companion_version_code != '' && inputs.dry_run != true
     uses: ./.github/workflows/build-companion-apk.yml
     with:
-      release_version: 1.0.1
-      release_version_code: '3'
+      release_version: ${{ inputs.companion_version }}
+      release_version_code: ${{ inputs.companion_version_code }}
     secrets: inherit
 
   build-test-publish:
     runs-on: ubuntu-latest
-    needs: publish-companion
+    needs: [publish-companion]
     if: always() && (needs.publish-companion.result == 'success' || needs.publish-companion.result == 'skipped')
     steps:
       - name: Resolve and validate ref
@@ -188,6 +195,7 @@ jobs:
           IS_TAG: ${{ steps.ref.outputs.tagged }}
           VERSION: ${{ steps.version.outputs.version }}
           ASSET: ${{ steps.build.outputs.ankiaddon }}
+          COMPANION_VERSION: ${{ inputs.companion_version }}
         run: |
           set -euo pipefail
           if [ "$IS_TAG" != "true" ]; then
@@ -197,7 +205,14 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "AI-Hints $VERSION" --generate-notes
           fi
-          gh release upload "$TAG" "$ASSET" --clobber
+          if [ -n "$COMPANION_VERSION" ]; then
+            apk="companion/AI-Hints-Companion-v${COMPANION_VERSION}.apk"
+            sha="companion/SHA256SUMS"
+            test -f "$apk" || { echo "Missing Companion APK: $apk" >&2; exit 1; }
+            gh release upload "$TAG" "$ASSET" "$apk" "$sha" --clobber
+          else
+            gh release upload "$TAG" "$ASSET" --clobber
+          fi
 
       - name: Upload .ankiaddon to AnkiWeb
         if: steps.ref.outputs.dry_run != 'true' && steps.ref.outputs.tagged == 'true'

@@ -18,9 +18,9 @@ draft release** enabled and `release_version` and `release_version_code` set to
 the values committed in the app.
 CI validates the version, builds/signs the APK, and creates a **draft** release
 with the APK and checksum. Review and publish that draft as the approval step.
-The add-on release workflow first runs the reusable Companion APK build with
-the configured version, then builds and uploads the `.ankiaddon` to the same
-release. Never overwrite or delete a published Companion release.
+The add-on release workflow can run the reusable Companion APK build by
+providing its version and versionCode on dispatch, then attach that APK beside
+the `.ankiaddon`. Never overwrite or delete a published Companion release.
 
 ## Toolchain
 

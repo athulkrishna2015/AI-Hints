@@ -1,6 +1,25 @@
 name: Build Companion APK
 
 on:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+    inputs:
+      release_version:
+        description: "Companion version name"
+        required: false
+        type: string
+      release_version_code:
+        description: "Companion Android versionCode"
+        required: false
+        type: string
   push:
     branches: [master]
     paths:
