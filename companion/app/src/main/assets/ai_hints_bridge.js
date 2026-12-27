@@ -432,10 +432,7 @@
     }
 
     async function refreshState() {
-        var staleFab = document.getElementById("ai-hints-fab");
-        if (staleFab && staleFab.parentNode) staleFab.parentNode.removeChild(staleFab);
-        var stalePanel = document.getElementById("ai-hints-action-panel");
-        if (stalePanel && stalePanel.parentNode) stalePanel.parentNode.removeChild(stalePanel);
+        removeLegacyFloatingActions();
         if (CARD.nid === null) return;
         CARD.isAnswer = await detectAnswer();
         CARD.ord = detectOrd();
@@ -569,12 +566,27 @@
     function ensureToolbar() {
         // The reviewer template already provides inline actions. Do not add
         // the former floating sparkle button or its duplicate action popup.
+        // Remove by id as well as by reference: an older bridge instance can
+        // leave its DOM nodes behind after this script has been re-injected.
+        var staleToolbar = document.getElementById("ai-hints-action-panel");
+        if (staleToolbar && staleToolbar.parentNode) staleToolbar.parentNode.removeChild(staleToolbar);
+        var staleFab = document.getElementById("ai-hints-fab");
+        if (staleFab && staleFab.parentNode) staleFab.parentNode.removeChild(staleFab);
         if (toolbar && toolbar.parentNode) toolbar.parentNode.removeChild(toolbar);
         if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
         toolbar = null;
         panel = null;
         panelOpen = false;
         toolbarButtons = {};
+    }
+
+    // Remove DOM left behind by an older bridge instance if AnkiDroid
+    // re-injects the script into the same WebView.
+    function removeLegacyFloatingActions() {
+        ["ai-hints-fab", "ai-hints-action-panel"].forEach(function (id) {
+            var element = document.getElementById(id);
+            if (element && element.parentNode) element.parentNode.removeChild(element);
+        });
     }
 
     function panelButton(label, title, handler) {
@@ -1106,6 +1118,7 @@
         }, 700);
     }
 
+    removeLegacyFloatingActions();
     window.aiHintsBoot = function () { if (!booted) boot(); };
     // AnkiDroid injects card HTML into #qa after window.load has already fired,
     // so boot immediately when the document is already ready.
