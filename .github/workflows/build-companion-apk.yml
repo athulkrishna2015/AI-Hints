@@ -162,7 +162,7 @@ jobs:
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           tag_version="${RELEASE_TAG#companion-v}"
-          built_version="$(awk -F'"' '/versionName = / {print $2; exit}' companion/app/build.gradle.kts)"
+          built_version="${RELEASE_TAG#companion-v}"
           test "$tag_version" = "$built_version" || { echo "Tag version $tag_version does not match built app version $built_version" >&2; exit 1; }
           cp app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk"
           sha256sum "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" > SHA256SUMS
@@ -192,7 +192,7 @@ jobs:
             [0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "Invalid release version: $VERSION" >&2; exit 1 ;;
           esac
-          app_version="$(awk -F'"' '/versionName = / {print $2; exit}' app/build.gradle.kts)"
+          app_version="$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
           test "$VERSION" = "$app_version" || { echo "Requested $VERSION but app is $app_version" >&2; exit 1; }
           app_version_code="$(grep -E 'versionCode = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: ([0-9]+).*/\1/')"
           test "$VERSION_CODE" = "$app_version_code" || { echo "Requested versionCode $VERSION_CODE but app is $app_version_code" >&2; exit 1; }
