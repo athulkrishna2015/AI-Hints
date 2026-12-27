@@ -766,7 +766,10 @@ class AIClient:
         self._request_provider = None
         self._request_model = None
         self._generation_skipped_providers = set()
-        self._skip_provider_on_transient_outage = False
+        # The Android companion also uses the shared candidate/model fallback
+        # loops. Transient HTTP errors should exhaust just the current model,
+        # not short-circuit the provider and discard configured fallbacks.
+        self._skip_provider_on_transient_outage = True
         # Optional UI progress hook: called with "Lingering" when a fallback
         # walk blocks on a higher-priority lingering retry, and with None when
         # it stops. Callers that own a frontend (reviewer_hooks) set this.
@@ -796,9 +799,7 @@ class AIClient:
         return True
 
     def _skip_transient_provider_error(self, provider: str, code: int) -> bool:
-        """Stop this provider for the rest of the current generation on a transient
-        error. The caller marks the failed key, so the next generation rotates to
-        the next key (cyclic rotation across generations, never within one)."""
+        """Mark a transiently failing model/key so fallback candidates can run."""
         if not self._skip_provider_on_transient_outage:
             return False
         cfg = self.config or {}
@@ -809,10 +810,11 @@ class AIClient:
             allowed = _coerce_skip_codes(per_provider)
         if code not in allowed:
             return False
-        self._generation_skipped_providers.add(provider)
+        # Only skip the failed model/key combination. Provider model fallback
+        # loops still have valid alternatives to try in this same generation.
         logger.info(
-            f"AI-Hints: HTTP {code} from {provider} — stopping provider for this "
-            f"generation; next generation rotates to the next key."
+            f"AI-Hints: HTTP {code} from {provider} — trying the next configured "
+            f"model/key fallback in this generation."
         )
         return True
 
@@ -1083,6 +1085,30 @@ class AIClient:
         if use_global and global_priority and not override_provider and not is_test:
             disabled_providers = self.config.get("disabled_providers") or []
             disabled_fallback_models = self.config.get("disabled_fallback_models") or {}
+            disabled_global_pairs = set()
+            for entry in self.config.get("disabled_global_model_priority") or []:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[0] and entry[1]:
+                    disabled_global_pairs.add((str(entry[0]), str(entry[1])))
+                elif isinstance(entry, str) and ":" in entry:
+                    provider_name, model_name = entry.split(":", 1)
+                    if provider_name.strip() and model_name.strip():
+                        disabled_global_pairs.add((provider_name.strip(), model_name.strip()))
+            disabled_global_pairs = set()
+            for entry in self.config.get("disabled_global_model_priority") or []:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[0] and entry[1]:
+                    disabled_global_pairs.add((str(entry[0]), str(entry[1])))
+                elif isinstance(entry, str) and ":" in entry:
+                    provider_name, model_name = entry.split(":", 1)
+                    if provider_name.strip() and model_name.strip():
+                        disabled_global_pairs.add((provider_name.strip(), model_name.strip()))
+            disabled_global_pairs = set()
+            for entry in self.config.get("disabled_global_model_priority") or []:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[0] and entry[1]:
+                    disabled_global_pairs.add((str(entry[0]), str(entry[1])))
+                elif isinstance(entry, str) and ":" in entry:
+                    provider_name, model_name = entry.split(":", 1)
+                    if provider_name.strip() and model_name.strip():
+                        disabled_global_pairs.add((provider_name.strip(), model_name.strip()))
             
             last_exception = None
             linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt, variant=getattr(self, "_request_variant", None)) if self._linger_enabled() else None
@@ -1115,8 +1141,14 @@ class AIClient:
                 # Skip if provider is disabled or has failed with network error
                 if provider in disabled_providers or provider in network_failed_providers or provider in self._generation_skipped_providers:
                     continue
-                # Skip if model is disabled
-                if model in disabled_fallback_models.get(provider, []):
+                # Skip if model is disabled in the matrix or provider list.
+                selected_override = bool(
+                    override_provider
+                    and override_model
+                    and provider == str(override_provider)
+                    and model == str(override_model)
+                )
+                if (provider, model) in disabled_global_pairs or model in disabled_fallback_models.get(provider, []):
                     continue
                 # Skip if provider is not ready
                 if not self._is_provider_ready(provider, primary=True):
@@ -1174,7 +1206,7 @@ class AIClient:
                     if self._is_network_or_timeout_error(e):
                         network_failed_providers.add(provider)
                         if not self._ignore_network_checks() and not _check_network_online(force=True):
-                            logger.info("AI-Hints: Network unavailable; stopping global fallback attempts.")
+                            logger.info("AI-Hints: Network unavailable; stopping fallback attempts.")
                             return {"hints": [], "options": []}
                     continue
             
@@ -1248,10 +1280,8 @@ class AIClient:
             try:
                 self._active_linger = (linger_pool, pi)
                 try:
-                    self._skip_provider_on_transient_outage = True
                     result = self._call_provider(provider, system_prompt, prompt, override_model=override_model or "")
                 finally:
-                    self._skip_provider_on_transient_outage = False
                     self._active_linger = None
                 if result.get("hints") or result.get("options") or result.get("distractors") or result.get("correct_answer"):
                     # Same priority policy as the global loop: let a still-running
@@ -1277,6 +1307,7 @@ class AIClient:
                     if provider != primary_provider:
                         logger.debug(f"AI-Hints: Fallback successful using provider: {provider}")
                     return result
+                last_exception = RuntimeError(f"Provider {provider} returned no usable hints/options.")
             except Exception as e:
                 last_exception = e
                 logger.error(f"Provider {provider} failed: {e}")
@@ -1619,7 +1650,7 @@ class AIClient:
                         delay = self._extract_retry_delay(provider_name, model, api_key, e, body)
                         self._mark_combo_failed(provider_name, model, api_key, delay)
                     if transient_outage:
-                        return {"hints": [], "options": []}
+                        continue
                     if e.code in (408, 504):
                         model_timed_out = True
                         break
@@ -1880,7 +1911,7 @@ class AIClient:
                         delay = self._extract_retry_delay(provider, model, api_key, e, body)
                         self._mark_combo_failed(provider, model, api_key, delay)
                     if transient_outage:
-                        return {"hints": [], "options": []}
+                        continue
                     if e.code in (408, 504):
                         model_timed_out = True
                         break
@@ -1988,7 +2019,7 @@ class AIClient:
                         delay = self._extract_retry_delay("anthropic", model, api_key, e, body)
                         self._mark_combo_failed("anthropic", model, api_key, delay)
                     if transient_outage:
-                        return {"hints": [], "options": []}
+                        continue
                     if e.code in (408, 504):
                         model_timed_out = True
                         break
@@ -2137,7 +2168,7 @@ class AIClient:
                         delay = self._extract_retry_delay("gemini", model, api_key, e, body)
                         self._mark_combo_failed("gemini", model, api_key, delay)
                     if transient_outage:
-                        return {"hints": [], "options": []}
+                        continue
                     if e.code in (408, 504):
                         model_timed_out = True
                         break

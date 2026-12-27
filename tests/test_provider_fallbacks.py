@@ -106,6 +106,37 @@ class TestProviderModelFallbacks(unittest.TestCase):
         self.assertNotIn("gpt-4o-mini", chain)
         self.assertIn("gpt-4.5-turbo", chain)
 
+    def test_gemini_503_tries_next_configured_model(self):
+        """A transient error cools one combo but does not skip Gemini's chain."""
+        client = AIClient({
+            **self.base_config,
+            "ai_provider": "gemini",
+            "model_fallbacks": {"gemini": ["gemini-next"]},
+        })
+        client._skip_provider_on_transient_outage = True
+        tried = []
+
+        def fake_post(url, data, headers, label=None):
+            tried.append(data["model"])
+            if data["model"] == "gemini-2.5-flash":
+                raise self._mock_http_error(503, b'{"error":"service unavailable"}')
+            return {
+                "model": data["model"],
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": '{"hints":["h"],"options":["a"]}'}]}],
+            }
+
+        with patch.object(AIClient, "_timed_post", side_effect=fake_post):
+            result = client._call_gemini("sys", "prompt")
+
+        self.assertEqual(tried, ["gemini-2.5-flash", "gemini-next"])
+        self.assertEqual(result.get("hints"), ["h"])
+
+    def test_transient_failure_does_not_mark_entire_provider_skipped(self):
+        client = AIClient({**self.base_config})
+        client._skip_provider_on_transient_outage = True
+        self.assertTrue(client._skip_transient_provider_error("gemini", 503))
+        self.assertNotIn("gemini", client._generation_skipped_providers)
+
     # ------------------------------------------------------------------
     # Standard provider: falls back across model_fallbacks
     # ------------------------------------------------------------------
@@ -421,12 +452,9 @@ class TestTransientProviderOutageConfig(unittest.TestCase):
         client._skip_provider_on_transient_outage = False
         self.assertFalse(client._skip_transient_provider_error("openai", 429))
 
-    def test_transient_error_stops_generation_not_next_ones(self):
+    def test_transient_error_does_not_skip_provider_fallbacks(self):
         client = self._client()
         self.assertTrue(client._skip_transient_provider_error("openai", 503))
-        self.assertIn("openai", client._generation_skipped_providers)
-        # Next generation starts fresh (generate_options resets the set).
-        client._generation_skipped_providers = set()
         self.assertNotIn("openai", client._generation_skipped_providers)
 
     def test_transient_error_rotates_key_next_generation(self):
@@ -457,18 +485,19 @@ class TestTransientProviderOutageConfig(unittest.TestCase):
 
         with patch.object(AIClient, "_timed_post", side_effect=fake_post):
             gen1 = client._call_openai_compatible("openai", "sys", "prompt")
-            # Generation 1: exactly ONE key attempted, provider stopped for this card.
-            self.assertEqual(gen1, {"hints": [], "options": []})
-            self.assertEqual(len(posted), 1)
+            # The key/model failure is blacklisted, then same-generation
+            # fallback proceeds to the other key.
+            self.assertEqual(gen1.get("hints"), ["h"])
+            self.assertEqual(len(posted), 2)
             self.assertTrue(client._is_combo_failed("openai", "gpt-4o", "k1"))
             # Generation 2 (next card): fresh per-generation state, rotates to k2.
             client._generation_skipped_providers = set()
             gen2 = client._call_openai_compatible("openai", "sys", "prompt")
             self.assertEqual(gen2.get("hints"), ["h"])
-            self.assertEqual(len(posted), 2)
+            self.assertEqual(len(posted), 3)
             self.assertNotEqual(_used_key(posted[0]), _used_key(posted[1]))
 
-    def test_transient_error_on_single_key_stops_generation(self):
+    def test_transient_error_on_single_key_returns_no_result_without_fallback(self):
         config = {
             "api_keys": {"openai": "k1"},
             "models": {"openai": "gpt-4o"},
@@ -508,6 +537,47 @@ class TestAnthropicVariantBudget(unittest.TestCase):
         data = {"max_tokens": 1024}
         client._apply_variant_anthropic(data, "anthropic", "claude-x")
         self.assertNotIn("thinking", data)
+
+
+class TestGlobalModelPriorityMatrix(unittest.TestCase):
+    def test_disabled_global_model_priority_rows_are_skipped_and_fallback_works(self):
+        """Rows listed as disabled, in pair or string form, are skipped."""
+        config = {
+            "ai_provider": "openai",
+            "api_keys": {"openai": "sk-o", "groq": "sk-g"},
+            "models": {"openai": "gpt-4o", "groq": "llama-3.3-70b-versatile"},
+            "use_global_model_priority": True,
+            "global_model_priority": [
+                ["openai", "disabled-pair-model"],
+                ["groq", "disabled-str-model"],
+                ["openai", "down-primary-model"],
+                ["groq", "healthy-fallback-model"],
+            ],
+            "disabled_global_model_priority": [
+                ["openai", "disabled-pair-model"],
+                "groq:disabled-str-model",
+            ],
+        }
+        client = AIClient(config)
+        attempted = []
+
+        def fake_call_provider(provider, system_prompt, user_prompt, override_model=None, **kwargs):
+            attempted.append((provider, override_model))
+            if (provider, override_model) == ("openai", "down-primary-model"):
+                return {"hints": [], "options": []}
+            if (provider, override_model) == ("groq", "healthy-fallback-model"):
+                return {"hints": ["H1"], "options": ["A", "B", "C", "D"], "model": override_model}
+            return {"hints": [], "options": []}
+
+        with patch.object(client, "_call_provider", side_effect=fake_call_provider):
+            result = client.generate_options("What is the symbol of carbon?", "C")
+
+        self.assertEqual(
+            attempted,
+            [("openai", "down-primary-model"), ("groq", "healthy-fallback-model")],
+        )
+        self.assertEqual(result.get("hints"), ["H1"])
+        self.assertEqual(result.get("options"), ["A", "B", "C", "D"])
 
 
 if __name__ == "__main__":
