@@ -34,6 +34,10 @@ Every build goes through GitHub Actions:
   that release-preparation commit.
 - Keep the APK as a CI artifact for testing until that explicit permission is
   given. Do not treat a successful Build Companion APK workflow as a release.
+- Every distributable/debug APK, including default-version and versioned builds,
+  must use the persistent CI signing key. Never allow a CI APK to silently fall
+  back to Android's per-machine debug keystore; it will not update the installed
+  app. Verify the artifact's signer before sharing it as an update.
 
 The workflow lives at `.github/workflows/build-apk.yml`. If it is missing
 or broken, fix and push the workflow first — do not fall back to a local

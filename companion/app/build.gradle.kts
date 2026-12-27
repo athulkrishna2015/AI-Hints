@@ -92,7 +92,7 @@ android {
     buildTypes {
         debug {
             // Keep CI debug artifacts update-compatible across workflow runs.
-            if (providers.gradleProperty("companionVersionName").isPresent && signingConfigs.findByName("ci") != null) {
+            if (signingConfigs.findByName("ci") != null) {
                 signingConfig = signingConfigs.getByName("ci")
             }
         }
