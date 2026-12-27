@@ -2,7 +2,7 @@
 
 ## Versioned releases
 
-The production Companion release is v1.0.1 (`versionCode` 3). Versioned APKs
+The production Companion release is v1.0.2 (`versionCode` 4). Versioned APKs
 are signed by the persistent CI key and published as `companion-v<version>`
 GitHub releases on the canonical [AI-Hints repository](https://github.com/athulkrishna2015/AI-Hints/releases).
 Each release carries `AI-Hints-Companion-v<version>.apk` and `SHA256SUMS`.

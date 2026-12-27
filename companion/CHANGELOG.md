@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.0.2 (2026-12-27) — versionCode 4
+
+### Fixed
+- AnkiDroid cards keep the default hint, options, and JSON controls visible if the Companion bridge is unavailable, using compact emoji labels suited to small screens.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.0.2.apk` from the [AI-Hints v11.0.1 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.1). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.0.1 (2026-12-27) — versionCode 3
 
 ### Fixed

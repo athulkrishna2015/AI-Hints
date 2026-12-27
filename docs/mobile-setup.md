@@ -3,10 +3,10 @@
 AI-Hints supports **AnkiDroid**, **AnkiMobile (iOS)**, and **AnkiWeb** through a "Zero-Addon" architecture. While the desktop add-on (Python) generates the data, mobile devices only need the generated data plus a lightweight JavaScript renderer — no mobile add-on required.
 
 For a full native Android review and generation experience, install the separately
-maintained **AI-Hints Companion for AnkiDroid (v1.0.1)**. It shares the desktop
+maintained **AI-Hints Companion for AnkiDroid (v1.0.2)**. It shares the desktop
 add-on's Python core and renderer, but is a separate Android app with its own
 setup and configuration. See the [Companion guide](../companion/README.md) and
-download the signed APK from the [v11.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.0).
+download the signed APK from the [v11.0.1 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.1).
 The template-based mobile setup below continues to support AnkiDroid,
 AnkiMobile, and AnkiWeb without installing the Companion.
 
