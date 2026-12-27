@@ -1,5 +1,14 @@
 # Setup
 
+**Current version:** AI-Hints Companion v1.0.0. Get the signed APK from the
+[versioned release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+For the desktop add-on and its template-based mobile setup, see the [AI-Hints
+add-on docs](../../docs/index.md).
+
+For updates, install a later APK signed by the same project key over the
+existing Companion. Do not uninstall or clear app data as part of routine
+updates; the application ID and signing key are kept stable by CI.
+
 ## Requirements
 
 - Android 7.0 (API 24) or newer, `arm64-v8a` or `x86_64`.

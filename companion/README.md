@@ -1,5 +1,17 @@
 # AI-Hints Companion
 
+**Current release: v1.0.0**
+
+Download the signed **AI-Hints-Companion-v1.0.0.apk** from the
+[AI-Hints v1.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+The same APK will also be attached to the next published AI-Hints add-on
+release so the two products can be downloaded together.
+
+The Companion complements rather than replaces the [AI-Hints desktop add-on](../README.md).
+Both use the shared `addon/` core and reviewer renderer. For template-based
+mobile support that does not require the Companion app, see the add-on's
+[Mobile Support guide](../docs/mobile-setup.md).
+
 Android companion project, kept under the AI-Hints repository so the add-on
 core/renderer and Android adapter can evolve together. The app's existing Git
 history remains intact in this repository.
@@ -49,6 +61,11 @@ The Companion's existing Git history is preserved in this repository.
 | [Updating shared code](docs/updating-the-addon.md) | Shared source, verify, CI |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms and fixes |
 | [Development](docs/development.md) | Toolchain, layout, adding commands |
+| [Changelog](CHANGELOG.md) | Companion release history and upgrade notes |
+
+For broader add-on configuration, feature, data, and storage documentation,
+start at the [AI-Hints add-on documentation index](../docs/index.md). Companion
+specific setup and operational docs are linked above.
 
 ## Requirements
 
@@ -56,6 +73,24 @@ The Companion's existing Git history is preserved in this repository.
 - Android SDK platform 34 + build-tools 34.0.0
 - CPython 3.8–3.13 for Chaquopy (`uv python find 3.11`)
 - `just` (optional but used below)
+
+## Release and versioning
+
+The current app release is **v1.0.0** (Android `versionCode` 2). Install or
+update from the [signed v1.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+Future versioned releases use tags named `companion-v<version>`; CI builds the
+APK with the tag's version, signs with the persistent project key, and attaches
+the APK and `SHA256SUMS` to the existing GitHub release. The rolling
+`companion-latest` release is for development builds only. Never replace or
+delete a published versioned release. See [development and release details](docs/development.md).
+
+To prepare a new release, dispatch **Build Companion APK** from `master` with
+**Prepare a new Companion draft release** enabled and the `release_version` and
+`release_version_code` values. CI validates the values against the committed
+app, runs the shared-core checks, builds and signs the APK, then opens a draft
+versioned release. Review its assets and notes and publish the draft to approve
+the release. Published releases are immutable; the signing key must remain
+stable for in-place updates.
 
 ## First checkout
 
@@ -83,6 +118,10 @@ parent add-on's exact `ai_client.py`, `card_parser.py`, renderer, providers and
 defaults.
 
 ## Using the app
+
+Open **Support** in the top app bar to view the Ko-fi support widget and the
+UPI, Bitcoin, and Ethereum QR codes. The dialog is optional; normal app
+features do not depend on opening it.
 
 1. Install and open AnkiDroid. In **Settings → Advanced**, enable
    **Allow external API access** (the AnkiDroid API alpha).

@@ -1,5 +1,27 @@
 # Development
 
+## Versioned releases
+
+The production Companion release is v1.0.0 (`versionCode` 2). Versioned APKs
+are signed by the persistent CI key and published as `companion-v<version>`
+GitHub releases on the canonical [AI-Hints repository](https://github.com/athulkrishna2015/AI-Hints/releases).
+Each release carries `AI-Hints-Companion-v<version>.apk` and `SHA256SUMS`.
+The `companion-latest` rolling release is for development builds, not a
+substitute for versioned releases. Never delete a published release or change
+the signing key; keeping the key and application ID stable permits in-place
+updates. The current version is linked from the [Companion README](../README.md).
+
+To prepare the next version, update `versionName`, increment `versionCode`, and
+update `CHANGELOG.md` and README links. Merge that change to `master`, then
+dispatch **Build Companion APK** from `master` with **Prepare a new Companion
+draft release** enabled and `release_version` and `release_version_code` set to
+the values committed in the app.
+CI validates the version, builds/signs the APK, and creates a **draft** release
+with the APK and checksum. Review and publish that draft as the approval step.
+If preparing from a tagged release, dispatch with
+`release_tag=companion-vX.Y.Z` to rebuild and attach to an existing draft;
+never overwrite or delete a published release.
+
 ## Toolchain
 
 | Tool | Version used here |

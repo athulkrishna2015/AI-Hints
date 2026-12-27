@@ -1,6 +1,6 @@
 name: Sync docs to wiki
 
-# Publishes docs/ into the repository wiki so the GitHub wiki mirrors the docs
+# Publishes add-on docs/ and Companion docs/ into the repository wiki
 # folder. Runs only when docs actually change (plus manual dispatch), and skips
 # the commit entirely when the wiki is already up to date.
 on:
@@ -8,6 +8,9 @@ on:
     branches: [master]
     paths:
       - "docs/**"
+      - "companion/README.md"
+      - "companion/CHANGELOG.md"
+      - "companion/docs/**"
       - ".github/workflows/sync-wiki.yml"
   workflow_dispatch:
 
@@ -37,6 +40,11 @@ jobs:
         run: |
           set -euo pipefail
           cp docs/*.md .wiki/
+          cp README.md .wiki/Add-on-README.md
+          cp companion/README.md .wiki/Companion-README.md
+          for page in companion/docs/*.md; do
+            cp "$page" ".wiki/Companion-$(basename "$page")"
+          done
           # The wiki landing page is Home, not "index".
           mv -f .wiki/index.md .wiki/Home.md
 
@@ -44,12 +52,16 @@ jobs:
           import pathlib
 
           repo = "https://github.com/athulkrishna2015/AI-Hints/blob/master"
-          # Links that escape docs/ cannot resolve inside a wiki page, so point
-          # them at the add-on repository instead.
+          # Convert repository-relative links into wiki or source-repository links.
           mapping = {
               "../AGENTS.md": f"{repo}/AGENTS.md",
               "../changelog.md": f"{repo}/changelog.md",
-              "../README.md": "https://github.com/athulkrishna2015/AI-Hints",
+              "../README.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/README.md",
+              "../companion/CHANGELOG.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/CHANGELOG.md",
+              "../../README.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/README.md",
+              "../../docs/index.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/index.md",
+              "../companion/README.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/README.md",
+              "../CHANGELOG.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/CHANGELOG.md",
               "../docs/storage.md": f"{repo}/docs/storage.md",
               "../docs/data-format.md": f"{repo}/docs/data-format.md",
               "../docs/frontend.md": f"{repo}/docs/frontend.md",
@@ -59,6 +71,13 @@ jobs:
           for page in pathlib.Path(".wiki").glob("*.md"):
               text = page.read_text(encoding="utf-8")
               updated = text
+              if page.name.startswith("Companion-"):
+                  import re
+                  updated = re.sub(
+                      r"\]\((?!https?://|#|mailto:)([^)/]+\.md)(#[^)]*)?\)",
+                      lambda match: f"](Companion-{match.group(1)}{match.group(2) or ''})",
+                      updated,
+                  )
               for source, target in mapping.items():
                   updated = updated.replace(f"]({source})", f"]({target})")
               if updated != text:

@@ -12,6 +12,12 @@ shares the add-on's portable core and reviewer renderer. Its prior Git history
 was merged without rewriting existing commits; download its latest debug APK
 from the [AI-Hints repository's GitHub Releases](https://github.com/athulkrishna2015/AI-Hints/releases).
 
+**AI-Hints Companion v1.0.0:** Download the signed
+[Android APK](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+The Companion requires AnkiDroid and is a separate app; it shares this add-on's
+core and renderer. See the [Companion README](companion/README.md) and
+[mobile support guide](docs/mobile-setup.md) to choose the right mobile setup.
+
 github:[https://github.com/athulkrishna2015/AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 
 ## Features

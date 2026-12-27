@@ -8,13 +8,39 @@ on:
       - "addon/**"
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
+      - "docs/**"
+      - "README.md"
+      - "changelog.md"
+      - ".github/workflows/sync-wiki.yml"
+  workflow_dispatch:
+    inputs:
+      prepare_release:
+        description: "Prepare a new Companion draft release from the checked-out master commit"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Existing companion-v* tag to build and publish (e.g. companion-v1.0.0)"
+        required: false
+        type: string
+      release_version:
+        description: "New Companion version to prepare as a draft (e.g. 1.0.0)"
+        required: false
+        type: string
+      release_version_code:
+        description: "Android versionCode for the release draft"
+        required: false
+        type: string
   pull_request:
     paths:
       - "companion/**"
       - "addon/**"
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
-  workflow_dispatch:
+      - "docs/**"
+      - "README.md"
+      - "changelog.md"
+      - ".github/workflows/sync-wiki.yml"
 
 permissions:
   contents: write
@@ -29,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_tag || github.ref }}
           submodules: recursive
 
       - uses: actions/setup-java@v4
@@ -76,11 +103,49 @@ jobs:
         working-directory: companion
         env:
           CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ inputs.release_version }}
+          BUILD_VERSION_CODE: ${{ inputs.release_version_code }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleDebug --console=plain
+        run: |
+          if [ -n "$BUILD_VERSION" ] && [ -n "$BUILD_VERSION_CODE" ]; then
+            case "$BUILD_VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "Invalid release_version" >&2; exit 1 ;; esac
+            case "$BUILD_VERSION_CODE" in ''|*[!0-9]*) echo "Invalid release_version_code" >&2; exit 1 ;; esac
+            ./gradlew :app:assembleDebug -PcompanionVersionName="$BUILD_VERSION" -PcompanionVersionCode="$BUILD_VERSION_CODE" --console=plain
+          elif [ -n "$BUILD_VERSION" ] || [ -n "$BUILD_VERSION_CODE" ]; then
+            echo "Both release_version and release_version_code are required together." >&2
+            exit 1
+          elif [ -n "$RELEASE_TAG" ]; then
+            version="${RELEASE_TAG#companion-v}"
+            ./gradlew :app:assembleDebug -PcompanionVersionName="$version" --console=plain
+          else
+            ./gradlew :app:assembleDebug --console=plain
+          fi
+
+      - name: Validate release tag
+        if: inputs.release_tag != ''
+        working-directory: companion
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          case "$RELEASE_TAG" in
+            companion-v*) ;;
+            *) echo "Expected a companion-v<version> tag, got $RELEASE_TAG" >&2; exit 1 ;;
+          esac
+          version="${RELEASE_TAG#companion-v}"
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Expected semantic version in $RELEASE_TAG" >&2; exit 1 ;;
+          esac
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; tag rebuild must not replace a published release." >&2
+            exit 1
+          fi
+          app_version="$(awk -F'"' '/versionName = / {print $2; exit}' app/build.gradle.kts)"
+          test "$version" = "$app_version" || { echo "Release tag $version does not match app version $app_version" >&2; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -88,8 +153,22 @@ jobs:
           path: companion/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
+      - name: Attach signed APK to versioned release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          tag_version="${RELEASE_TAG#companion-v}"
+          built_version="$(awk -F'"' '/versionName = / {print $2; exit}' companion/app/build.gradle.kts)"
+          test "$tag_version" = "$built_version" || { echo "Tag version $tag_version does not match built app version $built_version" >&2; exit 1; }
+          cp companion/app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk"
+          sha256sum "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" > SHA256SUMS
+          gh release upload "$RELEASE_TAG" "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+
       - name: Publish latest Companion APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && inputs.prepare_release != true && inputs.release_version == '')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -99,3 +178,36 @@ jobs:
               --notes "Latest debug APK built from companion/ in this repository."
           gh release upload companion-latest companion/app/build/outputs/apk/debug/app-debug.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Stage a versioned release draft
+        if: github.event_name == 'workflow_dispatch' && inputs.prepare_release == true && inputs.release_version != '' && inputs.release_version_code != '' && inputs.release_tag == '' && github.ref == 'refs/heads/master'
+        working-directory: companion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.release_version }}
+          VERSION_CODE: ${{ inputs.release_version_code }}
+        run: |
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Invalid release version: $VERSION" >&2; exit 1 ;;
+          esac
+          app_version="$(awk -F'"' '/versionName = / {print $2; exit}' app/build.gradle.kts)"
+          test "$VERSION" = "$app_version" || { echo "Requested $VERSION but app is $app_version" >&2; exit 1; }
+          app_version_code="$(awk '/versionCode = / {print $3; exit}' app/build.gradle.kts)"
+          test "$VERSION_CODE" = "$app_version_code" || { echo "Requested versionCode $VERSION_CODE but app is $app_version_code" >&2; exit 1; }
+          case "$VERSION_CODE" in *[!0-9]*|'') echo "versionCode must be a positive integer" >&2; exit 1 ;; esac
+          test "$VERSION_CODE" -gt 0
+          tag="companion-v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to replace a published release." >&2
+            exit 1
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v$VERSION.apk"
+          sha256sum "AI-Hints-Companion-v$VERSION.apk" > SHA256SUMS
+          awk -v version="$VERSION" -v code="$VERSION_CODE" '
+            /^## v1\.0\.0/ {sub(/v1\.0\.0/, "v" version); sub(/versionCode 2/, "versionCode " code)}
+            {print}
+          ' CHANGELOG.md > /tmp/companion-release-notes.md
+          gh release create "$tag" "AI-Hints-Companion-v$VERSION.apk" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AI-Hints Companion v$VERSION" \
+            --notes-file /tmp/companion-release-notes.md --draft

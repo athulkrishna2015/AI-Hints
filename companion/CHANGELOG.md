@@ -1,0 +1,25 @@
+# AI-Hints Companion changelog
+
+## v1.0.0 (2026-12-27) — versionCode 2
+
+First versioned release of the AI-Hints Companion for AnkiDroid.
+
+### Added
+- Signed Android APK built from the canonical AI-Hints repository and shared add-on core.
+- Support popup with Ko-fi widget and UPI, Bitcoin, and Ethereum QR codes.
+- Copyable UPI, Bitcoin, and Ethereum payment addresses alongside the QR codes.
+
+### Fixed
+- JSON imports launched from external file managers use readable content URIs.
+- Reviewer long-press actions are restricted to AI-Hints controls so ordinary card text selection remains available.
+
+### Upgrade notes
+- This is the first versioned Companion release. Install it once; subsequent APKs signed with the same project key can update in place.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.0.0.apk` from the [v1.0.0 GitHub release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+- Later releases use the same signing key and package ID, so supported updates install in place. Keep the signing key unchanged.
+
+### Documentation
+- [Companion guide](README.md)
+- [AI-Hints add-on docs index](../docs/index.md)

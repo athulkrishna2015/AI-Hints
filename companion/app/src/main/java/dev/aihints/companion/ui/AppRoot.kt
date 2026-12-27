@@ -1,5 +1,11 @@
 package dev.aihints.companion.ui
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -23,6 +32,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -30,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -50,6 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,6 +78,8 @@ fun AppRoot(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
+    var showSupport by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(tabRequest) {
@@ -105,6 +121,11 @@ fun AppRoot(
                     }
                 },
                 actions = {
+                    TextButton(onClick = { showSupport = true }) {
+                        Icon(Icons.Default.Favorite, contentDescription = null)
+                        Spacer(Modifier.size(4.dp))
+                        Text("Support")
+                    }
                     if (state.loading) {
                         androidx.compose.material3.CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -204,6 +225,78 @@ fun AppRoot(
                 onClear = { vm.clearLogs() },
             )
         }
+    }
+
+    if (showSupport) {
+        AlertDialog(
+            onDismissRequest = { showSupport = false },
+            title = { Text("Support AI-Hints") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                        factory = { viewContext ->
+                            WebView(viewContext).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                isVerticalScrollBarEnabled = false
+                                isHorizontalScrollBarEnabled = false
+                                webViewClient = object : WebViewClient() {
+                                    @Suppress("DEPRECATION")
+                                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                                        val uri = Uri.parse(url)
+                                        if (uri.scheme == "https" && uri.host == "ko-fi.com") {
+                                            viewContext.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                        }
+                                        return true
+                                    }
+                                }
+                                loadDataWithBaseURL(
+                                    "https://ko-fi.com/",
+                                    """
+                                    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+                                    <style>body{background:transparent;margin:0;padding:0;overflow:hidden;text-align:center;line-height:42px}.kofi-button-col{display:inline-block;vertical-align:middle}</style>
+                                    </head><body>
+                                    <script src="https://storage.ko-fi.com/cdn/widget/Widget_2.js"></script>
+                                    <script>kofiwidget2.init('Support me on Ko-fi','#72a4f2','D1D01W6NQT');kofiwidget2.draw();</script>
+                                    </body></html>
+                                    """.trimIndent(),
+                                    "text/html",
+                                    "UTF-8",
+                                    null,
+                                )
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("Support is optional and helps with ongoing development.")
+                    Spacer(Modifier.height(8.dp))
+                    listOf("UPI" to "UPI.jpg", "Bitcoin" to "BTC.jpg", "Ethereum" to "ETH.jpg").forEach { (label, file) ->
+                        val image = remember(file) {
+                            runCatching {
+                                context.assets.open("Support/$file").use { BitmapFactory.decodeStream(it) }
+                            }.getOrNull()
+                        }
+                        Text(label, style = MaterialTheme.typography.titleSmall)
+                        if (image != null) {
+                            Image(
+                                bitmap = image.asImageBitmap(),
+                                contentDescription = "$label support QR code",
+                                modifier = Modifier.fillMaxWidth().height(220.dp).padding(vertical = 8.dp),
+                                contentScale = ContentScale.Fit,
+                            )
+                        }
+                    }
+                    Text("UPI address: athulkrishnasv2015-2@okhdfcbank", style = MaterialTheme.typography.bodySmall)
+                    Text("BTC: bc1qrrek3m7sr33qujjrktj949wav6mehdsk057cfx", style = MaterialTheme.typography.bodySmall)
+                    Text("ETH: 0xce6899e4903EcB08bE5Be65E44549fadC3F45D27", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } },
+        )
     }
 }
 
