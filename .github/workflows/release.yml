@@ -220,8 +220,8 @@ jobs:
           apk="AI-Hints-Companion-v${COMPANION_VERSION}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           sha256sum "$apk" > SHA256SUMS
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "checksum=SHA256SUMS" >> "$GITHUB_OUTPUT"
+          echo "apk=companion/$apk" >> "$GITHUB_OUTPUT"
+          echo "checksum=companion/SHA256SUMS" >> "$GITHUB_OUTPUT"
 
       - name: Check AnkiWeb description size
         run: |
