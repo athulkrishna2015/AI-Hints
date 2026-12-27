@@ -83,7 +83,8 @@ class BridgeServer(
         if (nid < 0) return text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"nid required"}""", origin)
         val ord = payload.optInt("ord", 0)
         val isAnswer = payload.optBoolean("isAnswer", false)
-        val result = py.call("state", nid, ord, isAnswer)
+        val deck = payload.optString("deck", "")
+        val result = py.call("state", nid, ord, isAnswer, deck)
         return text(session, Response.Status.OK, result, origin)
     }
 

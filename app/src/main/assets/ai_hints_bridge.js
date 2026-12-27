@@ -29,6 +29,7 @@
     var events = null;
     var genPollTimer = null;
     var genPollTries = 0;
+    var lastPollLingering = false;
     var booted = false;
     var lastSignature = "";
     var banner = null;
@@ -115,6 +116,10 @@
                 case "ai_hints_cancel": mapped = { action: "cancel" }; break;
                 case "ai_hints_clear": mapped = { action: "clear" }; break;
                 case "ai_hints_skip": mapped = { action: "skip" }; break;
+                case "ai_hints_unskip": mapped = { action: "unskip" }; break;
+                case "ai_hints_remove_warning": mapped = { action: "remove_warning" }; break;
+                case "ai_hints_undo": mapped = { action: "undo" }; break;
+                case "ai_hints_redo": mapped = { action: "redo" }; break;
                 case "ai_hints_refresh": mapped = { action: "refresh", isAnswer: CARD.isAnswer }; break;
                 case "ai_hints_edit_item":
                     mapped = {
@@ -131,7 +136,8 @@
                     mapped = {
                         action: "generate_override",
                         provider: payload.provider,
-                        model: payload.model
+                        model: payload.model,
+                        variant: payload.variant
                     };
                     break;
                 default:
@@ -279,20 +285,43 @@
         if (genPollTimer) clearInterval(genPollTimer);
         genPollTimer = null;
         genPollTries = 0;
+        lastPollLingering = false;
+    }
+
+    function detectDeck() {
+        var meta = document.getElementById("ai-hints-meta");
+        return meta ? String(meta.getAttribute("data-deck") || "") : "";
     }
 
     function startGenPoll() {
         if (genPollTimer || CARD.nid === null) return;
         genPollTries = 0;
+        lastPollLingering = false;
         genPollTimer = setInterval(async function () {
             genPollTries++;
             if (CARD.nid === null || genPollTries > 900) { stopGenPoll(); return; }
             try {
                 var payload = await postJson("/state", {
-                    nid: CARD.nid, ord: CARD.ord, isAnswer: CARD.isAnswer
+                    nid: CARD.nid, ord: CARD.ord, isAnswer: CARD.isAnswer, deck: detectDeck()
                 });
                 if (!payload || !payload.ok || !payload.uiConfig) return;
-                if (payload.uiConfig.is_generating || payload.uiConfig.is_lingering) return;
+                if (payload.uiConfig.is_generating || payload.uiConfig.is_lingering) {
+                    var lingering = !!payload.uiConfig.is_lingering;
+                    if (lingering !== lastPollLingering) {
+                        lastPollLingering = lingering;
+                        if (typeof window.aiHintsSetGenerating === "function") {
+                            window.aiHintsSetGenerating(
+                                true,
+                                lingering ? "Lingering" : null,
+                                null,
+                                CARD.id,
+                                false
+                            );
+                        }
+                        updateToolbar();
+                    }
+                    return;
+                }
                 var hadHints = !!payload.hints;
                 stopGenPoll();
                 isGenerating = false;
@@ -362,7 +391,7 @@
         isGenerating = !!config.is_generating || !!config.is_lingering;
 
         if (typeof window.aiHintsSetup === "function") {
-            window.aiHintsSetup(card, lastHints, config);
+            window.aiHintsSetup(card, lastHints, config, true);
         }
         ensureToolbar();
         updateToolbar();
@@ -387,7 +416,8 @@
             var payload = await postJson("/state", {
                 nid: CARD.nid,
                 ord: CARD.ord,
-                isAnswer: CARD.isAnswer
+                isAnswer: CARD.isAnswer,
+                deck: detectDeck()
             });
             if (!payload || !payload.ok) {
                 await explainFailure(payload);
@@ -433,6 +463,9 @@
 
     function handleEvent(event) {
         if (!event || !event.type) return;
+        if (event.ord !== undefined && event.ord !== null && Number(event.ord) !== Number(CARD.ord)) {
+            return;
+        }
         switch (event.type) {
             case "generating":
                 isGenerating = !!event.active;

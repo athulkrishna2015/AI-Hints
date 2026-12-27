@@ -137,12 +137,29 @@ fun SettingsScreen(
             }
             item {
                 val enabled = state.config["use_global_model_priority"] as? Boolean ?: false
-                val rows = (state.config["global_model_priority"] as? List<*>)?.size ?: 0
+                val allRows = (state.config["global_model_priority"] as? List<*>).orEmpty()
+                val disabledSet = (state.config["disabled_global_model_priority"] as? List<*>).orEmpty()
+                    .mapNotNull { entry ->
+                        when (entry) {
+                            is List<*> -> if (entry.size >= 2) "${entry[0]}:${entry[1]}" else null
+                            is String -> entry.takeIf { it.contains(":") }
+                            else -> null
+                        }
+                    }
+                    .toSet()
+                val activeRows = allRows.count { entry ->
+                    val key = when (entry) {
+                        is List<*> -> if (entry.size >= 2) "${entry[0]}:${entry[1]}" else null
+                        is String -> entry.takeIf { it.contains(":") }
+                        else -> null
+                    }
+                    key != null && key !in disabledSet
+                }
                 SectionCard("Advanced fallback matrix", "Imported from the add-on meta.json and used by normal Generate requests.") {
                     KeyValue("Enabled", if (enabled) "Yes" else "No")
-                    KeyValue("Enabled priority rows", rows.toString())
-                    val disabledRows = (state.config["disabled_global_model_priority"] as? List<*>)?.size ?: 0
-                    KeyValue("Disabled rows", disabledRows.toString())
+                    KeyValue("Total priority rows", allRows.size.toString())
+                    KeyValue("Active (enabled) rows", activeRows.toString())
+                    KeyValue("Disabled rows", disabledSet.size.toString())
                 }
             }
             items(ESSENTIALS.filter { it in state.config }) { key ->

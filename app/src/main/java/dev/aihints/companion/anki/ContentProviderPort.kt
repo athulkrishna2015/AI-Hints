@@ -228,6 +228,40 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
         return cards.toString()
     }
 
+    override fun peekScheduledCards(deckName: String, limit: Int): String {
+        val safeLimit = limit.coerceIn(1, 50)
+        // Primary: read-only query against AnkiDroid's FlashCardsContract.ReviewInfo
+        // (/schedule) URI, which returns due cards without popping the queue.
+        try {
+            val cards = JSONArray()
+            resolver.query(
+                SCHEDULE_URI,
+                arrayOf("note_id", "card_ord"),
+                "limit=?",
+                arrayOf(safeLimit.toString()),
+                null,
+            )?.use { cursor ->
+                val nidIdx = cursor.getColumnIndex("note_id")
+                val ordIdx = cursor.getColumnIndex("card_ord")
+                if (nidIdx >= 0 && ordIdx >= 0) {
+                    while (cursor.moveToNext() && cards.length() < safeLimit) {
+                        cards.put(
+                            JSONObject()
+                                .put("nid", cursor.getLong(nidIdx))
+                                .put("ord", cursor.getInt(ordIdx))
+                        )
+                    }
+                }
+            }
+            if (cards.length() > 0) return cards.toString()
+        } catch (e: Exception) {
+            AppLog.d("peekScheduledCards(/schedule) fallback to findCards: ${e.javaClass.simpleName}")
+        }
+        val escaped = deckName.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        val deckClause = if (escaped.isNotEmpty()) "deck:\"$escaped\" " else ""
+        return findCards("${deckClause}(is:due OR is:new) -is:suspended -is:buried", safeLimit)
+    }
+
     override fun answerCard(nid: Long, ord: Int, ease: Int) {
         val cv = ContentValues().apply {
             put("note_id", nid)

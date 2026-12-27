@@ -81,6 +81,11 @@ class AppGraph(context: Context) {
     fun stopBridge() {
         server?.stop()
         server = null
+        runCatching {
+            if (py.ready) py.call("shutdown")
+        }.onFailure { e ->
+            AppLog.w("Python shutdown failed: ${e.message}")
+        }
         AppLog.i("Bridge stopped")
     }
 

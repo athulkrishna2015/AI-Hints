@@ -15,7 +15,7 @@ import re
 import threading
 import time
 import traceback
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ai_hints_core.ai_client import AIClient
 from ai_hints_core.card_parser import CardParser
@@ -24,7 +24,7 @@ from ai_hints_core.logger import log_context, logger, state as vendor_state
 import ai_hints_core
 
 from .proxies import CardProxy, NoteProxy, note_from_json
-from .store import ConfigStore, UndoStack
+from .store import ConfigStore, PregenCache, UndoStack
 from . import templates as template_ops
 
 try:  # pragma: no cover - only unavailable on very old AnkiDroid builds
@@ -42,11 +42,21 @@ class Engine:
         self.store = store
         self.port = port
         self.undo = UndoStack()
+        self.pregen_cache = PregenCache(store.data_dir)
         self._lock = threading.RLock()
         self._note_locks: Dict[int, threading.RLock] = {}
-        self._generating: Dict[int, threading.Event] = {}
-        self._generation_status: Dict[int, Optional[str]] = {}
-        self._generation_errors: Dict[int, str] = {}
+        self._generating: Dict[Tuple[int, int], threading.Event] = {}
+        self._generating_is_pregen: Dict[Tuple[int, int], bool] = {}
+        self._generation_status: Dict[Tuple[int, int], Optional[str]] = {}
+        self._generation_errors: Dict[Tuple[int, int], str] = {}
+        self._generation_tokens: Dict[Tuple[int, int], int] = {}
+        self._generation_serial: int = 0
+        self._last_undo_time: float = 0.0
+        self._active_card: Optional[Tuple[int, int]] = None
+        self._active_deck: str = ""
+        self._just_cleared: set[Tuple[int, int]] = set()
+        self._pregen_contentless_until: Dict[Tuple[int, int], float] = {}
+        self._pregen_timer: Optional[threading.Timer] = None
         self._choices_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._review_token = str(int(time.time() * 1000))
 
@@ -69,18 +79,32 @@ class Engine:
                 self._note_locks[nid] = lock
             return lock
 
-    def _emit(self, nid: int, event: Dict[str, Any]) -> None:
+    def _next_generation_token(self, key: Tuple[int, int]) -> int:
+        with self._lock:
+            self._generation_serial += 1
+            token = self._generation_serial
+            self._generation_tokens[key] = token
+            return token
+
+    def _is_generation_current(self, key: Tuple[int, int], token: int) -> bool:
+        with self._lock:
+            return self._generation_tokens.get(key) == token
+
+    def _emit(self, nid: int, event: Dict[str, Any], ord_: Optional[int] = None) -> None:
         event = dict(event)
         event["nid"] = int(nid)
-        if event.get("type") == "generating" and event.get("active"):
+        if ord_ is not None:
+            event["ord"] = int(ord_)
+        key = (int(nid), int(ord_)) if ord_ is not None else None
+        if key is not None and event.get("type") == "generating" and event.get("active"):
             with self._lock:
-                self._generation_status[nid] = event.get("status")
-        elif event.get("type") == "generating":
+                self._generation_status[key] = event.get("status")
+        elif key is not None and event.get("type") == "generating":
             with self._lock:
                 if event.get("error"):
-                    self._generation_errors[nid] = str(event["error"])
+                    self._generation_errors[key] = str(event["error"])
                 else:
-                    self._generation_errors.pop(nid, None)
+                    self._generation_errors.pop(key, None)
         try:
             self.port.emit(json.dumps(event, ensure_ascii=False))
         except Exception as exc:  # pragma: no cover - bridge gone
@@ -192,7 +216,12 @@ class Engine:
         return note_from_json(raw or "")
 
     def payload_for_card(
-        self, parser: CardParser, note: NoteProxy, card: CardProxy
+        self,
+        parser: CardParser,
+        note: NoteProxy,
+        card: CardProxy,
+        *,
+        allow_stale: bool = False,
     ) -> Optional[Dict[str, Any]]:
         block = None
         try:
@@ -200,9 +229,9 @@ class Engine:
         except Exception as exc:
             logger.debug(f"AI-Hints: find_hints_block failed: {exc}")
 
-        if not block:
-            # Stale blocks are intentionally hidden by find_hints_block; the
-            # editor/undo paths still need their data.
+        if not block and allow_stale:
+            # Stale blocks are intentionally hidden by find_hints_block on display;
+            # only the editor/warning-removal paths should inspect stale data.
             block = self._find_any_block(parser, note, card)
         if not block:
             return None
@@ -422,9 +451,12 @@ class Engine:
         auto_reveal: bool = False,
     ) -> Dict[str, Any]:
         config = self.config()
+        key = (int(nid), int(ord_))
         with self._lock:
-            generating = nid in self._generating
-            preg = any(cid != nid for cid in self._generating)
+            generating = key in self._generating
+            preg = any(k != key for k in self._generating)
+            gen_status = self._generation_status.get(key)
+            gen_error = self._generation_errors.get(key)
         return {
             "show_on_card": config.get("show_on_card", True),
             "auto_reveal": auto_reveal,
@@ -446,8 +478,8 @@ class Engine:
             "review_token": self._review_token,
             "is_generating": generating,
             "is_pregenerating": preg,
-            "is_lingering": generating and self._generation_status.get(nid) == "Lingering",
-            "generation_error": self._generation_errors.get(nid) if not generating else None,
+            "is_lingering": generating and gen_status == "Lingering",
+            "generation_error": gen_error if not generating else None,
             "shortcuts": config.get("shortcuts", {}),
             "is_answer_side": bool(is_answer),
             "hints_font_size": config.get("hints_font_size", ""),
@@ -456,14 +488,248 @@ class Engine:
             "model_choices": self._model_choices(config),
         }
 
-    def state(self, nid: int, ord_: int, is_answer: bool) -> Dict[str, Any]:
+    def has_valid_hints(self, nid: int, ord_: int) -> bool:
+        """Lightweight check used by batch/pregen without building ui_config."""
+        note = self.read_note(nid)
+        if note is None:
+            return False
+        parser = self._parser()
+        data = self.payload_for_card(parser, note, CardProxy(nid, ord_), allow_stale=False)
+        return bool(data and (data.get("hints") or data.get("options") or data.get("_skipped")))
+
+    @staticmethod
+    def _version_less_than(v1: str, v2: str) -> bool:
+        def _parts(v: str) -> Tuple[int, ...]:
+            nums = re.findall(r"\d+", str(v or ""))
+            return tuple(int(n) for n in nums) if nums else (0,)
+        return _parts(v1) < _parts(v2)
+
+    @staticmethod
+    def _pregen_data_matches(
+        parser: CardParser, note: NoteProxy, card: CardProxy, data: Dict[str, Any]
+    ) -> bool:
+        if not isinstance(data, dict) or "_pregen_front" not in data or "_pregen_back" not in data:
+            return True
+        try:
+            front, back = parser.get_note_content(note, card)
+            return front == data.get("_pregen_front", "") and back == data.get("_pregen_back", "")
+        except Exception:
+            return False
+
+    @staticmethod
+    def _strip_pregen_source(data: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(data)
+        out.pop("_pregen_front", None)
+        out.pop("_pregen_back", None)
+        return out
+
+    def _apply_cached_pregen(
+        self, nid: int, ord_: int, cached: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        lock = self._note_lock(nid)
+        with lock:
+            note = self.read_note(nid)
+            if note is None:
+                return None
+            parser = self._parser()
+            card = CardProxy(nid, ord_)
+            if not self._pregen_data_matches(parser, note, card, cached):
+                logger.info(
+                    f"AI-Hints: discarding stale pregen cache for note {nid} ord {ord_}"
+                )
+                return None
+            config = self.config()
+            snapshot = note.snapshot()
+            toggles = {
+                "show_hints_button": config.get("show_hints_button", True),
+                "show_options_button": config.get("show_options_button", True),
+            }
+            clean = self._strip_pregen_source(cached)
+            clean.setdefault("_generation_type", "pregen")
+            clean.setdefault("_version", ai_hints_core.ADDON_VERSION)
+            if not parser.update_note_with_hints(note, clean, toggles, card):
+                return None
+            self._apply_tags(note, clean, config)
+            self._write_note(note, snapshot, "pregen-apply")
+            return self.payload_for_card(parser, note, card) or clean
+
+    def _schedule_pregen(self, current_key: Tuple[int, int], deck: str = "") -> None:
+        config = self.config()
+        if not config.get("auto_generate_new", False) or not config.get("pre_generate_next", True):
+            return
+        if not config.get("generate_hints_enabled", True) and not config.get("generate_options_enabled", True):
+            return
+        with self._lock:
+            if self._pregen_timer is not None:
+                self._pregen_timer.cancel()
+            target_deck = deck or self._active_deck
+            timer = threading.Timer(
+                0.5, self._trigger_next_pregeneration, args=(current_key, target_deck)
+            )
+            timer.daemon = True
+            self._pregen_timer = timer
+            timer.start()
+
+    def _trigger_next_pregeneration(
+        self, current_key: Optional[Tuple[int, int]] = None, deck: str = ""
+    ) -> None:
+        config = self.config()
+        if not config.get("auto_generate_new", False) or not config.get("pre_generate_next", True):
+            return
+        if not config.get("generate_hints_enabled", True) and not config.get("generate_options_enabled", True):
+            return
+        if current_key is None:
+            current_key = self._active_card
+        with self._lock:
+            if any(not is_p for is_p in self._generating_is_pregen.values()):
+                return
+            try:
+                pregen_limit = max(0, int(config.get("pre_generate_count", 3)))
+            except (TypeError, ValueError):
+                pregen_limit = 3
+            if pregen_limit <= 0:
+                return
+            active_pregen = sum(1 for k in self._generating if k != current_key)
+            if active_pregen >= pregen_limit:
+                return
+
+        if not hasattr(self.port, "peekScheduledCards"):
+            return
+        try:
+            fetch_depth = max(5, pregen_limit + 4)
+            raw = self.port.peekScheduledCards(str(deck or self._active_deck or ""), fetch_depth)
+            candidates = json.loads(raw or "[]")
+        except Exception as exc:
+            logger.debug(f"AI-Hints pre-gen: peekScheduledCards failed: {exc}")
+            return
+        if not isinstance(candidates, list) or not candidates:
+            return
+
+        now = time.time()
+        prepared = 0
+        next_target: Optional[Tuple[int, int]] = None
+        for entry in candidates:
+            try:
+                cid_nid = int(entry.get("nid") or 0)
+                cid_ord = int(entry.get("ord") or 0)
+            except Exception:
+                continue
+            if not cid_nid:
+                continue
+            cand_key = (cid_nid, cid_ord)
+            if current_key and cand_key == current_key:
+                continue
+            if self._pregen_contentless_until.get(cand_key, 0.0) > now:
+                continue
+            if self.has_valid_hints(cid_nid, cid_ord):
+                continue
+            with self._lock:
+                in_flight = cand_key in self._generating
+            if cand_key in self.pregen_cache or in_flight:
+                prepared += 1
+                if prepared >= pregen_limit:
+                    return
+                continue
+            next_target = cand_key
+            break
+
+        if next_target is None:
+            return
+
+        logger.info(
+            f"AI-Hints: triggering pre-generation for note {next_target[0]} ord {next_target[1]} "
+            f"(prepared={prepared}/{pregen_limit})"
+        )
+        thread = threading.Thread(
+            target=self.generate,
+            kwargs={
+                "nid": next_target[0],
+                "ord_": next_target[1],
+                "is_pregen": True,
+                "is_manual": False,
+                "is_batch": False,
+            },
+            name=f"aihints-pregen-{next_target[0]}-{next_target[1]}",
+            daemon=True,
+        )
+        thread.start()
+
+    def _needs_auto_regen(self, data: Optional[Dict[str, Any]], config: Dict[str, Any]) -> bool:
+        if not data or data.get("_skipped"):
+            return False
+        if config.get("auto_regenerate_all", False):
+            return True
+        if config.get("auto_regenerate_if_old_version", False):
+            min_ver = str(config.get("auto_regenerate_min_version") or "").strip()
+            saved_ver = str(data.get("_version") or "")
+            if min_ver and self._version_less_than(saved_ver, min_ver):
+                return True
+        if config.get("auto_regenerate_if_old_time", False):
+            min_time = str(config.get("auto_regenerate_min_time") or "").strip()
+            saved_time = str(data.get("_timestamp") or data.get("_generated_at") or "").strip()
+            if min_time and saved_time and saved_time < min_time:
+                return True
+        return False
+
+    def state(
+        self, nid: int, ord_: int, is_answer: bool, deck: str = ""
+    ) -> Dict[str, Any]:
+        key = (int(nid), int(ord_))
+        is_new_question = False
+        with self._lock:
+            if deck:
+                self._active_deck = str(deck)
+            if not is_answer and self._active_card != key:
+                self._active_card = key
+                self._review_token = str(int(time.time() * 1000))
+                is_new_question = True
+            # Promote an in-flight pregen for this card to foreground
+            if not is_answer and key in self._generating and self._generating_is_pregen.get(key):
+                self._generating_is_pregen[key] = False
+
+        config = self.config()
+        if not is_answer and key in self.pregen_cache:
+            if time.time() - self._last_undo_time >= 0.5:
+                cached = self.pregen_cache.pop(nid, ord_)
+                if cached is not None:
+                    applied = self._apply_cached_pregen(nid, ord_, cached)
+                    if applied is not None:
+                        self._schedule_pregen(key, deck)
+
         note = self.read_note(nid)
         if note is None:
             return {"ok": False, "error": "note-not-found", "nid": nid}
         parser = self._parser()
         card = CardProxy(nid, ord_)
-        data = self.payload_for_card(parser, note, card)
+        data = self.payload_for_card(parser, note, card, allow_stale=False)
         model = note.model() or {}
+
+        if is_new_question and config.get("auto_generate_new", False):
+            if (
+                time.time() - self._last_undo_time >= 0.5
+                and key not in self._just_cleared
+                and not (data and data.get("_skipped"))
+            ):
+                needs_gen = data is None or self._needs_auto_regen(data, config)
+                with self._lock:
+                    already_running = key in self._generating
+                if needs_gen and not already_running:
+                    vendor_state.GLOBAL_STOP = False
+                    threading.Thread(
+                        target=self.generate,
+                        kwargs={
+                            "nid": nid,
+                            "ord_": ord_,
+                            "is_pregen": False,
+                            "is_manual": False,
+                            "is_batch": False,
+                        },
+                        name=f"aihints-auto-{nid}-{ord_}",
+                        daemon=True,
+                    ).start()
+                elif not needs_gen:
+                    self._schedule_pregen(key, deck)
+
         return {
             "ok": True,
             "card": {
@@ -544,13 +810,32 @@ class Engine:
         is_manual: bool = True,
         is_batch: bool = False,
     ) -> Dict[str, Any]:
+        key = (int(nid), int(ord_))
+        if not is_pregen and not is_batch and key in self.pregen_cache:
+            with self._lock:
+                in_flight = key in self._generating
+            if not in_flight:
+                cached = self.pregen_cache.pop(nid, ord_)
+                if cached is not None:
+                    applied = self._apply_cached_pregen(nid, ord_, cached)
+                    if applied is not None:
+                        self._emit(nid, {"type": "data", "data": applied, "isManual": is_manual}, ord_=ord_)
+                        self._schedule_pregen(key)
+                        return {"ok": True, "data": applied, "fromCache": True}
+
         cancel = threading.Event()
         with self._lock:
-            if nid in self._generating:
+            if key in self._generating:
                 return {"ok": False, "error": "already-generating"}
-            self._generating[nid] = cancel
-            self._generation_errors.pop(nid, None)
-            self._generation_status[nid] = None
+            if is_pregen and any(not p for p in self._generating_is_pregen.values()):
+                return {"ok": False, "error": "foreground-busy"}
+            self._generating[key] = cancel
+            self._generating_is_pregen[key] = bool(is_pregen)
+            self._generation_errors.pop(key, None)
+            self._generation_status[key] = None
+            self._generation_serial += 1
+            gen_token = self._generation_serial
+            self._generation_tokens[key] = gen_token
         if is_manual and not is_batch:
             # Desktop clears the emergency stop when the user explicitly
             # asks for a generation (reviewer_hooks.generate_hints).
@@ -571,6 +856,7 @@ class Engine:
                         "cardId": str(nid),
                         "isPregen": is_pregen,
                     },
+                    ord_=ord_,
                 )
                 note = self.read_note(nid)
                 if note is None:
@@ -579,7 +865,11 @@ class Engine:
                 parser = self._parser()
                 card = CardProxy(nid, ord_)
                 front, back = parser.get_note_content(note, card)
-                if not front.strip():
+                if not front.strip() and not back.strip():
+                    if is_pregen:
+                        self._pregen_contentless_until[key] = time.time() + 1800
+                        self._schedule_pregen(key)
+                        return {"ok": False, "error": "contentless"}
                     raise RuntimeError(
                         "Nothing to send: this card's front side is empty."
                     )
@@ -588,8 +878,10 @@ class Engine:
             # here would block clear/edit/undo for the whole request.
             client = AIClient(config, is_pregen=is_pregen, is_batch=is_batch)
             def publish_status(status: Optional[str]) -> None:
+                if not self._is_generation_current(key, gen_token):
+                    return
                 with self._lock:
-                    self._generation_status[nid] = status
+                    self._generation_status[key] = status
                 self._emit(
                     nid,
                     {
@@ -600,6 +892,7 @@ class Engine:
                         "cardId": str(nid),
                         "isPregen": is_pregen,
                     },
+                    ord_=ord_,
                 )
 
             client.status_cb = publish_status
@@ -624,7 +917,10 @@ class Engine:
             finally:
                 log_context.source = None
 
-            if cancel.is_set() or vendor_state.GLOBAL_STOP:
+            if cancel.is_set() or vendor_state.GLOBAL_STOP or not self._is_generation_current(key, gen_token):
+                raise GenerationCancelled()
+            if time.time() - self._last_undo_time < 1.0:
+                logger.info(f"AI-Hints: discarding generation for note {nid} ord {ord_} due to recent undo")
                 raise GenerationCancelled()
 
             if not isinstance(data, dict) or (
@@ -639,11 +935,38 @@ class Engine:
             # Phase 3 (locked): re-read the fresh note and current config so
             # edits or settings changes made during the network call are not
             # clobbered (desktop does the same).
+            with self._lock:
+                still_pregen = bool(self._generating_is_pregen.get(key, is_pregen))
+                is_on_screen = self._active_card is None or self._active_card == key
+
+            if still_pregen and not is_on_screen and not config.get("pregen_direct_save", False):
+                cached_payload = dict(data)
+                cached_payload["_generation_type"] = "pregen"
+                cached_payload["_version"] = ai_hints_core.ADDON_VERSION
+                cached_payload["_pregen_front"] = front
+                cached_payload["_pregen_back"] = back
+                self.pregen_cache.put(nid, ord_, cached_payload)
+                logger.info(f"AI-Hints: pre-generated note {nid} ord {ord_} (saved to pregen cache)")
+                self._emit(
+                    nid,
+                    {
+                        "type": "generating",
+                        "active": False,
+                        "status": None,
+                        "error": None,
+                        "cardId": str(nid),
+                        "isPregen": True,
+                    },
+                    ord_=ord_,
+                )
+                self._schedule_pregen(key)
+                return {"ok": True, "data": cached_payload, "cached": True}
+
             with lock:
                 fresh = self.read_note(nid)
                 if fresh is None:
                     raise RuntimeError("Note not found (was it deleted?)")
-                if cancel.is_set() or vendor_state.GLOBAL_STOP:
+                if cancel.is_set() or vendor_state.GLOBAL_STOP or not self._is_generation_current(key, gen_token):
                     raise GenerationCancelled()
                 config = self.config()
                 parser = self._parser()
@@ -653,6 +976,16 @@ class Engine:
                     "show_options_button": config.get("show_options_button", True),
                 }
                 data = dict(data)
+                existing_payload = self.payload_for_card(parser, fresh, card)
+                if is_batch:
+                    gen_type = "batch"
+                elif is_pregen:
+                    gen_type = "pregen"
+                elif is_manual:
+                    gen_type = "regenerate" if (existing_payload and (existing_payload.get("hints") or existing_payload.get("options"))) else "manual"
+                else:
+                    gen_type = "auto"
+                data.setdefault("_generation_type", gen_type)
                 data["_version"] = ai_hints_core.ADDON_VERSION
                 if not parser.update_note_with_hints(fresh, data, toggles, card):
                     raise RuntimeError("Could not write the hints block to this note.")
@@ -660,15 +993,17 @@ class Engine:
                 self._write_note(fresh, snapshot, "generate")
 
                 written = self.payload_for_card(parser, fresh, card) or data
-                self._emit(
-                    nid,
-                    {
-                        "type": "data",
-                        "data": written,
-                        "isManual": is_manual,
-                        "elapsedMs": int((time.time() - started) * 1000),
-                    },
-                )
+                if is_on_screen:
+                    self._emit(
+                        nid,
+                        {
+                            "type": "data",
+                            "data": written,
+                            "isManual": is_manual,
+                            "elapsedMs": int((time.time() - started) * 1000),
+                        },
+                        ord_=ord_,
+                    )
                 logger.info(
                     f"AI-Hints: generated for note {nid} ord {ord_} "
                     f"in {time.time() - started:.1f}s"
@@ -683,62 +1018,90 @@ class Engine:
                         "cardId": str(nid),
                         "isPregen": is_pregen,
                     },
+                    ord_=ord_,
                 )
+            if not is_batch:
+                self._schedule_pregen(key)
             return {"ok": True, "data": written}
         except GenerationCancelled:
-            logger.info(f"AI-Hints: generation cancelled for note {nid}")
-            self._emit(nid, {"type": "cancelled"})
-            self._emit(
-                nid,
-                {
-                    "type": "generating",
-                    "active": False,
-                    "status": None,
-                    "error": None,
-                    "cardId": str(nid),
-                    "isPregen": is_pregen,
-                },
-            )
+            logger.info(f"AI-Hints: generation cancelled for note {nid} ord {ord_}")
+            if self._is_generation_current(key, gen_token) or key not in self._generating:
+                self._emit(nid, {"type": "cancelled"}, ord_=ord_)
+                self._emit(
+                    nid,
+                    {
+                        "type": "generating",
+                        "active": False,
+                        "status": None,
+                        "error": None,
+                        "cardId": str(nid),
+                        "isPregen": is_pregen,
+                    },
+                    ord_=ord_,
+                )
             with self._lock:
-                self._generation_status.pop(nid, None)
+                if self._generation_tokens.get(key) == gen_token:
+                    self._generation_status.pop(key, None)
             return {"ok": False, "error": "cancelled"}
         except Exception as exc:
             message = str(exc) or exc.__class__.__name__
-            logger.error(f"AI-Hints: generation failed for note {nid}: {message}")
+            logger.error(f"AI-Hints: generation failed for note {nid} ord {ord_}: {message}")
             logger.debug(traceback.format_exc())
-            self._emit(
-                nid,
-                {
-                    "type": "generating",
-                    "active": False,
-                    "status": "Failed",
-                    "error": message,
-                    "cardId": str(nid),
-                    "isPregen": is_pregen,
-                },
-            )
-            with self._lock:
-                self._generation_status.pop(nid, None)
-                self._generation_errors[nid] = message
+            if self._is_generation_current(key, gen_token):
+                self._emit(
+                    nid,
+                    {
+                        "type": "generating",
+                        "active": False,
+                        "status": "Failed",
+                        "error": message,
+                        "cardId": str(nid),
+                        "isPregen": is_pregen,
+                    },
+                    ord_=ord_,
+                )
+                with self._lock:
+                    self._generation_status.pop(key, None)
+                    self._generation_errors[key] = message
             return {"ok": False, "error": message}
         finally:
             with self._lock:
-                if self._generating.get(nid) is cancel:
-                    self._generating.pop(nid, None)
-                self._generation_status.pop(nid, None)
+                if self._generating.get(key) is cancel:
+                    self._generating.pop(key, None)
+                    self._generating_is_pregen.pop(key, None)
+                if self._generation_tokens.get(key) == gen_token:
+                    self._generation_tokens.pop(key, None)
+                    self._generation_status.pop(key, None)
 
-    def cancel(self, nid: Optional[int] = None) -> Dict[str, Any]:
-        # Desktop parity: the vendor client polls the process-global
-        # emergency-stop flag between attempts, so setting it is what
-        # actually stops fallback/linger work promptly.
-        vendor_state.GLOBAL_STOP = True
+    def cancel(
+        self,
+        nid: Optional[int] = None,
+        ord_: Optional[int] = None,
+        *,
+        set_global_stop: bool = True,
+    ) -> Dict[str, Any]:
         with self._lock:
             if nid is None:
-                events = list(self._generating.values())
-                self._generating.clear()
+                keys = list(self._generating.keys())
+            elif ord_ is None:
+                keys = [k for k in self._generating if k[0] == int(nid)]
             else:
-                event = self._generating.pop(int(nid), None)
-                events = [event] if event else []
+                target = (int(nid), int(ord_))
+                keys = [target] if target in self._generating else []
+            events = []
+            for k in keys:
+                ev = self._generating.pop(k, None)
+                if ev is not None:
+                    events.append(ev)
+                self._generating_is_pregen.pop(k, None)
+                self._generation_tokens.pop(k, None)
+                self._generation_status.pop(k, None)
+            remaining = len(self._generating)
+        # Desktop parity: the vendor client polls the process-global
+        # emergency-stop flag between attempts, so setting it stops
+        # fallback/linger work promptly when cancelling all or the only active job.
+        if set_global_stop or remaining == 0:
+            vendor_state.GLOBAL_STOP = True
         for event in events:
             event.set()
         return {"ok": True, "cancelled": len(events)}
@@ -791,7 +1154,11 @@ class Engine:
                 self._set_tag(note, config.get("skip_tag", "ai-hints::skipped"), False)
             return bool(changed or note.tags != before)
 
-        return self._mutate(nid, ord_, "clear", run, emit_clear=True)
+        res = self._mutate(nid, ord_, "clear", run, emit_clear=True)
+        if res.get("ok"):
+            with self._lock:
+                self._just_cleared.add((int(nid), int(ord_)))
+        return res
 
     def skip(self, nid: int, ord_: int) -> Dict[str, Any]:
         def run(note, parser, card, config):
@@ -925,7 +1292,7 @@ class Engine:
         self, nid: int, ord_: int, item_type: str, index: int, value: str
     ) -> Dict[str, Any]:
         def run(note, parser, card, config):
-            data = self.payload_for_card(parser, note, card)
+            data = self.payload_for_card(parser, note, card, allow_stale=True)
             if data is None:
                 data = {"hints": [], "options": []}
             data = copy.deepcopy(data)
@@ -987,6 +1354,7 @@ class Engine:
             if not changed:
                 return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_undo(nid, current_before)
+            self._last_undo_time = time.time()
             parser = self._parser()
             data = self.payload_for_card(parser, note, CardProxy(nid, ord_))
             if data is None:
@@ -1022,6 +1390,14 @@ class Engine:
             return {"ok": True, "label": entry.get("label")}
 
     # -------------------------------------------------------------- templates
+    def shutdown(self) -> None:
+        with self._lock:
+            if self._pregen_timer is not None:
+                self._pregen_timer.cancel()
+                self._pregen_timer = None
+        self.cancel()
+        self.pregen_cache.flush(timeout=1.0)
+
     def install_templates(self, port: int, model_id: Optional[int] = None) -> Dict[str, Any]:
         models = json.loads(self.port.listModels() or "[]")
         config = self.config()

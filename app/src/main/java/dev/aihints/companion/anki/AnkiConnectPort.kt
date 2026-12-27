@@ -173,6 +173,13 @@ class AnkiConnectPort(
         return cards.toString()
     }
 
+    override fun peekScheduledCards(deckName: String, limit: Int): String {
+        val safeLimit = limit.coerceIn(1, 50)
+        val escaped = deckName.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        val deckClause = if (escaped.isNotEmpty()) "deck:\"$escaped\" " else ""
+        return findCards("${deckClause}(is:due OR is:new) -is:suspended -is:buried", safeLimit)
+    }
+
     override fun answerCard(nid: Long, ord: Int, ease: Int) {
         throw UnsupportedOperationException("AnkiConnectAndroid cannot answer cards")
     }

@@ -193,9 +193,9 @@ def resolve_card(deck: str, note_type: str, text: str, ord_: int = 0) -> str:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
 
-def state(nid: int, ord_: int, is_answer: bool) -> str:
+def state(nid: int, ord_: int, is_answer: bool, deck: str = "") -> str:
     try:
-        return _json(_require().state(int(nid), int(ord_), bool(is_answer)))
+        return _json(_require().state(int(nid), int(ord_), bool(is_answer), str(deck or "")))
     except Exception as exc:
         logger.error(f"AI-Hints: state failed: {exc}")
         logger.debug(traceback.format_exc())
@@ -232,7 +232,7 @@ def command(nid: int, ord_: int, command_json: str) -> str:
             variant=payload.get("variant"),
         )
     if action == "cancel":
-        return _json(engine.cancel(nid))
+        return _json(engine.cancel(nid, ord_))
     if action == "clear":
         return _json(engine.clear(nid, ord_))
     if action == "skip":
@@ -442,7 +442,7 @@ def clear_logs() -> str:
 def shutdown() -> str:
     try:
         if _engine is not None:
-            _engine.cancel()
+            _engine.shutdown()
         if _batch is not None:
             _batch.cancel()
     except Exception:

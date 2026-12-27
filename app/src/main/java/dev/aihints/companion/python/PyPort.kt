@@ -75,6 +75,15 @@ class PyPort(
         }
     }
 
+    fun peekScheduledCards(deckName: String, limit: Int): String {
+        return try {
+            backend.port()?.peekScheduledCards(deckName, limit) ?: "[]"
+        } catch (e: Exception) {
+            AppLog.d("peekScheduledCards failed: ${e.message}")
+            "[]"
+        }
+    }
+
     fun answerCard(nid: Long, ord: Int, ease: Int) {
         try {
             backend.port()?.answerCard(nid, ord, ease)

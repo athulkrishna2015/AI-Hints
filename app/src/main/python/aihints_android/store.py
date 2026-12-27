@@ -194,3 +194,109 @@ class UndoStack:
                 len(self._undo.get(int(nid)) or []),
                 len(self._redo.get(int(nid)) or []),
             )
+
+
+class PregenCache:
+    """Disk-backed FIFO cache for pre-generated card payloads keyed by (nid, ord).
+
+    Mirrors desktop reviewer_hooks.PregenCache: persists under
+    <data_dir>/ai_hints_bin/pregen_cache.json with atomic writes and
+    generation-guarded async flushing so older snapshots never overwrite newer ones.
+    """
+
+    MAX_ENTRIES = 500
+
+    def __init__(self, data_dir: str):
+        self.path = os.path.join(data_dir, "ai_hints_bin", "pregen_cache.json")
+        self._lock = threading.RLock()
+        self._save_lock = threading.Lock()
+        self._save_gen = 0
+        self._last_thread: Optional[threading.Thread] = None
+        self._data: Dict[str, Dict[str, Any]] = {}
+        self.load()
+
+    @staticmethod
+    def _key(nid: int, ord_: int) -> str:
+        return f"{int(nid)}:{int(ord_)}"
+
+    def load(self) -> None:
+        try:
+            if os.path.exists(self.path):
+                with open(self.path, "r", encoding="utf-8") as handle:
+                    raw = json.load(handle)
+                if isinstance(raw, dict):
+                    with self._lock:
+                        self._data = {
+                            str(k): v for k, v in raw.items() if isinstance(v, dict)
+                        }
+        except Exception:
+            pass
+
+    def _schedule_save(self) -> None:
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+        with self._save_lock:
+            self._save_gen += 1
+            my_gen = self._save_gen
+        path = self.path
+
+        def _write() -> None:
+            with self._save_lock:
+                if my_gen != self._save_gen:
+                    return
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    tmp = path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as handle:
+                        json.dump(snapshot, handle, ensure_ascii=False)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp, path)
+                except Exception:
+                    pass
+
+        thread = threading.Thread(target=_write, name="aihints-pregen-save", daemon=True)
+        self._last_thread = thread
+        thread.start()
+
+    def flush(self, timeout: float = 1.0) -> None:
+        thread = self._last_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+
+    def __contains__(self, item: object) -> bool:
+        if isinstance(item, tuple) and len(item) == 2:
+            key = self._key(item[0], item[1])
+        else:
+            key = str(item)
+        with self._lock:
+            return key in self._data
+
+    def get(self, nid: int, ord_: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            val = self._data.get(self._key(nid, ord_))
+            return copy.deepcopy(val) if val is not None else None
+
+    def put(self, nid: int, ord_: int, payload: Dict[str, Any]) -> None:
+        key = self._key(nid, ord_)
+        with self._lock:
+            self._data.pop(key, None)
+            self._data[key] = copy.deepcopy(payload)
+            while len(self._data) > self.MAX_ENTRIES:
+                oldest = next(iter(self._data))
+                del self._data[oldest]
+        self._schedule_save()
+
+    def pop(self, nid: int, ord_: int) -> Optional[Dict[str, Any]]:
+        key = self._key(nid, ord_)
+        with self._lock:
+            val = self._data.pop(key, None)
+        if val is not None:
+            self._schedule_save()
+            return copy.deepcopy(val)
+        return None
+
+    def clear(self) -> None:
+        with self._lock:
+            self._data.clear()
+        self._schedule_save()

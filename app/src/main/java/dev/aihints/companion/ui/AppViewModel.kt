@@ -57,6 +57,11 @@ data class BatchState(
     val current: Long? = null,
 )
 
+data class LogRow(
+    val id: Long,
+    val text: String,
+)
+
 data class UiState(
     val loading: Boolean = true,
     val bridgeRunning: Boolean = false,
@@ -67,7 +72,7 @@ data class UiState(
     val schema: List<SchemaKey> = emptyList(),
     val templates: List<ModelTemplates> = emptyList(),
     val batch: BatchState? = null,
-    val logs: List<String> = emptyList(),
+    val logs: List<LogRow> = emptyList(),
     val message: String? = null,
     val error: String? = null,
     val fetchedProvider: String = "",
@@ -82,6 +87,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var batchPolling = false
+    private var nextLogId = 1L
+    private var lastLogRows: List<LogRow> = emptyList()
 
     init {
         loadSchema()
@@ -487,17 +494,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.getOrElse { emptyList() }
             val live = AppLog.entries.value.map { it.format() }
-            // Android's in-memory events and the Python add-on share some
-            // startup messages; merge exact lines so the screen keeps the
-            // complete recent log without apparent duplicates.
-            _state.value = _state.value.copy(logs = (live + fileLines).distinct().takeLast(2000))
+            val fileSet = fileLines.toHashSet()
+            val merged = (live.filterNot { it in fileSet } + fileLines).takeLast(2000)
+
+            val prev = lastLogRows
+            if (merged.size == prev.size && merged.indices.all { merged[it] == prev[it].text }) {
+                return@launch
+            }
+
+            // Preserve stable IDs across sliding-window trims and appends so
+            // LazyColumn anchors the user's viewport without scroll jumps.
+            val nextRows = reconcileLogRows(prev, merged)
+            lastLogRows = nextRows
+            _state.value = _state.value.copy(logs = nextRows)
         }
+    }
+
+    private fun reconcileLogRows(prev: List<LogRow>, merged: List<String>): List<LogRow> {
+        if (prev.isEmpty()) {
+            return merged.map { LogRow(nextLogId++, it) }
+        }
+        // Find the longest suffix of `prev` that matches a prefix of `merged`.
+        val maxShift = prev.size.coerceAtMost(256)
+        for (shift in 0..maxShift) {
+            val overlap = (prev.size - shift).coerceAtMost(merged.size)
+            if (overlap <= 0) break
+            var matched = true
+            for (i in 0 until overlap) {
+                if (prev[shift + i].text != merged[i]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) {
+                val out = ArrayList<LogRow>(merged.size)
+                for (i in 0 until overlap) out.add(prev[shift + i])
+                for (i in overlap until merged.size) out.add(LogRow(nextLogId++, merged[i]))
+                return out
+            }
+        }
+        return merged.map { LogRow(nextLogId++, it) }
     }
 
     fun clearLogs() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { graph.py.call("clear_logs") }
             AppLog.clear()
+            lastLogRows = emptyList()
             _state.value = _state.value.copy(logs = emptyList(), message = "Logs cleared")
         }
     }

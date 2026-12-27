@@ -29,6 +29,9 @@ interface AnkiPort {
     /** Cards matching an Anki search, as `[{"nid":1,"ord":0}]`. */
     fun findCards(query: String, limit: Int): String
 
+    /** Non-destructive peek of upcoming scheduled cards in a deck, as `[{"nid":1,"ord":0}]`. */
+    fun peekScheduledCards(deckName: String, limit: Int): String = "[]"
+
     fun answerCard(nid: Long, ord: Int, ease: Int)
 
     fun capabilities(): Set<String> = emptySet()

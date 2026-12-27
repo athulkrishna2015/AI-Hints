@@ -26,6 +26,7 @@ class BatchRunner:
         self._thread: Optional[threading.Thread] = None
         self._pause = threading.Event()
         self._cancel = threading.Event()
+        self._current_card: Optional[tuple[int, int]] = None
         self._state: Dict[str, Any] = {
             "running": False,
             "paused": False,
@@ -110,7 +111,12 @@ class BatchRunner:
     def cancel(self) -> Dict[str, Any]:
         self._cancel.set()
         self._pause.clear()
-        self.engine.cancel()
+        with self._lock:
+            active = self._current_card
+        if active is not None:
+            # Cancel only the batch runner's active card without killing an
+            # unrelated foreground reviewer generation.
+            self.engine.cancel(active[0], active[1], set_global_stop=False)
         return {"ok": True}
 
     # -------------------------------------------------------------------- work
@@ -149,13 +155,13 @@ class BatchRunner:
             ord_ = int(card.get("ord") or 0)
             if not nid:
                 continue
+            with self._lock:
+                self._current_card = (nid, ord_)
             self._update(current={"nid": nid, "ord": ord_})
 
             if skip_existing:
                 try:
-                    state = self.engine.state(nid, ord_, False)
-                    data = state.get("hints") if state.get("ok") else None
-                    if data and (data.get("hints") or data.get("options") or data.get("_skipped")):
+                    if self.engine.has_valid_hints(nid, ord_):
                         with self._lock:
                             self._state["skipped"] += 1
                             self._state["done"] += 1
@@ -169,10 +175,13 @@ class BatchRunner:
                 ord_,
                 override_provider=provider or None,
                 override_model=model or None,
+                only_this_provider=bool(provider and model),
                 is_pregen=False,
                 is_manual=False,
                 is_batch=True,
             )
+            with self._lock:
+                self._current_card = None
             with self._lock:
                 self._state["done"] += 1
                 if result.get("ok"):
