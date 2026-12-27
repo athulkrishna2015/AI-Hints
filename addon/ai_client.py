@@ -774,6 +774,24 @@ class AIClient:
         # walk blocks on a higher-priority lingering retry, and with None when
         # it stops. Callers that own a frontend (reviewer_hooks) set this.
         self.status_cb = None
+        self.linger_pool_cb = None
+        self.linger_pool_done_cb = None
+
+    def _publish_linger_pool(self, pool):
+        callback = getattr(self, "linger_pool_cb", None)
+        if callable(callback):
+            try:
+                callback(pool)
+            except Exception:
+                pass
+
+    def _finish_linger_pool(self):
+        callback = getattr(self, "linger_pool_done_cb", None)
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                pass
 
     def _notify_status(self, status):
         cb = getattr(self, "status_cb", None)
@@ -1112,6 +1130,9 @@ class AIClient:
             
             last_exception = None
             linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt, variant=getattr(self, "_request_variant", None)) if self._linger_enabled() else None
+            if linger_pool:
+                linger_pool.status_cb = self.status_cb
+                self._publish_linger_pool(linger_pool)
             for gi, (provider, model) in enumerate(global_priority):
                 if state.GLOBAL_STOP:
                     logger.info(f"AI-Hints: Generation aborted via Emergency Stop signal (global loop).")
@@ -1250,6 +1271,9 @@ class AIClient:
         
         last_exception = None
         linger_pool = _LingerPool(self.config, self._linger_timeout(), system_prompt, prompt, variant=getattr(self, "_request_variant", None)) if self._linger_enabled() else None
+        if linger_pool:
+            linger_pool.status_cb = self.status_cb
+            self._publish_linger_pool(linger_pool)
         # Try providers in sequence
         for pi, provider in enumerate(all_potential):
             if state.GLOBAL_STOP:
