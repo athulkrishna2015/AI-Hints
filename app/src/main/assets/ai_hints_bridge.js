@@ -27,6 +27,8 @@
 
     var CARD = { nid: null, id: null, ord: 0, isAnswer: false };
     var events = null;
+    var genPollTimer = null;
+    var genPollTries = 0;
     var booted = false;
     var lastSignature = "";
     var banner = null;
@@ -256,10 +258,47 @@
 
     function resetGeneratingUi(reason) {
         isGenerating = false;
+        stopGenPoll();
         updateToolbar();
         if (typeof window.aiHintsSetGenerating === "function") {
             window.aiHintsSetGenerating(false, null, reason || null, CARD.id, false);
         }
+    }
+
+    // Polling fallback for generation completion. AnkiDroid 2.26's New Study
+    // Screen WebView does not deliver EventSource messages, so the SSE
+    // "generating: false" event that resets the spinner (and the "data" event
+    // carrying fresh hints) can be lost. fetch() POSTs work fine there, so
+    // poll /state until the server reports generation finished, then apply
+    // that state (which re-renders with fresh hints or the resting button).
+    function stopGenPoll() {
+        if (genPollTimer) clearInterval(genPollTimer);
+        genPollTimer = null;
+        genPollTries = 0;
+    }
+
+    function startGenPoll() {
+        if (genPollTimer || CARD.nid === null) return;
+        genPollTries = 0;
+        genPollTimer = setInterval(async function () {
+            genPollTries++;
+            if (CARD.nid === null || genPollTries > 90) { stopGenPoll(); return; }
+            try {
+                var payload = await postJson("/state", {
+                    nid: CARD.nid, ord: CARD.ord, isAnswer: CARD.isAnswer
+                });
+                if (!payload || !payload.ok || !payload.uiConfig) return;
+                if (payload.uiConfig.is_generating || payload.uiConfig.is_lingering) return;
+                var hadHints = !!payload.hints;
+                stopGenPoll();
+                isGenerating = false;
+                applyState(payload);
+                if (!hadHints && typeof window.aiHintsSetGenerating === "function") {
+                    window.aiHintsSetGenerating(false, "Failed",
+                        "Generation finished without hints (provider error).", CARD.id, false);
+                }
+            } catch (e) { /* keep polling until the try budget runs out */ }
+        }, 2000);
     }
 
     async function sendCommand(payload) {
@@ -286,6 +325,9 @@
         }).then(function (result) {
             if (result && result.ok === false && result.error) {
                 toast("AI-Hints: " + result.error);
+            }
+            if (result && result.ok && (payload.action === "generate" || payload.action === "generate_override")) {
+                startGenPoll();
             }
             return result;
         }).catch(function () {
@@ -384,6 +426,7 @@
         switch (event.type) {
             case "generating":
                 isGenerating = !!event.active;
+                if (event.active) startGenPoll(); else stopGenPoll();
                 updateToolbar();
                 if (typeof window.aiHintsSetGenerating === "function") {
                     window.aiHintsSetGenerating(
@@ -396,6 +439,7 @@
                 }
                 break;
             case "data":
+                stopGenPoll();
                 refreshHintsState(event.data);
                 if (typeof window.aiHintsUpdateData === "function") {
                     window.aiHintsUpdateData(event.data, !!event.isManual);
@@ -409,6 +453,7 @@
                 break;
             case "cancelled":
                 isGenerating = false;
+                stopGenPoll();
                 updateToolbar();
                 break;
             case "toast":
