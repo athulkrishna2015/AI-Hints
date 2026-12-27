@@ -3,6 +3,10 @@
 This Android project is maintained under the AI-Hints repository in
 `companion/`; its source history was imported without rewriting commits.
 
+The former standalone Companion repository is archived. Use this in-repository
+`companion/` project and the [AI-Hints releases page](https://github.com/athulkrishna2015/AI-Hints/releases)
+for current source and APK downloads.
+
 AI-Hints Companion brings the [AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 Anki add-on to Android. It runs next to **unmodified AnkiDroid** and reuses the
 add-on's own AI client, card parser and reviewer renderer.

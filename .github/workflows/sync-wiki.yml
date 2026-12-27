@@ -81,6 +81,10 @@ jobs:
           - [Prompts & MathJax](Prompts-and-MathJax).
           - [Troubleshooting & FAQ](Troubleshooting-and-FAQ).
 
+          ## Android Companion
+
+          The separately installed AnkiDroid app's source is maintained in the AI-Hints repository's [`companion/` directory](https://github.com/athulkrishna2015/AI-Hints/tree/master/companion). Read the [Companion overview and changelog](Companion-README), [setup guide](Companion-setup), or [development guide](Companion-development). Download the signed APK from the [v1.0.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
+
           See [Core Features](Features) and [Configuration](Configuration) for more detail, or [developer setup](https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/setup.md) and [architecture](https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/architecture.md) for contributor documentation.
           LANDING
 
@@ -172,7 +176,7 @@ jobs:
 
           ### AnkiDroid
 
-          Sync after setup. If an update still shows old styling or duplicate labels, force-close AnkiDroid from Recents and reopen it to refresh its WebView. For native Android integration and on-device generation, see [AI-Hints Companion](https://github.com/athulkrishna2015/AI-Hints-Companion).
+          Sync after setup. If an update still shows old styling or duplicate labels, force-close AnkiDroid from Recents and reopen it to refresh its WebView. For native Android integration and on-device generation, see the separately installed [AI-Hints Companion app](https://github.com/athulkrishna2015/AI-Hints/tree/master/companion), with its [setup guide](Companion-setup) and [signed APK](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.0).
 
           ### AnkiMobile (iOS)
 

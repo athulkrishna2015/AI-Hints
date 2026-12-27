@@ -16,9 +16,8 @@ Android companion project, kept under the AI-Hints repository so the add-on
 core/renderer and Android adapter can evolve together. The app's existing Git
 history remains intact in this repository.
 
-The [standalone Companion repository](https://github.com/athulkrishna2015/AI-Hints-Companion)
-is archived; current APKs are published from the canonical
-[AI-Hints repository](https://github.com/athulkrishna2015/AI-Hints/releases).
+The Companion source now lives in this repository's [`companion/`](./) directory;
+current APKs are published from the [AI-Hints releases page](https://github.com/athulkrishna2015/AI-Hints/releases).
 
 An Android companion app that runs the [AI-Hints](https://github.com/athulkrishna2015/AI-Hints)
 reviewer experience alongside AnkiDroid — without forking either app.
