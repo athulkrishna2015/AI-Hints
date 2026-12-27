@@ -371,8 +371,6 @@
                 CARD.nid = resolved;
                 CARD.ord = detectOrd();
                 CARD.isAnswer = await detectAnswer();
-                lastSignature = "";
-                await refreshState();
             }
         }
         if (CARD.nid === null) {
@@ -434,6 +432,10 @@
     }
 
     async function refreshState() {
+        var staleFab = document.getElementById("ai-hints-fab");
+        if (staleFab && staleFab.parentNode) staleFab.parentNode.removeChild(staleFab);
+        var stalePanel = document.getElementById("ai-hints-action-panel");
+        if (stalePanel && stalePanel.parentNode) stalePanel.parentNode.removeChild(stalePanel);
         if (CARD.nid === null) return;
         CARD.isAnswer = await detectAnswer();
         CARD.ord = detectOrd();
@@ -567,6 +569,9 @@
     function ensureToolbar() {
         // The reviewer template already provides inline actions. Do not add
         // the former floating sparkle button or its duplicate action popup.
+        if (toolbar && toolbar.parentNode) toolbar.parentNode.removeChild(toolbar);
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        toolbar = null;
         panel = null;
         panelOpen = false;
         toolbarButtons = {};
@@ -1067,6 +1072,10 @@
                     }
                     lastSignature = "";
                     await refreshState();
+                    var oldFab = document.getElementById("ai-hints-fab");
+                    if (oldFab && oldFab.parentNode) oldFab.parentNode.removeChild(oldFab);
+                    var oldPanel = document.getElementById("ai-hints-action-panel");
+                    if (oldPanel && oldPanel.parentNode) oldPanel.parentNode.removeChild(oldPanel);
                     lastDomAnswer = detectAnswerDom();
                     lastOrd = CARD.ord;
                     return;
