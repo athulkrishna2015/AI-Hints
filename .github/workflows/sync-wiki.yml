@@ -1,13 +1,14 @@
 name: Sync docs to wiki
 
-# Publishes add-on docs/ and Companion docs/ into the repository wiki
-# folder. Runs only when docs actually change (plus manual dispatch), and skips
+# Publishes curated user guides plus Companion docs into the repository wiki.
+# Runs only when docs actually change (plus manual dispatch), and skips
 # the commit entirely when the wiki is already up to date.
 on:
   push:
     branches: [master]
     paths:
       - "docs/**"
+      - "README.md"
       - "companion/README.md"
       - "companion/CHANGELOG.md"
       - "companion/docs/**"
@@ -41,12 +42,253 @@ jobs:
           set -euo pipefail
           cp docs/*.md .wiki/
           cp README.md .wiki/Add-on-README.md
+          rm -f .wiki/index.md .wiki/features.md .wiki/configuration.md .wiki/config-reference.md .wiki/batch-generation.md .wiki/mobile-setup.md .wiki/troubleshooting.md .wiki/data-format.md .wiki/storage.md .wiki/frontend.md .wiki/architecture.md .wiki/setup.md
           cp companion/README.md .wiki/Companion-README.md
           for page in companion/docs/*.md; do
             cp "$page" ".wiki/Companion-$(basename "$page")"
           done
           # The wiki landing page is Home, not "index".
           mv -f .wiki/index.md .wiki/Home.md
+          rm -f .wiki/features.md .wiki/configuration.md .wiki/config-reference.md .wiki/batch-generation.md .wiki/mobile-setup.md .wiki/troubleshooting.md .wiki/data-format.md .wiki/storage.md .wiki/frontend.md .wiki/architecture.md .wiki/setup.md
+
+          cat > .wiki/_Sidebar.md <<'SIDEBAR'
+          ### User Guide
+          * [Home](Home)
+          * [Core Features](Features)
+          * [Configuration](Configuration)
+          * [Providers & API Keys](Providers-and-API-Keys)
+          * [Mobile Support](Mobile-Support)
+          * [Shortcuts, Editing & Undo](Shortcuts-Inline-Editing-and-Undo)
+
+          ### Deep Dives
+          * [Storage & Data Integrity](Storage-Modes-and-Data-Integrity)
+          * [Prompts & MathJax](Prompts-and-MathJax)
+          * [Troubleshooting & FAQ](Troubleshooting-and-FAQ)
+          SIDEBAR
+
+          cat > .wiki/README.md <<'LANDING'
+          # AI-Hints for Anki
+
+          Generate progressive AI study hints, mnemonics, and shuffled multiple-choice questions directly inside Anki.
+
+          Install from [AnkiWeb](https://ankiweb.net/shared/info/2119980872) with code **2119980872**. Start with the [provider guide](Providers-and-API-Keys), then follow [mobile setup](Mobile-Support) if you study on a phone or tablet.
+
+          ## Guides
+
+          - [Providers & API Keys](Providers-and-API-Keys) — free/freemium, paid, local, and fallback setup.
+          - [Mobile Support](Mobile-Support) — AnkiDroid, AnkiMobile, AnkiWeb, and clean removal.
+          - [Shortcuts, Inline Editing & Undo](Shortcuts-Inline-Editing-and-Undo).
+          - [Storage Modes & Data Integrity](Storage-Modes-and-Data-Integrity).
+          - [Prompts & MathJax](Prompts-and-MathJax).
+          - [Troubleshooting & FAQ](Troubleshooting-and-FAQ).
+
+          See [Core Features](Features) and [Configuration](Configuration) for more detail, or [developer setup](https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/setup.md) and [architecture](https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/architecture.md) for contributor documentation.
+          LANDING
+
+          cat > .wiki/Features.md <<'FEATURES'
+          # Core Features
+
+          AI-Hints creates progressive hints and multiple-choice questions during Anki review. It supports Basic, Cloze, Image Occlusion, and custom note types.
+
+          - Three escalating hints, optional mnemonic hint, factual-error notices, and subject-aware prompting.
+          - Multiple AI providers with key rotation, configurable model/provider fallback, and background pre-generation.
+          - Review controls for reveal, auto-rating, inline edits, add/delete, skip, and per-card undo/redo.
+          - Batch queues with progress persistence, incremental scans, and full-scan option.
+          - CSV export with embedded AI-Hints payload cleanup.
+          - MathJax-friendly rendering and mobile template support.
+
+          Continue to [Providers & API Keys](Providers-and-API-Keys), [Shortcuts & Undo](Shortcuts-Inline-Editing-and-Undo), or [Mobile Support](Mobile-Support).
+          FEATURES
+
+          cat > .wiki/Configuration.md <<'CONFIG'
+          # Configuration
+
+          Open **Tools → Add-ons → AI-Hints → Config** in Anki Desktop. The main tabs are General, AI Providers, Advanced, Shortcuts, Batch Generation, Mobile Support, and Logs.
+
+          - **General:** hint/MCQ behavior, storage, auto-show, pre-generation, and optional mnemonic hint.
+          - **AI Providers:** keys, models, priority/fallbacks, custom OpenAI-compatible endpoints, and model tests. See [Providers & API Keys](Providers-and-API-Keys).
+          - **Advanced:** prompt instructions, maintenance tools, and generation settings.
+          - **Shortcuts:** customize action keys; fixed per-card undo/redo bindings are listed in [Shortcuts, Inline Editing & Undo](Shortcuts-Inline-Editing-and-Undo).
+          - **Batch Generation:** queue deck/card work and choose incremental or full scans.
+          - **Mobile Support:** install or remove the synced renderer; see [Mobile Support](Mobile-Support).
+          - **Logs:** filter provider and generation errors; see [Troubleshooting & FAQ](Troubleshooting-and-FAQ).
+          CONFIG
+
+          cat > .wiki/Providers-and-API-Keys.md <<'PROVIDERS'
+          # Providers & API Keys
+
+          Configure providers in **Tools → Add-ons → AI-Hints → Config → AI Providers**. Add a key, fetch/select a chat model, and use **Test** to check it. Multiple keys can rotate automatically. Do not share or commit API keys.
+
+          ## Free / Freemium cloud providers
+
+          Availability and quotas change; check each provider's current terms and model access.
+
+          | Provider | Key / console | Notes |
+          | --- | --- | --- |
+          | Google Gemini | [AI Studio](https://aistudio.google.com/app/apikey) | Free-tier access varies by model and region. |
+          | Groq | [Groq Console](https://console.groq.com/keys) | Fast hosted inference; quotas vary. |
+          | SambaNova | [SambaNova Cloud](https://cloud.sambanova.ai/apis) | Account and model availability may vary. |
+          | Cerebras | [Cerebras Cloud](https://cloud.cerebras.ai/) | Check current access and usage limits. |
+          | Hugging Face | [Access tokens](https://huggingface.co/settings/tokens) | Serverless inference availability varies by model. |
+          | OpenRouter | [Keys](https://openrouter.ai/keys) | Mix of free and paid routed models; inspect model pricing. |
+
+          ## Local / offline
+
+          | Provider | Setup |
+          | --- | --- |
+          | Ollama | Install Ollama, pull a chat model, then add a Custom Provider using the local OpenAI-compatible URL (commonly `http://localhost:11434/v1`). Leave the key blank when local auth is disabled. |
+          | LM Studio / vLLM / other compatible servers | Start the server and add its OpenAI-compatible base URL and model in Custom Providers. |
+
+          Local endpoints are reachable from the machine running Anki. A phone's `localhost` is the phone, not the desktop; for mobile display, use the synced template renderer described in [Mobile Support](Mobile-Support).
+
+          ## Paid providers
+
+          | Provider | Console |
+          | --- | --- |
+          | OpenAI | [API keys](https://platform.openai.com/api-keys) |
+          | Anthropic | [Console](https://console.anthropic.com/) |
+          | DeepSeek | [Platform](https://platform.deepseek.com/) |
+          | Together AI | [Console](https://api.together.ai/) |
+          | Mistral | [La Plateforme](https://console.mistral.ai/) |
+          | Grok (xAI) | [Console](https://console.x.ai/) |
+          | NVIDIA | [API catalog](https://build.nvidia.com/) |
+
+          Some services offer limited free access or trials, and pricing/quotas can change. Review the provider's current terms before use.
+
+          ## Fallbacks and priority
+
+          AI-Hints can rotate through configured keys, each provider's enabled model list, and provider-level or global model priority. It skips unavailable, disabled, or cooling-down candidates and moves on after rate limits and other failures; transient provider-wide 429/503 outages are cooled down instead of hammering every key. The configured order determines fallback order. The app does not guarantee that a particular provider is objectively more intelligent—choose and order models for your subject, latency, and budget. See [Configuration](configuration) for controls.
+          PROVIDERS
+
+          cat > .wiki/Mobile-Support.md <<'MOBILE'
+          # Mobile Support
+
+          ## Zero-Addon renderer
+
+          The desktop add-on generates and stores hints. **One-Click Install: Setup All Note Types** adds safe `<!-- AI-HINTS-BEGIN -->` / end bootstrap markers to card templates and syncs `_ai_hints_template.js` into Anki media. Mobile clients render the synced data and JavaScript; they do not run the desktop Python add-on or generate hints from provider keys.
+
+          1. On Anki Desktop open **Tools → Add-ons → AI-Hints → Config → Mobile Support**.
+          2. Click **One-Click Install: Setup All Note Types**.
+          3. Sync desktop Anki, then sync the mobile app.
+
+          ### AnkiDroid
+
+          Sync after setup. If an update still shows old styling or duplicate labels, force-close AnkiDroid from Recents and reopen it to refresh its WebView. For native Android integration and on-device generation, see [AI-Hints Companion](https://github.com/athulkrishna2015/AI-Hints-Companion).
+
+          ### AnkiMobile (iOS)
+
+          Sync after desktop setup, then force-close and reopen AnkiMobile. For MCQ taps to reveal the answer, configure **Review → Tap Zones → When Question Shown → Show Answer** and make sure the selected zone includes where you tap the options (or use tap anywhere).
+
+          ### AnkiWeb
+
+          Sync from desktop before studying on AnkiWeb. When an option is selected, the renderer uses the reviewer's **Show Answer** control to reveal the back; no Python add-on runs in the browser.
+
+          ### Clean removal
+
+          In the desktop Mobile Support tab choose **Remove from All Note Types**, then sync desktop and mobile. This removes the injected template markers and synced renderer asset.
+
+          For more help, see [Troubleshooting & FAQ](Troubleshooting-and-FAQ).
+          MOBILE
+
+          cat > .wiki/Shortcuts-Inline-Editing-and-Undo.md <<'SHORTCUTS'
+          # Shortcuts, Inline Editing & Undo
+
+          ## Review shortcuts
+
+          Action shortcuts are customizable in **Config → Shortcuts**. Defaults use the configured modifier (usually Alt):
+
+          | Shortcut | Action |
+          | --- | --- |
+          | `Alt+1` | Generate / regenerate |
+          | `Alt+2` | Toggle hints |
+          | `Alt+3` | Toggle options |
+          | `Alt+4` | Clear stored hints |
+          | `Alt+5` | Refresh card data |
+          | `Alt+6` | Show JSON debug panel |
+
+          On the question side, action keys also work without the modifier. MCQ options accept `1–9` by default.
+
+          ## Inline editing
+
+          Hold `Ctrl` (Windows/Linux) or `Cmd` (macOS) and click a hint or option to edit it. The same modifier reveals **+ Add** and **✕** controls. Confirming empty text removes an item; deleting an option updates the saved correct answer. These edits do not require another AI request.
+
+          ## Undo and redo
+
+          - `Ctrl+Alt+Z` — undo the most recent AI write or manual hint/option edit for the current card.
+          - `Ctrl+Alt+Shift+Z` — redo the last undone state.
+
+          AI generations, background pre-generation writes, and manual edits share per-card history. Reviewing another card does not lose that card's saved history. A newer write clears the redo branch for that card. These shortcuts are separate from the configurable action keys.
+          SHORTCUTS
+
+          cat > .wiki/Storage-Modes-and-Data-Integrity.md <<'STORAGE'
+          # Storage Modes & Data Integrity
+
+          ## Storage modes
+
+          AI-Hints stores per-card results in the note field selected for that note type. Configure the mode in **Config → General**:
+
+          | Mode | Behavior |
+          | --- | --- |
+          | Visible HTML | Stores a readable AI-Hints block with the card content. It can be seen in fields and exports unless cleaned. |
+          | Invisible JSON | Stores the payload in a hidden HTML block so it is not presented as ordinary card text. It is still part of the note field. |
+
+          Note types can use different target fields. Existing field contents are preserved when AI-Hints updates its own block. For CSV export, enable **Remove AI-Hints data** to strip embedded payloads from exported text; the export does not modify notes.
+
+          ## Race safety
+
+          - **Generation ownership:** each card run has an identity token. Cancelled or superseded late responses cannot overwrite a newer result.
+          - **Pre-generation validation:** cached background results retain a source snapshot and are checked against current card text before reuse; stale results are dropped.
+          - **Editing during generation:** a result may still save after you edit a card; regenerate if the new source changes what the answer should be.
+          - **Temporary cloze changes:** a cloze briefly missing during editing or Anki reconciliation is left untouched, not marked skipped. Orphaned cloze payloads are cleaned when the note is saved or maintenance runs.
+          - **Undo history:** AI writes and inline edits are undoable per card with `Ctrl+Alt+Z` and redoable with `Ctrl+Alt+Shift+Z`.
+
+          More file-level details are in the repository's [storage documentation](https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/storage.md).
+          STORAGE
+
+          cat > .wiki/Prompts-and-MathJax.md <<'PROMPTS'
+          # Prompts & MathJax
+
+          ## Unified Learning Prompt
+
+          AI-Hints uses one learning-oriented prompt across providers. It requests three progressively revealing hints and can add an optional fourth mnemonic/memory-trick hint (toggle in **Config → General**). It can include subject-specific guidance and prefixes detected factual-error warnings with `⚠️`. Output is normalized into the add-on's hints/options data structure.
+
+          ## MathJax
+
+          Use Anki-compatible delimiters in generated or manually edited content:
+
+          - Inline math: `\( E = mc^2 \)`
+          - Display math: `\[ x = \frac{-b \pm \sqrt{b^2-4ac}}{2a} \]`
+
+          AI-Hints normalizes common dollar delimiters and repairs common LaTeX escaping mistakes. For reliable rendering, keep backslashes intact and use `\(...\)` / `\[...\]` rather than relying on `$...$`.
+          PROMPTS
+
+          cat > .wiki/Troubleshooting-and-FAQ.md <<'TROUBLE'
+          # Troubleshooting & FAQ
+
+          ## Batch cleanup only finds some notes
+
+          Incremental scans skip notes older than the saved per-deck cursor. Hold **Shift** while clicking **Tools → Clean Orphaned Hints** to force a full-collection scan, or use the batch tab's **Force FULL scan** option.
+
+          ## Provider rate limits or failed generation
+
+          Open **Config → Logs**, filter/search for the provider name, `429`, `503`, or the model. Check provider quota, key validity, network access, model availability, and fallback ordering. AI-Hints cools down transient provider outages and continues to configured fallbacks; it cannot bypass a provider's quota.
+
+          ## AnkiDroid shows old styling
+
+          Sync desktop and AnkiDroid, then force-close AnkiDroid from the system Recents screen and reopen it. Its WebView may retain a cached `_ai_hints_template.js`.
+
+          ## AnkiMobile option taps do not reveal the answer
+
+          In **Review → Tap Zones → When Question Shown**, set a zone covering the option area to **Show Answer** (or choose tap anywhere). Sync the latest desktop template and force-close/reopen AnkiMobile.
+
+          ## CSV or another add-on shows raw JSON
+
+          The hidden payload is stored inside a note field. For CSV, enable **Remove AI-Hints data** in the export dialog. Third-party exporters may not apply that cleanup; use AI-Hints CSV export or clean the field through the add-on before sharing.
+
+          ## Still stuck?
+
+          Check the repository's [issue tracker](https://github.com/athulkrishna2015/AI-Hints/issues) and include your Anki version, add-on version, operating system, relevant log lines, and steps to reproduce. Remove API keys and personal data first.
+          TROUBLE
 
           python3 - <<'PY'
           import pathlib
@@ -57,6 +299,14 @@ jobs:
               "../AGENTS.md": f"{repo}/AGENTS.md",
               "../changelog.md": f"{repo}/changelog.md",
               "../README.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/README.md",
+              "../features.md": "Features",
+              "../configuration.md": "Configuration",
+              "../configuration.md#shortcuts-tab": "Shortcuts-Inline-Editing-and-Undo",
+              "../mobile-setup.md": "Mobile-Support",
+              "../troubleshooting.md": "Troubleshooting-and-FAQ",
+              "../storage.md": "Storage-Modes-and-Data-Integrity",
+              "../data-format.md": "Storage-Modes-and-Data-Integrity",
+              "../frontend.md": "Mobile-Support",
               "../companion/CHANGELOG.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/CHANGELOG.md",
               "../../README.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/README.md",
               "../../docs/index.md": "https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/index.md",

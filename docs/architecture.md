@@ -1,5 +1,7 @@
 # Architecture & Code
 
+Contributor reference for the add-on's source layout and Anki integration. User-facing behavior and troubleshooting live in the [GitHub Wiki](https://github.com/athulkrishna2015/AI-Hints/wiki); build/test/release steps are in [setup.md](setup.md).
+
 This page documents the high-level architecture of **AI-Hints** and what each module in `addon/` does. For user-facing configuration see [Configuration](configuration.md) and [Configuration Reference](config-reference.md); for the on-disk format see [Data & Storage Format](data-format.md); for runtime files see [Data Storage, Files & State](storage.md); for the JavaScript bridge see [Frontend (JavaScript) Reference](frontend.md).
 
 ## High-Level Architecture
@@ -8,6 +10,8 @@ AI-Hints is a single Python package loaded by Anki that combines:
 
 1. **A multi-provider AI client** (`addon/ai_client.py`) that talks to OpenAI-compatible endpoints, Anthropic, Gemini, Groq, OpenRouter and any **Custom Provider** the user adds, with model fallback, lingering-on-timeout, blacklist cooldowns, per-key rotation, and depth-aware JSON repair.
 2. **A reviewer integration** (`addon/reviewer_hooks.py`) that hooks the Anki reviewer (front, back, undo/redo, shortcuts, bleed guard), injects the AI-Hints UI via `web/template.js`, and pushes/pulls data through the `pycmd` bridge.
+
+   **Hook boundary:** `browser_did_fetch_row` is for Browser row presentation and must not be treated as a reviewer-card lifecycle hook. Reviewer card state and card HTML belong to reviewer hooks such as `card_will_show` (and the corresponding reviewer lifecycle hooks for the supported Anki versions). Keep browser row rendering separate from review-time data injection.
 3. **A batch queue** (`addon/batch_manager.py`) that scans decks (with a per-deck incremental cursor) and runs multithreaded generation in the background.
 4. **A card parser** (`addon/card_parser.py`) that finds the hidden AI-Hints JSON block in a note, parses the field content (cloze-aware), and is **depth-aware** so legacy raw-HTML payloads cannot corrupt fields.
 5. **A Qt configuration dialog** (`addon/config_ui/`) built as a **Python multiple-inheritance mixin stack** — each tab is its own `XxxTabMixin` class, the main `ConfigDialog` inherits them all and shares `self`.
@@ -134,6 +138,10 @@ The longest file. Owns:
 - The lightweight JavaScript renderer used in the desktop reviewer and on mobile.
 - A single unified script; no separate mobile build. Reads runtime globals (theme, cloze ordinal, mobile config), receives data via `pycmd`, and calls back to Python for show-answer, copy, regenerate, skip, and Undo/Redo.
 - Documented in detail at [Frontend (JavaScript) Reference](frontend.md).
+
+### Template/editor constraints
+
+Anki's note editor sanitizes template HTML and strips `<script>` tags from saved templates. Do not rely on embedding executable scripts directly in note templates. The mobile renderer is installed as `_ai_hints_template.js` in collection media, while templates contain only the bootstrap markers/injection code managed by `mobile_sync.py`.
 
 ### `addon/config_ui/`
 

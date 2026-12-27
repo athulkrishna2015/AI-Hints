@@ -1,4 +1,6 @@
-# Installation & API Keys
+# Development Setup & Release Process
+
+This document is contributor-facing: development environment, tests, CI, and release procedures. User installation and provider onboarding are in the [GitHub Wiki](https://github.com/athulkrishna2015/AI-Hints/wiki).
 
 ## Requirements
 
@@ -173,6 +175,7 @@ python3 -B -m unittest discover -s tests -p "test_*.py"
 
    This auto-bumps the patch version in `addon/VERSION` + `addon/manifest.json` and writes `AI_Hints_v<version>_<timestamp>.ankiaddon` in the repo root.
 3. Add a `## <version> (YYYY-MM-DD)` entry to `changelog.md` (move anything in `## Unreleased` into the new version section).
+   Update the [GitHub Wiki](https://github.com/athulkrishna2015/AI-Hints/wiki) whenever provider defaults, fallback behavior, or mobile template behavior changes.
 4. Commit: `release: AI-Hints vX.Y.Z`.
 5. Tag and push (tag the exact release commit — CI builds from the tag, so any fix must be committed *before* tagging):
 
@@ -219,7 +222,7 @@ CI notes worth knowing:
 - The listing description is the full `README.md`, uploaded on every release. AnkiWeb **rejects** descriptions over 65,535 bytes (it does not truncate — the listing silently keeps its previous text), so a pre-flight size check fails the build instead of shipping a stale description. Current README: ~22 KB.
 - `addon/VERSION` and `manifest.json` are the version of the **last release**. `make_ankiaddon.py` bumps them on the next build, so keep them in step with what is actually published — CI forces the tag's version anyway, but a local build without an argument uses these.
 
-## Get Your API Keys
+## Get Your API Keys (reference)
 
 AI-Hints is provider-agnostic. Get a key from one (or more) of the supported providers:
 
