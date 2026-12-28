@@ -139,6 +139,15 @@ class TestCompanionParity(unittest.TestCase):
         res = engine.resolve_card("", "", "Carbon is [...] and oxygen is O", 0)
         self.assertEqual(res, {"ok": True, "nid": 202, "ord": 0})
 
+    def test_cloze_resolution_tries_other_ordinals_when_dom_ord_is_wrong(self):
+        # DOM shows c2 hidden ([...]) but caller passes ord=0 (c1); focusing
+        # c1 reveals O and hides C, which cannot match. Resolution must try
+        # c2 and report ord=1.
+        port = FakePort({202: _cloze_note(202)}, scheduled=[{"nid": 202, "ord": 1}])
+        engine = Engine(self.store, port)
+        res = engine.resolve_card("", "", "Carbon is C and oxygen is [...]", 0)
+        self.assertEqual(res, {"ok": True, "nid": 202, "ord": 1})
+
     def test_multi_cloze_cards_have_independent_generating_state(self):
         port = FakePort({202: _cloze_note(202)})
         engine = Engine(self.store, port)
