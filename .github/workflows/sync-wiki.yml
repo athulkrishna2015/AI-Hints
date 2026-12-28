@@ -12,6 +12,7 @@ on:
       - "companion/README.md"
       - "companion/CHANGELOG.md"
       - "companion/docs/**"
+      - "companion/screenshots/**"
       - ".github/workflows/sync-wiki.yml"
   workflow_dispatch:
 
@@ -43,6 +44,10 @@ jobs:
           cp docs/*.md .wiki/
           cp README.md .wiki/Add-on-README.md
           cp companion/README.md .wiki/Companion-README.md
+          if ls companion/screenshots/*.png >/dev/null 2>&1; then
+            mkdir -p .wiki/images
+            cp companion/screenshots/*.png .wiki/images/
+          fi
           for page in companion/docs/*.md; do
             cp "$page" ".wiki/Companion-$(basename "$page")"
           done
@@ -331,6 +336,7 @@ jobs:
                       lambda match: f"](Companion-{match.group(1)}{match.group(2) or ''})",
                       updated,
                   )
+              updated = updated.replace("(screenshots/", "(images/")
               for source, target in mapping.items():
                   updated = updated.replace(f"]({source})", f"]({target})")
               if updated != text:
@@ -341,7 +347,7 @@ jobs:
         working-directory: .wiki
         run: |
           set -euo pipefail
-          if git diff --quiet; then
+          if [ -z "$(git status --porcelain)" ]; then
             echo "Wiki is already up to date."
             exit 0
           fi
