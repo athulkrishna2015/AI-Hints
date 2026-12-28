@@ -140,7 +140,12 @@ def import_config(text: str) -> str:
         return _json({"ok": False, "error": "no config object found"})
 
     before = _store.get()
-    saved = _store.replace(incoming)
+    try:
+        from ai_hints_core.config_io import merge_config_preserving_keys
+        merged_incoming = merge_config_preserving_keys(before, incoming)
+    except Exception:
+        merged_incoming = incoming
+    saved = _store.replace(merged_incoming)
     if _engine is not None:
         _engine.invalidate_choices_cache()
 
@@ -249,12 +254,19 @@ def command(nid: int, ord_: int, command_json: str) -> str:
     if action == "refresh":
         return _json(engine.state(nid, ord_, bool(payload.get("isAnswer"))))
     if action == "edit_item":
+        raw_index = payload.get("index")
+        if raw_index is None or isinstance(raw_index, bool):
+            return _json({"ok": False, "error": "index-required"})
+        try:
+            idx = int(raw_index)
+        except (TypeError, ValueError):
+            return _json({"ok": False, "error": "invalid-index"})
         return _json(
             engine.edit_item(
                 nid,
                 ord_,
-                str(payload.get("type") or "hints"),
-                int(payload.get("index") or 0),
+                str(payload.get("type") or ""),
+                idx,
                 str(payload.get("value") or ""),
             )
         )

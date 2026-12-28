@@ -121,14 +121,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importFrom(uri: android.net.Uri) {
-        runCatching {
-            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                vm.importConfig(reader.readText())
-            } ?: error("could not open $uri")
-        }.onFailure {
-            AppLog.e("Config import failed", it)
-            Toast.makeText(this, "Could not read that file", Toast.LENGTH_LONG).show()
-        }
+        vm.importConfigFromUri(contentResolver, uri)
     }
 
     private fun requestAnkiAccess() {

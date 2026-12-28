@@ -47,7 +47,7 @@ class AppGraph(context: Context) {
         private set
 
     val bridgeRunning: Boolean
-        get() = server?.wasStarted() == true
+        get() = server?.isAlive == true
 
     @Synchronized
     fun startBridge(): Boolean {
@@ -81,11 +81,7 @@ class AppGraph(context: Context) {
     fun stopBridge() {
         server?.stop()
         server = null
-        runCatching {
-            if (py.ready) py.call("shutdown")
-        }.onFailure { e ->
-            AppLog.w("Python shutdown failed: ${e.message}")
-        }
+        py.shutdown()
         AppLog.i("Bridge stopped")
     }
 

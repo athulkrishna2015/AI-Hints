@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps the loopback bridge alive while the user reviews in AnkiDroid.
@@ -54,7 +55,7 @@ class BridgeService : Service() {
                 graph.bridgeError ?: "Bridge failed to start"
             }
             AppLog.i("Bridge service: $text")
-            with(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 if (ok) {
                     notify(text)
                 } else {

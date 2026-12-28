@@ -32,6 +32,8 @@
     var lastPollLingering = false;
     var booted = false;
     var lastSignature = "";
+    var stateSeq = 0;
+    var bootPollTimer = null;
     var banner = null;
 
     // Last successful /state payload. The floating action panel is rendered
@@ -122,6 +124,7 @@
                 case "ai_hints_redo": mapped = { action: "redo" }; break;
                 case "ai_hints_refresh": mapped = { action: "refresh", isAnswer: CARD.isAnswer }; break;
                 case "ai_hints_edit_item":
+                    if (!payload) return;
                     mapped = {
                         action: "edit_item",
                         type: payload.type,
@@ -130,9 +133,11 @@
                     };
                     break;
                 case "ai_hints_add_item":
+                    if (!payload) return;
                     mapped = { action: "add_item", type: payload.type, value: payload.value };
                     break;
                 case "ai_hints_generate_override":
+                    if (!payload) return;
                     mapped = {
                         action: "generate_override",
                         provider: payload.provider,
@@ -151,7 +156,6 @@
 
     // ------------------------------------------------------------- AnkiDroid JS
     var api = null;
-    var apiTried = false;
 
     function getApi() {
         if (api && api !== null) return api;
@@ -189,17 +193,23 @@
 
     async function getCurrentIdentity() {
         var nid = await apiCall("ankiGetCardNid");
-        if (hasCardId(nid)) return { nid: parseInt(nid, 10), ord: detectOrd() };
+        if (hasCardId(nid)) {
+            lastResolvedCardId = null;
+            return { nid: parseInt(nid, 10), ord: detectOrd(), fromCardId: false };
+        }
         // New study screen builds may provide the current card ID but not the
         // legacy note-ID method. Resolve the note through the bridge's
         // authorized AnkiDroid database port, never from rendered text alone.
         var cid = await apiCall("ankiGetCardId");
-        if (!hasCardId(cid)) return null;
+        if (!hasCardId(cid)) {
+            lastResolvedCardId = null;
+            return null;
+        }
         lastResolvedCardId = String(cid);
         try {
             var result = await postJson("/card_identity", { cid: parseInt(cid, 10) });
             return result && result.ok && hasCardId(result.nid)
-                ? { nid: parseInt(result.nid, 10), ord: parseInt(result.ord, 10) || 0 }
+                ? { nid: parseInt(result.nid, 10), ord: parseInt(result.ord, 10) || 0, fromCardId: true }
                 : null;
         } catch (e) {
             return null;
@@ -326,13 +336,19 @@
         if (genPollTimer || CARD.nid === null) return;
         genPollTries = 0;
         lastPollLingering = false;
+        var pollNid = CARD.nid;
+        var pollOrd = CARD.ord;
         genPollTimer = setInterval(async function () {
             genPollTries++;
-            if (CARD.nid === null || genPollTries > 900) { stopGenPoll(); return; }
+            if (CARD.nid === null || CARD.nid !== pollNid || CARD.ord !== pollOrd || genPollTries > 900) {
+                stopGenPoll();
+                return;
+            }
             try {
                 var payload = await postJson("/state", {
-                    nid: CARD.nid, ord: CARD.ord, isAnswer: CARD.isAnswer, deck: detectDeck()
+                    nid: pollNid, ord: pollOrd, isAnswer: CARD.isAnswer, deck: detectDeck()
                 });
+                if (CARD.nid !== pollNid || CARD.ord !== pollOrd) return;
                 if (!payload || !payload.ok || !payload.uiConfig) return;
                 if (payload.uiConfig.is_generating || payload.uiConfig.is_lingering) {
                     var lingering = !!payload.uiConfig.is_lingering;
@@ -392,11 +408,18 @@
                 updateToolbar();
                 explainFailure(result);
             }
+            if (result && result.ok && payload.action === "refresh") {
+                lastSignature = "";
+                applyState(result);
+            }
             if (result && result.ok && (payload.action === "generate" || payload.action === "generate_override")) {
                 startGenPoll();
             }
             return result;
         }).catch(function () {
+            isGenerating = false;
+            stopGenPoll();
+            updateToolbar();
             showBanner("AI-Hints companion app is not running. Start it, then reload the card.");
             if (window.aiHintsSetGenerating) {
                 window.aiHintsSetGenerating(false, "Offline", "Companion app not running", CARD.id, false);
@@ -440,13 +463,17 @@
         if (signature === lastSignature) return;
         lastSignature = signature;
 
+        var reqSeq = ++stateSeq;
+        var reqNid = CARD.nid;
+        var reqOrd = CARD.ord;
         try {
             var payload = await postJson("/state", {
-                nid: CARD.nid,
-                ord: CARD.ord,
+                nid: reqNid,
+                ord: reqOrd,
                 isAnswer: CARD.isAnswer,
                 deck: detectDeck()
             });
+            if (reqSeq !== stateSeq || CARD.nid !== reqNid || CARD.ord !== reqOrd) return;
             if (!payload || !payload.ok) {
                 await explainFailure(payload);
                 return;
@@ -510,6 +537,7 @@
                 }
                 break;
             case "data":
+                isGenerating = false;
                 stopGenPoll();
                 refreshHintsState(event.data);
                 if (typeof window.aiHintsUpdateData === "function") {
@@ -526,6 +554,9 @@
                 isGenerating = false;
                 stopGenPoll();
                 updateToolbar();
+                if (typeof window.aiHintsSetGenerating === "function") {
+                    window.aiHintsSetGenerating(false, null, null, CARD.id, false);
+                }
                 break;
             case "toast":
                 toast(event.message || "");
@@ -536,19 +567,40 @@
     }
 
     // ------------------------------------------------------------- answer actions
+    window.aiHintsOpenCompanion = async function (tab) {
+        try {
+            var response = await fetch(BASE + "/open-app", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tab: tab || "" })
+            });
+            var result = await response.json();
+            if (!response.ok || !result || !result.ok) {
+                throw new Error((result && result.error) || "bridge did not open the app");
+            }
+            return true;
+        } catch (error) {
+            console.warn("AI-Hints Companion could not be opened:", error);
+            toast("AI-Hints Companion could not open. Start it from its app icon, then try again.");
+            return false;
+        }
+    };
+
     function revealAnswer() {
         if (typeof window.showAnswer === "function") {
             try { window.showAnswer(); return; } catch (e) { /* fall through */ }
         }
-        if (typeof window.AnkiDroidJS !== "undefined") {
-            try { var b = new window.AnkiDroidJS({ version: "0.0.3", developer: "ai-hints-companion" }); b.ankiShowAnswer(); return; } catch (e) { /* fall through */ }
+        var b = getApi();
+        if (b && typeof b.ankiShowAnswer === "function") {
+            try { b.ankiShowAnswer(); return; } catch (e) { /* fall through */ }
         }
     }
 
     function answerEase(ease) {
-        if (typeof window.AnkiDroidJS !== "undefined") {
+        var b = getApi();
+        if (b) {
             var name = "ankiAnswerEase" + ease;
-            try { var b = new window.AnkiDroidJS({ version: "0.0.3", developer: "ai-hints-companion" }); if (typeof b[name] === "function") { b[name](); return; } } catch (e) { /* fall through */ }
+            try { if (typeof b[name] === "function") { b[name](); return; } } catch (e) { /* fall through */ }
         }
         var legacy = window["buttonAnswerEase" + ease];
         if (typeof legacy === "function") {
@@ -779,7 +831,7 @@
         providerSelect.addEventListener("change", fillModels);
         fillModels();
         var rememberedChoice = null;
-        try { rememberedChoice = JSON.parse(localStorage.getItem("aiHintsLastModelOverride") || "null"); } catch (e) {}
+        try { rememberedChoice = JSON.parse(localStorage.getItem("ai_hints_lastModelOverride") || "null"); } catch (e) {}
         if (rememberedChoice) {
             var rememberedProviderIndex = choices.findIndex(function (c) { return c.provider === rememberedChoice.provider; });
             if (rememberedProviderIndex >= 0) {
@@ -805,7 +857,7 @@
             if (temperatureSelect.value !== "") variant.temperature = Number(temperatureSelect.value);
             if (thinkingSelect.value !== "") variant.thinking = thinkingSelect.value;
             if (maxTokensSelect.value !== "") variant.max_tokens = Number(maxTokensSelect.value);
-            try { localStorage.setItem("aiHintsLastModelOverride", JSON.stringify({ provider: choice.provider, model: modelSelect.value, variant: variant })); } catch (e) {}
+            try { localStorage.setItem("ai_hints_lastModelOverride", JSON.stringify({ provider: choice.provider, model: modelSelect.value, variant: variant })); } catch (e) {}
             closeModelSheet();
             isGenerating = true;
             updateToolbar();
@@ -1066,7 +1118,8 @@
         var lastOrd = CARD.ord;
         var lastFrontText = extractCardFrontText();
         var pollBusy = false;
-        setInterval(async function () {
+        if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+        bootPollTimer = setInterval(async function () {
             if (!booted || CARD.nid === null || pollBusy) return;
             pollBusy = true;
             try {
@@ -1079,7 +1132,7 @@
                     identity = await getCurrentIdentity();
                     nextNid = identity ? identity.nid : null;
                     nextCid = lastResolvedCardId;
-                    if (nextCid && priorCid === nextCid) nextNid = CARD.nid;
+                    if (identity && identity.fromCardId && nextCid && priorCid === nextCid) nextNid = CARD.nid;
                 } else {
                     var currentText = extractCardFrontText();
                     if (currentText && currentText !== lastFrontText) {
@@ -1090,6 +1143,8 @@
                 if (nextNid && (nextNid !== CARD.nid || (nextCid && priorCid && nextCid !== priorCid))) {
                     CARD.nid = nextNid;
                     CARD.ord = identity ? identity.ord : detectOrd();
+                    stopGenPoll();
+                    isGenerating = false;
                     if (events) {
                         try { events.close(); } catch (e) {}
                         events = null;
@@ -1129,6 +1184,15 @@
             }
         }, 700);
     }
+
+    window.addEventListener("pagehide", function () {
+        stopGenPoll();
+        if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+        if (events) {
+            try { events.close(); } catch (e) {}
+            events = null;
+        }
+    });
 
     removeLegacyFloatingActions();
     window.aiHintsBoot = function () { if (!booted) boot(); };

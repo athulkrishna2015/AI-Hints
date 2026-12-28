@@ -67,6 +67,7 @@ fun SettingsScreen(
     state: UiState,
     modifier: Modifier,
     onValueChange: (String, Any?) -> Unit,
+    onApplyRawJson: (String) -> Unit,
     onSave: () -> Unit,
     onReset: () -> Unit,
     onImport: () -> Unit,
@@ -234,11 +235,7 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             enabled = rawError == null,
-                            onClick = {
-                                val parsed = JSONObject(rawText)
-                                parsed.keys().forEach { key -> onValueChange(key, parsed.opt(key)) }
-                                onSave()
-                            },
+                            onClick = { onApplyRawJson(rawText) },
                         ) { Text("Apply raw JSON") }
                         OutlinedButton(onClick = { rawText = prettyJson(state.config); rawError = null }) {
                             Text("Revert")

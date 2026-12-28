@@ -21,8 +21,12 @@ class EventHub {
         val queue = ArrayBlockingQueue<String>(64)
         listeners.getOrPut(nid) { CopyOnWriteArraySet() }.add(queue)
         val cutoff = System.currentTimeMillis() - REPLAY_MS
-        recent[nid]?.toList()?.forEach { (at, json) ->
-            if (at >= cutoff) queue.offer(json)
+        val ring = recent[nid]
+        if (ring != null) {
+            val snapshot = synchronized(ring) { ring.toList() }
+            snapshot.forEach { (at, json) ->
+                if (at >= cutoff) queue.offer(json)
+            }
         }
         return queue
     }
@@ -38,10 +42,23 @@ class EventHub {
         } catch (e: Exception) {
             0L
         }
+        val now = System.currentTimeMillis()
         val ring = recent.getOrPut(nid) { ArrayDeque() }
         synchronized(ring) {
-            ring.addLast(System.currentTimeMillis() to json)
+            ring.addLast(now to json)
             while (ring.size > REPLAY_COUNT) ring.removeFirst()
+        }
+        if (recent.size > 256) {
+            val cutoff = now - REPLAY_MS
+            val iter = recent.entries.iterator()
+            while (iter.hasNext()) {
+                val (_, entries) = iter.next()
+                val stale = synchronized(entries) {
+                    val last = entries.peekLast()
+                    last == null || last.first < cutoff
+                }
+                if (stale) iter.remove()
+            }
         }
         listeners[nid]?.forEach { queue ->
             if (!queue.offer(json)) {

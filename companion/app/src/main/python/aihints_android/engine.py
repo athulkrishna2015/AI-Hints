@@ -9,6 +9,7 @@ from Anki/Qt: note access, persistence, UI state and event delivery.
 from __future__ import annotations
 
 import copy
+from datetime import datetime
 import html
 import json
 import re
@@ -466,7 +467,7 @@ class Engine:
         key = (int(nid), int(ord_))
         with self._lock:
             generating = key in self._generating
-            preg = any(k != key for k in self._generating)
+            preg = any(k != key and self._generating_is_pregen.get(k) for k in self._generating)
             gen_status = self._generation_status.get(key)
             gen_error = self._generation_errors.get(key)
         return {
@@ -608,6 +609,11 @@ class Engine:
         if not hasattr(self.port, "peekScheduledCards"):
             return
         try:
+            if not AIClient(config, is_pregen=True).is_network_available():
+                return
+        except Exception:
+            pass
+        try:
             fetch_depth = max(5, pregen_limit + 4)
             raw = self.port.peekScheduledCards(str(deck or self._active_deck or ""), fetch_depth)
             candidates = json.loads(raw or "[]")
@@ -666,6 +672,35 @@ class Engine:
         )
         thread.start()
 
+    @staticmethod
+    def _parse_timestamp(value: str) -> Optional[datetime]:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        normalized = text.replace("T", " ").rstrip("Z").strip()
+        for fmt in (
+            "%Y-%m-%d %H:%M:%S.%f",
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M",
+            "%Y-%m-%d",
+        ):
+            try:
+                return datetime.strptime(normalized, fmt)
+            except ValueError:
+                continue
+        try:
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None)
+        except Exception:
+            return None
+
+    @classmethod
+    def _time_less_than(cls, t1: str, t2: str) -> bool:
+        d1 = cls._parse_timestamp(t1)
+        d2 = cls._parse_timestamp(t2)
+        if d1 is not None and d2 is not None:
+            return d1 < d2
+        return str(t1 or "").replace("T", " ") < str(t2 or "").replace("T", " ")
+
     def _needs_auto_regen(self, data: Optional[Dict[str, Any]], config: Dict[str, Any]) -> bool:
         if not data or data.get("_skipped"):
             return False
@@ -679,7 +714,7 @@ class Engine:
         if config.get("auto_regenerate_if_old_time", False):
             min_time = str(config.get("auto_regenerate_min_time") or "").strip()
             saved_time = str(data.get("_timestamp") or data.get("_generated_at") or "").strip()
-            if min_time and saved_time and saved_time < min_time:
+            if min_time and saved_time and self._time_less_than(saved_time, min_time):
                 return True
         return False
 
@@ -694,6 +729,7 @@ class Engine:
             if not is_answer and self._active_card != key:
                 self._active_card = key
                 self._review_token = str(int(time.time() * 1000))
+                self._just_cleared.intersection_update({key})
                 is_new_question = True
             # Promote an in-flight pregen for this card to foreground
             if not is_answer and key in self._generating and self._generating_is_pregen.get(key):
@@ -821,8 +857,12 @@ class Engine:
         is_pregen: bool = False,
         is_manual: bool = True,
         is_batch: bool = False,
+        skip_if_exists: bool = False,
     ) -> Dict[str, Any]:
         key = (int(nid), int(ord_))
+        if is_manual:
+            with self._lock:
+                self._just_cleared.discard(key)
         if not is_pregen and not is_batch and key in self.pregen_cache:
             with self._lock:
                 in_flight = key in self._generating
@@ -908,7 +948,16 @@ class Engine:
                 )
 
             client.status_cb = publish_status
-            if not override_provider and not client.has_any_ready_provider():
+            if override_provider:
+                if hasattr(client, "has_ready_provider") and not client.has_ready_provider(override_provider):
+                    if not client.is_network_available():
+                        raise RuntimeError(
+                            "No network connection. Check your connection and try again."
+                        )
+                    raise RuntimeError(
+                        f"Provider '{override_provider}' is not ready. Check its API key in AI-Hints settings."
+                    )
+            elif not client.has_any_ready_provider():
                 if not client.is_network_available():
                     raise RuntimeError(
                         "No network connection. Check your connection and try again."
@@ -947,14 +996,20 @@ class Engine:
             # Phase 3 (locked): re-read the fresh note and current config so
             # edits or settings changes made during the network call are not
             # clobbered (desktop does the same).
+            config = self.config()
             with self._lock:
                 still_pregen = bool(self._generating_is_pregen.get(key, is_pregen))
-                is_on_screen = self._active_card is None or self._active_card == key
+                is_on_screen = (
+                    (self._active_card == key)
+                    if is_batch
+                    else (self._active_card is None or self._active_card == key)
+                )
 
             if still_pregen and not is_on_screen and not config.get("pregen_direct_save", False):
                 cached_payload = dict(data)
                 cached_payload["_generation_type"] = "pregen"
                 cached_payload["_version"] = ai_hints_core.ADDON_VERSION
+                cached_payload["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 cached_payload["_pregen_front"] = front
                 cached_payload["_pregen_back"] = back
                 self.pregen_cache.put(nid, ord_, cached_payload)
@@ -982,13 +1037,19 @@ class Engine:
                     raise GenerationCancelled()
                 config = self.config()
                 parser = self._parser()
-                snapshot = fresh.snapshot()
+                snapshot = self._capture_ai_snapshot(fresh, parser, card, config)
                 toggles = {
                     "show_hints_button": config.get("show_hints_button", True),
                     "show_options_button": config.get("show_options_button", True),
                 }
                 data = dict(data)
                 existing_payload = self.payload_for_card(parser, fresh, card)
+                if skip_if_exists and existing_payload and (
+                    existing_payload.get("hints")
+                    or existing_payload.get("options")
+                    or existing_payload.get("_skipped")
+                ):
+                    return {"ok": True, "skippedExisting": True, "data": existing_payload}
                 if is_batch:
                     gen_type = "batch"
                 elif is_pregen:
@@ -999,7 +1060,12 @@ class Engine:
                     gen_type = "auto"
                 data.setdefault("_generation_type", gen_type)
                 data["_version"] = ai_hints_core.ADDON_VERSION
-                if not parser.update_note_with_hints(fresh, data, toggles, card):
+                data["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                if not parser.update_note_with_hints(
+                    fresh, data, toggles, card, skip_if_exists=skip_if_exists
+                ):
+                    if skip_if_exists:
+                        return {"ok": True, "skippedExisting": True, "data": existing_payload}
                     raise RuntimeError("Could not write the hints block to this note.")
                 self._apply_tags(fresh, data, config)
                 self._write_note(fresh, snapshot, "generate")
@@ -1060,6 +1126,9 @@ class Engine:
             logger.error(f"AI-Hints: generation failed for note {nid} ord {ord_}: {message}")
             logger.debug(traceback.format_exc())
             if self._is_generation_current(key, gen_token):
+                with self._lock:
+                    self._generation_status.pop(key, None)
+                    self._generation_errors[key] = message
                 self._emit(
                     nid,
                     {
@@ -1072,9 +1141,6 @@ class Engine:
                     },
                     ord_=ord_,
                 )
-                with self._lock:
-                    self._generation_status.pop(key, None)
-                    self._generation_errors[key] = message
             return {"ok": False, "error": message}
         finally:
             with self._lock:
@@ -1090,7 +1156,7 @@ class Engine:
         nid: Optional[int] = None,
         ord_: Optional[int] = None,
         *,
-        set_global_stop: bool = True,
+        set_global_stop: Optional[bool] = None,
     ) -> Dict[str, Any]:
         with self._lock:
             if nid is None:
@@ -1109,10 +1175,11 @@ class Engine:
                 self._generation_tokens.pop(k, None)
                 self._generation_status.pop(k, None)
             remaining = len(self._generating)
-        # Desktop parity: the vendor client polls the process-global
-        # emergency-stop flag between attempts, so setting it stops
-        # fallback/linger work promptly when cancelling all or the only active job.
-        if set_global_stop or remaining == 0:
+        effective_global = (nid is None) if set_global_stop is None else bool(set_global_stop)
+        # Desktop parity: only flip the process-global emergency-stop flag when
+        # cancelling everything or when no other card generation remains active,
+        # so cancelling one card never kills an unrelated batch or pre-gen job.
+        if effective_global or remaining == 0:
             vendor_state.GLOBAL_STOP = True
         for event in events:
             event.set()
@@ -1135,8 +1202,8 @@ class Engine:
                 return {"ok": False, "error": "note-not-found"}
             parser = self._parser()
             card = CardProxy(nid, ord_)
-            snapshot = note.snapshot()
             config = self.config()
+            snapshot = self._capture_ai_snapshot(note, parser, card, config)
             try:
                 changed = fn(note, parser, card, config)
             except Exception as exc:
@@ -1157,6 +1224,9 @@ class Engine:
             return {"ok": True, "changed": True, "data": data}
 
     def clear(self, nid: int, ord_: int) -> Dict[str, Any]:
+        self.pregen_cache.pop(nid, ord_)
+        self.cancel(nid, ord_, set_global_stop=False)
+
         def run(note, parser, card, config):
             before = list(note.tags)
             changed = parser.clear_hints_from_note(note, card)
@@ -1194,7 +1264,11 @@ class Engine:
                 self._set_tag(note, config.get("skip_tag", "ai-hints::skipped"), False)
             return bool(changed or note.tags != before)
 
-        return self._mutate(nid, ord_, "unskip", run)
+        res = self._mutate(nid, ord_, "unskip", run)
+        if res.get("ok"):
+            with self._lock:
+                self._just_cleared.discard((int(nid), int(ord_)))
+        return res
 
     def bulk_action(
         self,
@@ -1295,26 +1369,103 @@ class Engine:
             t = re.sub(r"<br\s*/?>", " ", t, flags=re.IGNORECASE)
             t = re.sub(r"<[^>]+>", " ", t)
             t = t.replace("\u00a0", " ")
+            t = t.replace("\u2018", "'").replace("\u2019", "'")
+            t = t.replace("\u201c", '"').replace("\u201d", '"')
+            t = t.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+            t = re.sub(r"\\displaystyle\b", "", t)
+            t = re.sub(r"^\s*(?:answer|option|choice)\s*[:\-]\s*", "", t, flags=re.IGNORECASE)
             return re.sub(r"\s+", " ", t).strip().lower()
 
-        normalized = _norm(option)
-        return bool(normalized) and normalized == _norm(correct_answer)
+        norm_opt = _norm(option)
+        norm_ans = _norm(correct_answer)
+        if not norm_opt or not norm_ans:
+            return False
+        if norm_opt == norm_ans:
+            return True
+        return re.sub(r"\s+", "", norm_opt) == re.sub(r"\s+", "", norm_ans)
+
+    def _capture_ai_snapshot(
+        self, note: NoteProxy, parser: CardParser, card: CardProxy, config: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Capture only the AI-Hints block and AI-managed tags so undo/redo never clobbers user edits."""
+        hint_tag = config.get("hint_tag", "ai-hints") or "ai-hints"
+        skip_tag = config.get("skip_tag", "ai-hints::skipped") or "ai-hints::skipped"
+        ai_tags = {
+            hint_tag: any(t.lower() == hint_tag.lower() for t in note.tags),
+            skip_tag: any(t.lower() == skip_tag.lower() for t in note.tags),
+        }
+        field_name = None
+        block_html = None
+        for name, val in note.items():
+            if not isinstance(val, str) or "ai-hints-json" not in val:
+                continue
+            for m in re.finditer(
+                r"""<div[^>]*class=["'][^"']*ai-hints-json[^"']*["'][^>]*>.*?</div>""",
+                val,
+                flags=re.DOTALL | re.IGNORECASE,
+            ):
+                blk = m.group(0)
+                if not hasattr(parser, "_block_matches_card") or parser._block_matches_card(blk, card):
+                    field_name = name
+                    block_html = blk
+                    break
+            if block_html is not None:
+                break
+        if field_name is None and note.keys():
+            field_name = note.keys()[0]
+        return {
+            "scoped": True,
+            "field_name": field_name,
+            "block_html": block_html,
+            "ai_tags": ai_tags,
+        }
+
+    def _restore_ai_snapshot(
+        self, note: NoteProxy, parser: CardParser, card: CardProxy, snapshot: Dict[str, Any]
+    ) -> None:
+        if not snapshot.get("scoped"):
+            note.restore(snapshot)
+            return
+        parser.clear_hints_from_note(note, card)
+        block_html = snapshot.get("block_html")
+        field_name = snapshot.get("field_name")
+        if block_html and field_name and field_name in note:
+            current_val = note[field_name]
+            sep = "\n" if current_val and not current_val.endswith("\n") else ""
+            note[field_name] = f"{current_val}{sep}{block_html}"
+        for tag, present in (snapshot.get("ai_tags") or {}).items():
+            self._set_tag(note, tag, bool(present))
 
     def edit_item(
-        self, nid: int, ord_: int, item_type: str, index: int, value: str
+        self,
+        nid: int,
+        ord_: int,
+        item_type: str,
+        index: int,
+        value: str,
+        *,
+        allow_append: bool = False,
     ) -> Dict[str, Any]:
+        if item_type not in ("hints", "options"):
+            return {"ok": False, "error": f"invalid-item-type: {item_type}"}
+        should_clear = [False]
+        range_err = [None]
+
         def run(note, parser, card, config):
             data = self.payload_for_card(parser, note, card, allow_stale=True)
             if data is None:
                 data = {"hints": [], "options": []}
             data = copy.deepcopy(data)
-            key = "hints" if item_type == "hints" else "options"
+            key = item_type
             items = list(data.get(key) or [])
             text = (value or "").strip()
-            if index < 0 or index >= len(items):
+            if allow_append and index < 0:
                 if not text:
                     return False
                 items.append(text)
+            elif index < 0 or index >= len(items):
+                range_err[0] = "index-out-of-range"
+                return False
             elif text:
                 old_val = items[index]
                 items[index] = text
@@ -1328,6 +1479,9 @@ class Engine:
                     del data["correct_answer"]
             data[key] = items
             data.pop("_skipped", None)
+            if not (data.get("hints") or []) and not (data.get("options") or []):
+                should_clear[0] = True
+                return False
             toggles = {
                 "show_hints_button": config.get("show_hints_button", True),
                 "show_options_button": config.get("show_options_button", True),
@@ -1337,10 +1491,15 @@ class Engine:
             self._apply_tags(note, data, config)
             return True
 
-        return self._mutate(nid, ord_, "edit-item", run)
+        res = self._mutate(nid, ord_, "edit-item", run)
+        if range_err[0]:
+            return {"ok": False, "error": range_err[0]}
+        if should_clear[0]:
+            return self.clear(nid, ord_)
+        return res
 
     def add_item(self, nid: int, ord_: int, item_type: str, value: str) -> Dict[str, Any]:
-        return self.edit_item(nid, ord_, item_type, -1, value)
+        return self.edit_item(nid, ord_, item_type, -1, value, allow_append=True)
 
     def remove_warning(self, nid: int, ord_: int) -> Dict[str, Any]:
         def run(note, parser, card, config):
@@ -1349,6 +1508,7 @@ class Engine:
         return self._mutate(nid, ord_, "remove-warning", run)
 
     def undo_last(self, nid: int, ord_: int) -> Dict[str, Any]:
+        self.pregen_cache.pop(nid, ord_)
         lock = self._note_lock(nid)
         with lock:
             note = self.read_note(nid)
@@ -1357,8 +1517,11 @@ class Engine:
             entry = self.undo.peek_undo(nid)
             if entry is None:
                 return {"ok": False, "error": "nothing-to-undo"}
-            current_before = note.current()
-            note.restore(entry["snapshot"])
+            parser = self._parser()
+            card = CardProxy(nid, ord_)
+            config = self.config()
+            current_before = self._capture_ai_snapshot(note, parser, card, config)
+            self._restore_ai_snapshot(note, parser, card, entry["snapshot"])
             try:
                 changed = self._write_note(note, None, "")
             except Exception as exc:
@@ -1367,8 +1530,7 @@ class Engine:
                 return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_undo(nid, current_before)
             self._last_undo_time = time.time()
-            parser = self._parser()
-            data = self.payload_for_card(parser, note, CardProxy(nid, ord_))
+            data = self.payload_for_card(parser, note, card)
             if data is None:
                 self._emit(nid, {"type": "clear"})
             else:
@@ -1376,6 +1538,7 @@ class Engine:
             return {"ok": True, "label": entry.get("label")}
 
     def redo_last(self, nid: int, ord_: int) -> Dict[str, Any]:
+        self.pregen_cache.pop(nid, ord_)
         lock = self._note_lock(nid)
         with lock:
             note = self.read_note(nid)
@@ -1384,8 +1547,11 @@ class Engine:
             entry = self.undo.peek_redo(nid)
             if entry is None:
                 return {"ok": False, "error": "nothing-to-redo"}
-            current_before = note.current()
-            note.restore(entry["snapshot"])
+            parser = self._parser()
+            card = CardProxy(nid, ord_)
+            config = self.config()
+            current_before = self._capture_ai_snapshot(note, parser, card, config)
+            self._restore_ai_snapshot(note, parser, card, entry["snapshot"])
             try:
                 changed = self._write_note(note, None, "")
             except Exception as exc:
@@ -1393,8 +1559,7 @@ class Engine:
             if not changed:
                 return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_redo(nid, current_before)
-            parser = self._parser()
-            data = self.payload_for_card(parser, note, CardProxy(nid, ord_))
+            data = self.payload_for_card(parser, note, card)
             if data is None:
                 self._emit(nid, {"type": "clear"})
             else:

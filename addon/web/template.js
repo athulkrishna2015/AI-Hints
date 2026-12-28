@@ -327,7 +327,7 @@
             const match = cloze.className.match(/\bc(\d+)\b/);
             if (match) return parseInt(match[1]) - 1;
         }
-        return window.aiHintsCurrentCard ? window.aiHintsCurrentCard.ord : 0;
+        return (window.aiHintsCurrentCard && window.aiHintsCurrentCard.ord !== undefined && window.aiHintsCurrentCard.ord !== null) ? window.aiHintsCurrentCard.ord : 0;
     }
 
     function shuffle(array, seed) {
@@ -365,7 +365,7 @@
             .replace(/&lt;\/strong&gt;/gi, "</strong>")
             .replace(/&lt;em&gt;/gi, "<em>")
             .replace(/&lt;\/em&gt;/gi, "</em>")
-            .replace(/&lt;anki-mathjax([^&]*)&gt;/gi, "<anki-mathjax$1>")
+            .replace(/&lt;anki-mathjax(\s+block=(?:"true"|'true'|true))?\s*&gt;/gi, "<anki-mathjax$1>")
             .replace(/&lt;\/anki-mathjax&gt;/gi, "</anki-mathjax>");
     }
 
@@ -1649,14 +1649,12 @@
                     genBtn.addEventListener('pointerup', cancelModelPickerHold, true);
                     genBtn.addEventListener('pointercancel', cancelModelPickerHold, true);
                     genBtn.addEventListener('pointerleave', cancelModelPickerHold, true);
-                    genBtn.addEventListener('contextmenu', (event) => {
-                        event.preventDefault();
-                        cancelModelPickerHold();
-                        if (!modelPickerHoldTriggered) {
-                            modelPickerHoldTriggered = true;
-                            openModelPicker(generateWithSelectedModel);
-                        }
-                    });
+                    const openModelPickerForTouch = () => {
+                        if (modelPickerHoldTriggered) return;
+                        modelPickerHoldTriggered = true;
+                        setTimeout(() => { modelPickerHoldTriggered = false; }, 600);
+                        openModelPicker(generateWithSelectedModel);
+                    };
                     genBtn.addEventListener('click', (event) => {
                         if (modelPickerHoldTriggered) {
                             modelPickerHoldTriggered = false;
@@ -1665,11 +1663,6 @@
                             return;
                         }
                     }, true);
-                    const openModelPickerForTouch = () => {
-                        if (modelPickerHoldTriggered) return;
-                        modelPickerHoldTriggered = true;
-                        openModelPicker(generateWithSelectedModel);
-                    };
                     genBtn.addEventListener('touchstart', (event) => {
                         if (!event.touches || event.touches.length !== 1) return;
                         if (modelPickerHoldTimer !== null) clearTimeout(modelPickerHoldTimer);
@@ -1894,23 +1887,16 @@
                     jsonBtn.title = "Show raw JSON data";
                     let companionHoldTimer = null;
                     let companionHoldTriggered = false;
+                    const hasCompanionBridge = isAddonActive && typeof window.aiHintsOpenCompanion === 'function';
                     const openCompanionFromJson = async () => {
                         companionHoldTriggered = true;
-                        try {
-                            const response = await fetch('http://127.0.0.1:8766/open-app', { method: 'POST' });
-                            const result = await response.json();
-                            if (!response.ok || !result || !result.ok) {
-                                throw new Error((result && result.error) || 'bridge did not open the app');
-                            }
-                        } catch (error) {
-                            console.warn('AI-Hints Companion could not be opened:', error);
-                            if (typeof window.ankiShowToast === 'function') {
-                                window.ankiShowToast('AI-Hints Companion could not open. Start it from its app icon, then try again.');
-                            }
+                        setTimeout(() => { companionHoldTriggered = false; }, 600);
+                        if (typeof window.aiHintsOpenCompanion === 'function') {
+                            await window.aiHintsOpenCompanion();
                         }
                     };
                     const startCompanionHold = (event) => {
-                        if (!isAddonActive) return;
+                        if (!hasCompanionBridge) return;
                         if (event && event.type === 'mousedown' && event.button !== 0) return;
                         if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTriggered = false;
@@ -1923,7 +1909,7 @@
                         if (companionHoldTimer !== null) clearTimeout(companionHoldTimer);
                         companionHoldTimer = null;
                     };
-                    if (isAddonActive) {
+                    if (hasCompanionBridge) {
                         jsonBtn.addEventListener('pointerdown', startCompanionHold);
                         jsonBtn.addEventListener('pointerup', cancelCompanionHold);
                         jsonBtn.addEventListener('pointercancel', cancelCompanionHold);
@@ -1936,7 +1922,7 @@
                             event.stopPropagation();
                         }
                     }, true);
-                    if (isAddonActive) jsonBtn.addEventListener('contextmenu', (event) => {
+                    if (hasCompanionBridge) jsonBtn.addEventListener('contextmenu', (event) => {
                         event.preventDefault();
                         cancelCompanionHold();
                         if (!companionHoldTriggered) openCompanionFromJson();
@@ -2226,7 +2212,11 @@
         }
         init(data, isManualAction);
     };
-    window.aiHintsClearData = () => { 
+    window.aiHintsClearData = () => {
+        if (window.aiHintsAutoRateTimeout) {
+            clearTimeout(window.aiHintsAutoRateTimeout);
+            window.aiHintsAutoRateTimeout = null;
+        }
         window.aiHintsLastSetupKey = undefined;
         window.aiHintsSetupToken = undefined;
         
@@ -2365,7 +2355,7 @@
                         const oldTxt = btn.dataset.restLabel || btn.textContent;
                         btn.textContent = useEmojis ? "❌" : ("❌ " + (status || "Failed"));
                         if (errorMsg) btn.title = errorMsg;
-                        setTimeout(() => { btn.textContent = oldTxt; btn.title = ""; }, 3000);
+                        setTimeout(() => { if (!btn.isConnected || btn.classList.contains('ai-hints-btn-generating') || btn.classList.contains('ai-hints-btn-lingering')) return; btn.textContent = oldTxt; btn.title = ""; }, 3000);
                     } else if (!active) {
                         // Just finished normally
                         init();

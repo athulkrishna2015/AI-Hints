@@ -1026,5 +1026,35 @@ if (!deferredAfter || deferredAfter === deferredBefore) throw new Error("Deferre
 const deferredHints = deferredAfter.querySelector('.ai-hints-hint-list').querySelectorAll('li').map(li => li.innerHTML || li.textContent);
 if (!deferredHints.includes("Deferred hint")) throw new Error("Deferred setup must render the pushed hints after blur");
 
+console.log("\n--- TEST 33: ANKI-MATHJAX XSS ATTRIBUTES ARE REJECTED ---");
+const xssTest = createMockDOM({
+    isAddonActive: true,
+    hasData: true,
+    isAnswerSide: false,
+    data: {
+        hints: [
+            'Unsafe <anki-mathjax block="true" onmouseover="alert(1)" onclick=evil()>x^2</anki-mathjax>',
+            'Safe <anki-mathjax block="true">y^2</anki-mathjax>'
+        ],
+        options: ['<anki-mathjax onerror="alert(2)">z^2</anki-mathjax>'],
+        correct_answer: 'z^2'
+    }
+});
+eval(scriptContent);
+const xssContainer = xssTest.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!xssContainer) throw new Error("XSS test should render container");
+const xssItems = xssContainer.querySelector('.ai-hints-hint-list').querySelectorAll('li');
+const xssUnsafeHtml = xssItems[0].innerHTML;
+const xssSafeHtml = xssItems[1].innerHTML;
+if (/<anki-mathjax[^>]*onmouseover/i.test(xssUnsafeHtml) || /<anki-mathjax[^>]*onclick/i.test(xssUnsafeHtml)) {
+    throw new Error(`Unsafe attribute survived as live HTML inside anki-mathjax: ${xssUnsafeHtml}`);
+}
+if (!xssUnsafeHtml.includes('&lt;anki-mathjax')) {
+    throw new Error(`Unsafe anki-mathjax opening tag should remain HTML-escaped: ${xssUnsafeHtml}`);
+}
+if (!xssSafeHtml.includes('<anki-mathjax block="true">y^2</anki-mathjax>')) {
+    throw new Error(`Safe anki-mathjax tag with block="true" should remain unescaped: ${xssSafeHtml}`);
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -226,7 +226,7 @@ private fun CommittedField(
 ) {
     var text by remember(schema.key) { mutableStateOf(value) }
     LaunchedEffect(value) {
-        if (value != text && !multiline) text = value
+        if (value != text) text = value
     }
     OutlinedTextField(
         value = text,
@@ -281,7 +281,11 @@ private fun MapEditor(schema: SchemaKey, value: Any?, secret: Boolean, onChange:
             )
         }
         visible.forEach { (key, rawValue) ->
-            var text by remember(schema.key, key) { mutableStateOf(rawValue?.toString() ?: "") }
+            val external = rawValue?.toString() ?: ""
+            var text by remember(schema.key, key) { mutableStateOf(external) }
+            LaunchedEffect(external) {
+                if (external != text) text = external
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { newText ->
@@ -311,6 +315,9 @@ private fun ListMapEditor(schema: SchemaKey, value: Any?, onChange: (Any?) -> Un
             val key = rawKey?.toString() ?: return@forEach
             val joined = (rawValue as? List<*>)?.joinToString(", ") { it.toString() } ?: ""
             var text by remember(schema.key, key) { mutableStateOf(joined) }
+            LaunchedEffect(joined) {
+                if (joined != text) text = joined
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { newText ->

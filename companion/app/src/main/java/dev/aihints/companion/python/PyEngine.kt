@@ -78,6 +78,7 @@ class PyEngine(
         }
     }
 
+    @Synchronized
     fun shutdown() {
         if (!ready) return
         try {
@@ -85,6 +86,8 @@ class PyEngine(
             module.callAttr("shutdown")
         } catch (e: Exception) {
             AppLog.w("Python shutdown failed: ${e.message}")
+        } finally {
+            ready = false
         }
     }
 }

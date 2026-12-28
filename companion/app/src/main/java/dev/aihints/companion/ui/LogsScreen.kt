@@ -19,8 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -35,17 +37,21 @@ fun LogsScreen(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var initialScrolled by remember { mutableStateOf(false) }
     val isNearBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 2
         }
     }
 
     LaunchedEffect(state.logs.lastOrNull()?.id) {
-        if (state.logs.isNotEmpty() && isNearBottom && !listState.isScrollInProgress) {
-            listState.scrollToItem(state.logs.lastIndex)
+        if (state.logs.isNotEmpty() && !listState.isScrollInProgress) {
+            if (!initialScrolled || isNearBottom) {
+                listState.scrollToItem(state.logs.lastIndex)
+                initialScrolled = true
+            }
         }
     }
 

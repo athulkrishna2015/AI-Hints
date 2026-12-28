@@ -10,7 +10,9 @@ import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.net.URI
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -28,6 +30,17 @@ class BridgeServer(
     private val backend: BackendManager,
     private val py: PyEngine,
 ) : NanoHTTPD("127.0.0.1", port) {
+
+    private val activeSse = ConcurrentHashMap.newKeySet<Pair<Thread, PipedOutputStream>>()
+
+    override fun stop() {
+        activeSse.toList().forEach { (worker, stream) ->
+            worker.interrupt()
+            try { stream.close() } catch (_: Exception) {}
+        }
+        activeSse.clear()
+        super.stop()
+    }
 
     override fun serve(session: IHTTPSession): Response {
         val origin = session.headers["origin"]
@@ -152,7 +165,8 @@ class BridgeServer(
         val queue: ArrayBlockingQueue<String> = hub.subscribe(nid)
         val out = PipedOutputStream()
         val input = PipedInputStream(out, 16 * 1024)
-        thread(isDaemon = true, name = "aihints-sse-$nid") {
+        lateinit var entry: Pair<Thread, PipedOutputStream>
+        val worker = thread(start = false, isDaemon = true, name = "aihints-sse-$nid") {
             try {
                 out.write("retry: 3000\n\n".toByteArray())
                 out.flush()
@@ -168,10 +182,14 @@ class BridgeServer(
             } catch (e: Exception) {
                 // Client went away (AnkiDroid reloaded the card). Expected.
             } finally {
+                activeSse.remove(entry)
                 hub.unsubscribe(nid, queue)
                 try { out.close() } catch (_: Exception) {}
             }
         }
+        entry = worker to out
+        activeSse.add(entry)
+        worker.start()
         val response = newChunkedResponse(Response.Status.OK, "text/event-stream", input)
         response.addHeader("Cache-Control", "no-cache")
         response.addHeader("X-Accel-Buffering", "no")
@@ -222,7 +240,11 @@ class BridgeServer(
     }
 
     private fun addCors(response: Response, origin: String?) {
-        response.addHeader("Access-Control-Allow-Origin", if (origin == null) "*" else origin)
+        if (origin == null) {
+            response.addHeader("Access-Control-Allow-Origin", "*")
+        } else if (isLoopback(origin)) {
+            response.addHeader("Access-Control-Allow-Origin", origin)
+        }
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         response.addHeader("Access-Control-Allow-Headers", "Content-Type")
         response.addHeader("Access-Control-Allow-Private-Network", "true")
@@ -231,13 +253,21 @@ class BridgeServer(
 
     private fun isLoopback(origin: String?): Boolean {
         if (origin == null || origin == "null") return true
-        return origin.startsWith("http://127.0.0.1") ||
-            origin.startsWith("http://localhost") ||
-            origin.startsWith("http://[::1]") ||
-            // AnkiDroid 2.26 "New study screen" serves card HTML through
-            // AndroidX WebKit's asset loader, so reviewer fetch() calls
-            // arrive with this origin. Only a local WebView using the
-            // asset loader can produce it; a remote web page cannot.
-            origin.startsWith("https://appassets.androidplatform.net")
+        val uri = try {
+            URI(origin)
+        } catch (_: Exception) {
+            return false
+        }
+        if (uri.userInfo != null) return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]")) {
+            return true
+        }
+        // AnkiDroid 2.26 "New study screen" serves card HTML through
+        // AndroidX WebKit's asset loader, so reviewer fetch() calls
+        // arrive with this origin. Only a local WebView using the
+        // asset loader can produce it; a remote web page cannot.
+        return scheme == "https" && host == "appassets.androidplatform.net"
     }
 }

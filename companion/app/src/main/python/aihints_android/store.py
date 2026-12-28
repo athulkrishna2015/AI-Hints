@@ -256,11 +256,13 @@ class PregenCache:
                     pass
 
         thread = threading.Thread(target=_write, name="aihints-pregen-save", daemon=True)
-        self._last_thread = thread
+        with self._save_lock:
+            self._last_thread = thread
         thread.start()
 
     def flush(self, timeout: float = 1.0) -> None:
-        thread = self._last_thread
+        with self._save_lock:
+            thread = self._last_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
 

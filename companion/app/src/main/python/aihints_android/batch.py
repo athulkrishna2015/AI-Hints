@@ -139,66 +139,95 @@ class BatchRunner:
             self._update(running=False, error=str(exc), finishedAt=time.time())
             return
 
+        # Deduplicate (nid, ord) pairs while preserving order
+        seen_keys = set()
+        deduped: List[Dict[str, Any]] = []
+        for card in cards:
+            if not isinstance(card, dict):
+                continue
+            try:
+                c_nid = int(card.get("nid") or 0)
+                c_ord = int(card.get("ord") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not c_nid or (c_nid, c_ord) in seen_keys:
+                continue
+            seen_keys.add((c_nid, c_ord))
+            deduped.append({"nid": c_nid, "ord": c_ord})
+        cards = deduped
+
         if limit and len(cards) > limit:
             cards = cards[:limit]
         self._update(total=len(cards))
 
-        for card in cards:
-            if self._cancel.is_set():
-                break
-            while self._pause.is_set() and not self._cancel.is_set():
-                time.sleep(0.2)
-            if self._cancel.is_set():
-                break
+        try:
+            for card in cards:
+                if self._cancel.is_set():
+                    break
+                while self._pause.is_set() and not self._cancel.is_set():
+                    time.sleep(0.2)
+                if self._cancel.is_set():
+                    break
 
-            nid = int(card.get("nid") or 0)
-            ord_ = int(card.get("ord") or 0)
-            if not nid:
-                continue
-            with self._lock:
-                self._current_card = (nid, ord_)
-            self._update(current={"nid": nid, "ord": ord_})
+                nid = int(card["nid"])
+                ord_ = int(card["ord"])
+                with self._lock:
+                    self._current_card = (nid, ord_)
+                self._update(current={"nid": nid, "ord": ord_})
 
-            if skip_existing:
+                if skip_existing:
+                    try:
+                        if self.engine.has_valid_hints(nid, ord_):
+                            with self._lock:
+                                self._state["skipped"] += 1
+                                self._state["done"] += 1
+                            self._emit()
+                            continue
+                    except Exception:
+                        pass
+
                 try:
-                    if self.engine.has_valid_hints(nid, ord_):
-                        with self._lock:
-                            self._state["skipped"] += 1
-                            self._state["done"] += 1
-                        self._emit()
-                        continue
-                except Exception:
-                    pass
+                    result = self.engine.generate(
+                        nid,
+                        ord_,
+                        override_provider=provider or None,
+                        override_model=model or None,
+                        only_this_provider=bool(provider and model),
+                        is_pregen=False,
+                        is_manual=False,
+                        is_batch=True,
+                        skip_if_exists=bool(skip_existing),
+                    )
+                except Exception as exc:
+                    result = {"ok": False, "error": str(exc) or exc.__class__.__name__}
+                finally:
+                    with self._lock:
+                        self._current_card = None
 
-            result = self.engine.generate(
-                nid,
-                ord_,
-                override_provider=provider or None,
-                override_model=model or None,
-                only_this_provider=bool(provider and model),
-                is_pregen=False,
-                is_manual=False,
-                is_batch=True,
-            )
+                with self._lock:
+                    self._state["done"] += 1
+                    if result.get("skippedExisting"):
+                        self._state["skipped"] += 1
+                    elif result.get("ok"):
+                        self._state["ok"] += 1
+                    else:
+                        self._state["failed"] += 1
+                        self._state["error"] = result.get("error")
+                self._emit()
+        except Exception as exc:
+            logger.error(f"AI-Hints: batch loop crashed: {exc}")
+            self._update(error=str(exc) or exc.__class__.__name__)
+        finally:
             with self._lock:
                 self._current_card = None
-            with self._lock:
-                self._state["done"] += 1
-                if result.get("ok"):
-                    self._state["ok"] += 1
-                else:
-                    self._state["failed"] += 1
-                    self._state["error"] = result.get("error")
-            self._emit()
-
-        self._update(
-            running=False,
-            paused=False,
-            current=None,
-            finishedAt=time.time(),
-            cancelled=self._cancel.is_set(),
-        )
-        logger.info(
-            f"AI-Hints: batch finished — ok={self._state['ok']} "
-            f"failed={self._state['failed']} skipped={self._state['skipped']}"
-        )
+            self._update(
+                running=False,
+                paused=False,
+                current=None,
+                finishedAt=time.time(),
+                cancelled=self._cancel.is_set(),
+            )
+            logger.info(
+                f"AI-Hints: batch finished — ok={self._state['ok']} "
+                f"failed={self._state['failed']} skipped={self._state['skipped']}"
+            )

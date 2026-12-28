@@ -231,5 +231,114 @@ class TestCompanionParity(unittest.TestCase):
         self.assertTrue(engine.has_valid_hints(501, 0))
 
 
+    def test_undo_redo_is_block_scoped_and_preserves_user_edits(self):
+        port = FakePort({601: _basic_note(601, front="Q1", back="A1")})
+        port.notes[601]["tags"] = ["user-tag"]
+        engine = Engine(self.store, port)
+        with patch.object(AIClient, "generate_options", return_value={"hints": ["H1"], "options": ["A1", "B1"]}), \
+             patch.object(AIClient, "has_any_ready_provider", return_value=True):
+            res = engine.generate(601, 0, is_manual=True)
+        self.assertTrue(res["ok"])
+        self.assertTrue(engine.has_valid_hints(601, 0))
+
+        # User edits the Back field and adds a custom tag after AI generation
+        port.notes[601]["fields"][1]["value"] = "A1 (user edit)"
+        port.notes[601]["tags"].append("custom-study-tag")
+        # Also seed pregen_cache to verify undo evicts it
+        engine.pregen_cache.put(601, 0, {"hints": ["Cached"], "_src_hash": "hash"})
+
+        undo_res = engine.undo_last(601, 0)
+        self.assertTrue(undo_res["ok"])
+        self.assertFalse(engine.has_valid_hints(601, 0))
+        self.assertEqual(port.notes[601]["fields"][1]["value"], "A1 (user edit)")
+        self.assertIn("user-tag", port.notes[601]["tags"])
+        self.assertIn("custom-study-tag", port.notes[601]["tags"])
+        self.assertIsNone(engine.pregen_cache.get(601, 0))
+
+        redo_res = engine.redo_last(601, 0)
+        self.assertTrue(redo_res["ok"])
+        self.assertTrue(engine.has_valid_hints(601, 0))
+        self.assertEqual(port.notes[601]["fields"][1]["value"], "A1 (user edit)")
+        self.assertIn("custom-study-tag", port.notes[601]["tags"])
+
+    def test_edit_item_validation_and_empty_clear(self):
+        port = FakePort({602: _basic_note(602, front="Q2", back="A2")})
+        engine = Engine(self.store, port)
+        with patch.object(AIClient, "generate_options", return_value={"hints": ["OnlyHint"], "options": []}), \
+             patch.object(AIClient, "has_any_ready_provider", return_value=True):
+            self.assertTrue(engine.generate(602, 0, is_manual=True)["ok"])
+
+        bad_type = engine.edit_item(602, 0, "bogus", 0, "X")
+        self.assertFalse(bad_type["ok"])
+        bad_idx = engine.edit_item(602, 0, "hints", 5, "X")
+        self.assertFalse(bad_idx["ok"])
+        # Deleting the only hint leaves both hints and options empty -> clears block
+        del_res = engine.edit_item(602, 0, "hints", 0, "")
+        self.assertTrue(del_res["ok"])
+        self.assertFalse(engine.has_valid_hints(602, 0))
+
+    def test_single_card_cancel_preserves_other_in_flight_work(self):
+        from ai_hints_core.logger import state as core_state
+        port = FakePort({603: _basic_note(603), 604: _basic_note(604)})
+        engine = Engine(self.store, port)
+        ev1 = threading.Event()
+        ev2 = threading.Event()
+        with engine._lock:
+            engine._generating[(603, 0)] = ev1
+            engine._generating[(604, 0)] = ev2
+        core_state.GLOBAL_STOP = False
+        engine.cancel(603, 0)
+        self.assertTrue(ev1.is_set())
+        self.assertFalse(ev2.is_set())
+        self.assertFalse(core_state.GLOBAL_STOP)
+        # Cancelling the last remaining job sets GLOBAL_STOP
+        engine.cancel(604, 0)
+        self.assertTrue(ev2.is_set())
+        self.assertTrue(core_state.GLOBAL_STOP)
+        core_state.GLOBAL_STOP = False
+
+    def test_batch_skip_existing_does_not_overwrite_concurrent_hints(self):
+        port = FakePort({605: _basic_note(605, front="Q5", back="A5")}, scheduled=[{"nid": 605, "ord": 0}])
+        engine = Engine(self.store, port)
+        batch = BatchRunner(engine)
+
+        def fake_gen(front, back, **kwargs):
+            # Simulate a concurrent note write landing while batch AI call is in flight
+            existing_block = '<div class="ai-hints-json" style="display:none !important;">{"hints": ["ReviewerHint"], "options": ["A5"], "correct_answer": "A5"}</div>'
+            port.notes[605]["fields"][1]["value"] = "A5\n" + existing_block
+            return {"hints": ["BatchHint"], "options": ["A5"]}
+
+        # Call engine.generate directly with skip_if_exists=True while note already gets populated mid-flight
+        with patch.object(AIClient, "generate_options", side_effect=fake_gen), \
+             patch.object(AIClient, "has_any_ready_provider", return_value=True):
+            res = engine.generate(605, 0, is_manual=True, skip_if_exists=True)
+        self.assertTrue(res["ok"])
+        state = engine.state(605, 0, False)
+        self.assertEqual(state["hints"]["hints"], ["ReviewerHint"])
+
+    def test_import_config_preserves_existing_api_keys(self):
+        from aihints_android import api as companion_api
+        companion_api._store = self.store
+        companion_api._engine = None
+        companion_api._batch = None
+        self.store.update({"api_keys": {"gemini": "secret-key-123"}, "ai_provider": "gemini"})
+        incoming = json.dumps({"config": {"api_keys": {"gemini": ""}, "ai_provider": "openai"}})
+        res = json.loads(companion_api.import_config(incoming))
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["config"]["api_keys"]["gemini"], "secret-key-123")
+        self.assertEqual(res["config"]["ai_provider"], "openai")
+
+    def test_auto_regen_timestamp_comparison_and_clear_evicts_pregen(self):
+        port = FakePort({606: _basic_note(606, front="Q6", back="A6")})
+        engine = Engine(self.store, port)
+        # Properly compare timestamps across formats / timezone offsets
+        self.assertTrue(engine._time_less_than("2026-01-01T10:00:00", "2026-01-02T00:00:00"))
+        self.assertFalse(engine._time_less_than("2026-01-02T10:00:00", "2026-01-01T00:00:00"))
+        # Clear must evict pregen cache
+        engine.pregen_cache.put(606, 0, {"hints": ["Pregen"], "_src_hash": "h"})
+        self.assertIsNotNone(engine.pregen_cache.get(606, 0))
+        engine.clear(606, 0)
+        self.assertIsNone(engine.pregen_cache.get(606, 0))
+
 if __name__ == "__main__":
     unittest.main()

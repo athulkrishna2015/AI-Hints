@@ -211,6 +211,7 @@ fun AppRoot(
                 state = state,
                 modifier = Modifier.padding(padding),
                 onValueChange = { key, value -> vm.setValue(key, value) },
+                onApplyRawJson = { raw -> vm.replaceConfig(raw) },
                 onSave = { vm.saveConfig() },
                 onReset = { vm.resetConfig() },
                 onImport = onPickConfig,
@@ -271,6 +272,10 @@ fun AppRoot(
                                     null,
                                 )
                             }
+                        },
+                        onRelease = { webView ->
+                            webView.stopLoading()
+                            webView.destroy()
                         },
                     )
                     Spacer(Modifier.height(12.dp))

@@ -41,7 +41,16 @@ class AnkiConnectPort(
             .url(urlProvider())
             .post(body)
             .build()
-        client.newCall(request).execute().use { response ->
+        val effectiveClient = if (timeoutMs == 30_000L) {
+            client
+        } else {
+            client.newBuilder()
+                .connectTimeout(minOf(timeoutMs, 2_000L), TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        }
+        effectiveClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("HTTP ${response.code}")
             val text = response.body?.string() ?: error("empty response")
             val parsed = JSONObject(text)

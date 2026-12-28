@@ -68,6 +68,10 @@ def sync_mobile_script():
                 if isinstance(written_name, str) and written_name and written_name != dest_name:
                     with open(dest_path, "w", encoding="utf-8") as f:
                         f.write(new_content)
+                    try:
+                        col.media.trash_files([written_name])
+                    except Exception:
+                        pass
             except (AttributeError, TypeError):
                 try:
                     with open(dest_path, "w", encoding="utf-8") as f:

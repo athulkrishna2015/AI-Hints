@@ -66,6 +66,7 @@ def build_block(
         "<!-- AI-HINTS-BEGIN -->\n"
         '<div style="display:none;" id="ai-hints-meta" '
         'data-deck="{{Deck}}" data-type="{{Type}}" data-card="{{Card}}"></div>',
+        1,
     )
     # Both scripts come from the companion's local bridge when it is running,
     # so the renderer matches the bundled add-on core. Order matters: bridge.js

@@ -322,8 +322,14 @@ class MobileTabMixin:
                 dest_name = "_ai_hints_template.js"
                 dest_path = os.path.join(mw.col.media.dir(), dest_name)
                 if os.path.exists(dest_path):
-                    os.remove(dest_path)
-                    script_deleted = True
+                    try:
+                        mw.col.media.trash_files([dest_name])
+                        script_deleted = True
+                    except Exception:
+                        pass
+                    if os.path.exists(dest_path):
+                        os.remove(dest_path)
+                        script_deleted = True
             except Exception as e:
                 logger.error(f"AI-Hints auto-delete script failed: {e}")
 

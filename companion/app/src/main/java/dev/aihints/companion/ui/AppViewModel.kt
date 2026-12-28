@@ -1,6 +1,8 @@
 package dev.aihints.companion.ui
 
 import android.app.Application
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.aihints.companion.AiHintsApp
@@ -109,6 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val (triple, batchJson) = snapshot
             val (backend, configJson, templatesJson) = triple
+            val parsedBatch = parseBatch(batchJson.optJSONObject("state"))
             _state.value = _state.value.copy(
                 loading = false,
                 bridgeRunning = graph.bridgeRunning,
@@ -117,9 +120,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 addonVersion = graph.py.addonVersion,
                 config = configJson.optJSONObject("config")?.toDeepMap() ?: mutableMapOf(),
                 templates = parseTemplates(templatesJson),
-                batch = parseBatch(batchJson.optJSONObject("state")),
+                batch = parsedBatch,
                 error = if (graph.py.lastError != null && !graph.py.ready) graph.py.lastError else null,
             )
+            if (parsedBatch?.running == true) pollBatch()
         }
     }
 
@@ -218,9 +222,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (result.optBoolean("ok")) {
                 _state.value = _state.value.copy(
                     message = "Reset to add-on defaults",
+                    error = null,
                     config = result.optJSONObject("config")?.toDeepMap() ?: mutableMapOf(),
                 )
+            } else {
+                _state.value = _state.value.copy(error = result.optString("error", "Reset failed"))
             }
+        }
+    }
+
+    fun replaceConfig(rawJson: String) {
+        viewModelScope.launch {
+            val parsed = try {
+                JSONObject(rawJson).toDeepMap()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = e.message ?: "Invalid JSON")
+                return@launch
+            }
+            val payload = parsed.toJsonObject().toString()
+            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("set_config", payload)) }
+            if (result.optBoolean("ok")) {
+                _state.value = _state.value.copy(
+                    message = "Settings saved",
+                    error = null,
+                    config = result.optJSONObject("config")?.toDeepMap() ?: parsed,
+                )
+            } else {
+                _state.value = _state.value.copy(error = result.optString("error", "Save failed"))
+            }
+        }
+    }
+
+    fun importConfigFromUri(resolver: ContentResolver, uri: Uri) {
+        viewModelScope.launch {
+            val read = withContext(Dispatchers.IO) {
+                runCatching {
+                    resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("could not open $uri")
+                }
+            }
+            read.onSuccess { importConfig(it) }
+                .onFailure { e ->
+                    AppLog.e("Config import failed", e)
+                    _state.value = _state.value.copy(
+                        error = "Could not read that file: ${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
         }
     }
 
@@ -447,6 +494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelBatch() = viewModelScope.launch {
         withContext(Dispatchers.IO) { graph.py.call("batch_cancel") }
+        pollBatch()
     }
 
     fun stopAll() {
@@ -471,8 +519,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopBridge() {
         BridgeService.stop(graph.appContext)
-        graph.stopBridge()
-        _state.value = _state.value.copy(bridgeRunning = false, message = "Bridge stopped")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { graph.stopBridge() }
+            _state.value = _state.value.copy(bridgeRunning = false, message = "Bridge stopped")
+        }
     }
 
     fun startBridge() {
@@ -515,7 +565,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return merged.map { LogRow(nextLogId++, it) }
         }
         // Find the longest suffix of `prev` that matches a prefix of `merged`.
-        val maxShift = prev.size.coerceAtMost(256)
+        val maxShift = prev.size
         for (shift in 0..maxShift) {
             val overlap = (prev.size - shift).coerceAtMost(merged.size)
             if (overlap <= 0) break
