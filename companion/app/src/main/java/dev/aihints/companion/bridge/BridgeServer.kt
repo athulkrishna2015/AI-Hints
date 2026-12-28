@@ -109,6 +109,7 @@ class BridgeServer(
         val text = payload.optString("text", "")
         val ord = payload.optInt("ord", 0)
         val result = py.call("resolve_card", deck, noteType, text, ord)
+        AppLog.d("resolve_card ord=$ord -> $result")
         return text(session, Response.Status.OK, result, origin)
     }
 

@@ -225,6 +225,7 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
                 count++
             }
         }
+        AppLog.d("findCards count=${cards.length()} query=$selection")
         return cards.toString()
     }
 

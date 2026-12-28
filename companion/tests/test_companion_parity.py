@@ -130,6 +130,15 @@ class TestCompanionParity(unittest.TestCase):
         self.assertEqual(engine.resolve_card_id(123456), {"ok": True, "nid": 101, "ord": 0})
         self.assertFalse(engine.resolve_card_id(999999)["ok"])
 
+    def test_cloze_dom_text_resolves_despite_cloze_focus_label(self):
+        # Rendered DOM shows [...] for the active cloze; CardParser's focused
+        # front inserts "Current cloze deletion:" before it. Resolution must
+        # still match exactly.
+        port = FakePort({202: _cloze_note(202)}, scheduled=[{"nid": 202, "ord": 0}])
+        engine = Engine(self.store, port)
+        res = engine.resolve_card("", "", "Carbon is [...] and oxygen is O", 0)
+        self.assertEqual(res, {"ok": True, "nid": 202, "ord": 0})
+
     def test_multi_cloze_cards_have_independent_generating_state(self):
         port = FakePort({202: _cloze_note(202)})
         engine = Engine(self.store, port)

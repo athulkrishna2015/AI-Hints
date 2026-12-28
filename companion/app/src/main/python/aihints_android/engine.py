@@ -125,6 +125,12 @@ class Engine:
 
     @staticmethod
     def _strip_cloze_placeholders(value: str) -> str:
+        # CardParser cloze focusing inserts a "Current cloze deletion:" label
+        # and an "(existing hint: ...)" suffix around the [...] placeholder;
+        # rendered DOM text has neither, so strip them before comparing.
+        value = re.sub(r"\(existing hint:[^)]*\)", " ", value, flags=re.IGNORECASE)
+        value = re.sub(r"current cloze deletion:", " ", value, flags=re.IGNORECASE)
+        value = re.sub(r"@@@ai_hints_active_(?:start|end)@@@", " ", value, flags=re.IGNORECASE)
         return re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", value)).strip()
 
     @staticmethod
@@ -166,6 +172,25 @@ class Engine:
         try:
             raw = self.port.findCards(query, 50)
             cards = json.loads(raw or "[]")
+            if not cards and tokens:
+                # Some providers (AnkiDroid content provider) return nothing
+                # for quoted multi-token phrases. Retry unquoted, then with
+                # single tokens; strict text matching below still prevents
+                # guessing among candidates.
+                raw = self.port.findCards(" ".join(tokens), 50)
+                cards = json.loads(raw or "[]")
+            if not cards:
+                merged = []
+                seen_keys = set()
+                for tok in tokens:
+                    raw = self.port.findCards(tok, 50)
+                    for entry in json.loads(raw or "[]"):
+                        if isinstance(entry, dict):
+                            key = (entry.get("nid"), entry.get("ord"))
+                            if key not in seen_keys:
+                                seen_keys.add(key)
+                                merged.append(entry)
+                cards = merged
         except Exception as exc:
             return {"ok": False, "error": str(exc) or exc.__class__.__name__}
         if not isinstance(cards, list) or not cards:
