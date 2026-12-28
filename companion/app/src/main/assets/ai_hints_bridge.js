@@ -298,7 +298,7 @@
     async function postJson(path, payload) {
         var response = await fetch(BASE + path, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify(payload)
         });
         if (!response.ok) throw new Error("HTTP " + response.status);
@@ -571,7 +571,7 @@
         try {
             var response = await fetch(BASE + "/open-app", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json; charset=utf-8" },
                 body: JSON.stringify({ tab: tab || "" })
             });
             var result = await response.json();

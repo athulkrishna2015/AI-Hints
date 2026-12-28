@@ -213,10 +213,23 @@ class BridgeServer(
 
     // ---------------------------------------------------------------- helpers
     private fun body(session: IHTTPSession): String {
+        // Read the raw request bytes and decode as UTF-8. NanoHTTPD's
+        // parseBody/postData decodes with a default ASCII-ish charset when
+        // the client sends no charset parameter, irreversibly replacing
+        // non-ASCII payload text (e.g. Malayalam card text from fetch())
+        // with U+FFFD and breaking JSON/text resolution.
         return try {
-            val map = HashMap<String, String>()
-            session.parseBody(map)
-            map["postData"] ?: ""
+            val length = session.headers["content-length"]?.toIntOrNull() ?: return ""
+            if (length <= 0) return ""
+            val stream = session.inputStream ?: return ""
+            val bytes = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val read = stream.read(bytes, offset, length - offset)
+                if (read < 0) break
+                offset += read
+            }
+            String(bytes, 0, offset, Charsets.UTF_8)
         } catch (e: Exception) {
             ""
         }
