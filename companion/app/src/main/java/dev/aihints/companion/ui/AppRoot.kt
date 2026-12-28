@@ -5,9 +5,19 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
-
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,39 +26,60 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Dangerous
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,11 +90,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -82,6 +115,7 @@ fun AppRoot(
     var showSupport by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     LaunchedEffect(tabRequest) {
         if (tabRequest > 0) tab = initialTab
@@ -105,141 +139,224 @@ fun AppRoot(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
                 title = {
-                    Column {
-                        Text("AI-Hints", fontWeight = FontWeight.SemiBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
-                            if (state.bridgeRunning) {
-                                "Bridge on port ${state.bridgePort}"
-                            } else {
-                                "Bridge stopped"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "AI-Hints",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        StatusPill(
+                            text = if (state.bridgeRunning) ":${state.bridgePort}" else "Stopped",
+                            positive = state.bridgeRunning,
                         )
                     }
                 },
                 actions = {
-                    TextButton(onClick = { showSupport = true }) {
-                        Icon(Icons.Default.Favorite, contentDescription = null)
-                        Spacer(Modifier.size(4.dp))
-                        Text("Support")
-                    }
-                    if (state.loading) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
+                    FilledTonalButton(
+                        onClick = { showSupport = true },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.size(12.dp))
-                    } else {
-                        TextButton(onClick = { vm.refresh() }) { Text("Refresh") }
+                        Spacer(Modifier.size(6.dp))
+                        Text("Support", style = MaterialTheme.typography.labelMedium)
                     }
+                    Spacer(Modifier.size(6.dp))
+                    if (state.loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                    } else {
+                        FilledTonalIconButton(onClick = { vm.refresh() }) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = "Refresh",
+                            )
+                        }
+                    }
+                    Spacer(Modifier.size(4.dp))
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                )
+            }
+        },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+            ) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.CheckCircle, contentDescription = null) },
+                    icon = {
+                        Icon(
+                            if (tab == 0) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                        )
+                    },
                     label = { Text("Status") },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    icon = {
+                        Icon(
+                            if (tab == 1) Icons.Filled.Search else Icons.Outlined.Search,
+                            contentDescription = null,
+                        )
+                    },
                     label = { Text("Cards") },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (state.batch?.running == true) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                                }
+                            },
+                        ) {
+                            Icon(
+                                if (tab == 2) Icons.Filled.Bolt else Icons.Outlined.Bolt,
+                                contentDescription = null,
+                            )
+                        }
+                    },
                     label = { Text("Batch") },
                 )
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
-                    icon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                    icon = {
+                        Icon(
+                            if (tab == 3) Icons.Filled.Tune else Icons.Outlined.Tune,
+                            contentDescription = null,
+                        )
+                    },
                     label = { Text("Settings") },
                 )
                 NavigationBarItem(
                     selected = tab == 4,
                     onClick = { tab = 4 },
-                    icon = { Icon(Icons.Default.Terminal, contentDescription = null) },
+                    icon = {
+                        Icon(
+                            if (tab == 4) Icons.Filled.Terminal else Icons.Outlined.Terminal,
+                            contentDescription = null,
+                        )
+                    },
                     label = { Text("Logs") },
                 )
             }
         },
     ) { padding ->
-        when (tab) {
-            0 -> StatusScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onRefresh = { vm.refresh() },
-                onStartBridge = { vm.startBridge() },
-                onStopBridge = { vm.stopBridge() },
-                onRestartBridge = { vm.restartBridge() },
-                onRequestAnkiPermission = onRequestAnkiPermission,
-                onOpenAnkiDroid = onOpenAnkiDroid,
-                onInstallTemplates = { vm.installTemplates(null) },
-                onRemoveTemplates = { vm.removeTemplates(null) },
-                onInstallModel = { vm.installTemplates(it) },
-                onRemoveModel = { vm.removeTemplates(it) },
-                onStopAll = { vm.stopAll() },
-                onPickConfig = onPickConfig,
-                onSettings = { tab = 3 },
-            )
-            1 -> CardsScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onBulkAction = { query, action, limit -> vm.bulkAction(query, action, limit) },
-                onBatch = { query, limit -> vm.startBatch(query, limit, "", "", true) },
-            )
-            2 -> BatchScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onStart = { query, limit, provider, model, skip -> vm.startBatch(query, limit, provider, model, skip) },
-                onPause = { vm.pauseBatch() },
-                onResume = { vm.resumeBatch() },
-                onCancel = { vm.cancelBatch() },
-            )
-            3 -> SettingsScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onValueChange = { key, value -> vm.setValue(key, value) },
-                onApplyRawJson = { raw -> vm.replaceConfig(raw) },
-                onSave = { vm.saveConfig() },
-                onReset = { vm.resetConfig() },
-                onImport = onPickConfig,
-                onTestProvider = { provider, model -> vm.testProvider(provider, model) },
-                onFetchModels = { provider -> vm.fetchModels(provider) },
-                onSelectModel = { provider, model -> vm.selectModel(provider, model) },
-                onCloseModels = { vm.closeFetchedModels() },
-            )
-            else -> LogsScreen(
-                state = state,
-                modifier = Modifier.padding(padding),
-                onRefresh = { vm.refreshLogs() },
-                onClear = { vm.clearLogs() },
-            )
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
+            },
+            label = "tab_content",
+        ) { activeTab ->
+            when (activeTab) {
+                0 -> StatusScreen(
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onRefresh = { vm.refresh() },
+                    onStartBridge = { vm.startBridge() },
+                    onStopBridge = { vm.stopBridge() },
+                    onRestartBridge = { vm.restartBridge() },
+                    onRequestAnkiPermission = onRequestAnkiPermission,
+                    onOpenAnkiDroid = onOpenAnkiDroid,
+                    onInstallTemplates = { vm.installTemplates(null) },
+                    onRemoveTemplates = { vm.removeTemplates(null) },
+                    onInstallModel = { vm.installTemplates(it) },
+                    onRemoveModel = { vm.removeTemplates(it) },
+                    onStopAll = { vm.stopAll() },
+                    onPickConfig = onPickConfig,
+                    onSettings = { tab = 3 },
+                )
+                1 -> CardsScreen(
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onBulkAction = { query, action, limit -> vm.bulkAction(query, action, limit) },
+                    onBatch = { query, limit -> vm.startBatch(query, limit, "", "", true) },
+                )
+                2 -> BatchScreen(
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onStart = { query, limit, provider, model, skip -> vm.startBatch(query, limit, provider, model, skip) },
+                    onPause = { vm.pauseBatch() },
+                    onResume = { vm.resumeBatch() },
+                    onCancel = { vm.cancelBatch() },
+                )
+                3 -> SettingsScreen(
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onValueChange = { key, value -> vm.setValue(key, value) },
+                    onApplyRawJson = { raw -> vm.replaceConfig(raw) },
+                    onSave = { vm.saveConfig() },
+                    onReset = { vm.resetConfig() },
+                    onImport = onPickConfig,
+                    onTestProvider = { provider, model -> vm.testProvider(provider, model) },
+                    onFetchModels = { provider -> vm.fetchModels(provider) },
+                    onSelectModel = { provider, model -> vm.selectModel(provider, model) },
+                    onCloseModels = { vm.closeFetchedModels() },
+                )
+                else -> LogsScreen(
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onRefresh = { vm.refreshLogs() },
+                    onClear = { vm.clearLogs() },
+                )
+            }
         }
     }
 
     if (showSupport) {
         AlertDialog(
             onDismissRequest = { showSupport = false },
-            title = { Text("Support AI-Hints") },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Support AI-Hints", style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     AndroidView(
-                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(72.dp),
                         factory = { viewContext ->
                             WebView(viewContext).apply {
                                 settings.javaScriptEnabled = true
@@ -278,36 +395,77 @@ fun AppRoot(
                             webView.destroy()
                         },
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text("Support is optional and helps with ongoing development.")
-                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Support is optional and helps with ongoing development.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     listOf("UPI" to "UPI.jpg", "Bitcoin" to "BTC.jpg", "Ethereum" to "ETH.jpg").forEach { (label, file) ->
                         val image = remember(file) {
                             runCatching {
                                 context.assets.open("Support/$file").use { BitmapFactory.decodeStream(it) }
                             }.getOrNull()
                         }
-                        Text(label, style = MaterialTheme.typography.titleSmall)
-                        if (image != null) {
-                            Image(
-                                bitmap = image.asImageBitmap(),
-                                contentDescription = "$label support QR code",
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                contentScale = ContentScale.FillWidth,
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(label, style = MaterialTheme.typography.titleSmall)
+                                if (image != null) {
+                                    Image(
+                                        bitmap = image.asImageBitmap(),
+                                        contentDescription = "$label support QR code",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentScale = ContentScale.FillWidth,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "UPI address: athulkrishnasv2015-2@okhdfcbank",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                "BTC: bc1qrrek3m7sr33qujjrktj949wav6mehdsk057cfx",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                "ETH: 0xce6899e4903EcB08bE5Be65E44549fadC3F45D27",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
                             )
                         }
                     }
-                    Text("UPI address: athulkrishnasv2015-2@okhdfcbank", style = MaterialTheme.typography.bodySmall)
-                    Text("BTC: bc1qrrek3m7sr33qujjrktj949wav6mehdsk057cfx", style = MaterialTheme.typography.bodySmall)
-                    Text("ETH: 0xce6899e4903EcB08bE5Be65E44549fadC3F45D27", style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton(onClick = { showSupport = false }) { Text("Close") } },
+            confirmButton = {
+                FilledTonalButton(onClick = { showSupport = false }, shape = CircleShape) {
+                    Text("Close")
+                }
+            },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun StatusScreen(
     state: UiState,
@@ -343,140 +501,232 @@ private fun StatusScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-            SectionCard("Reviewer bridge", "Serves the add-on renderer to AnkiDroid's card WebView.") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(
-                        if (state.bridgeRunning) "Running" else "Stopped",
-                        state.bridgeRunning,
+                ExpressiveHeroCard(
+                    title = if (state.bridgeRunning) "Bridge active" else "Bridge stopped",
+                    subtitle = "127.0.0.1:${state.bridgePort} · Serves AI-Hints to AnkiDroid",
+                    icon = Icons.Rounded.Hub,
+                    positive = state.bridgeRunning,
+                    badgeText = if (state.bridgeRunning) "Running" else "Offline",
+                ) {
+                    ActionRow {
+                        if (state.bridgeRunning) {
+                            Button(
+                                onClick = onRestartBridge,
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Restart")
+                            }
+                            FilledTonalButton(
+                                onClick = onStopBridge,
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Stop")
+                            }
+                        } else {
+                            Button(
+                                onClick = onStartBridge,
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Start bridge")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenAnkiDroid,
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Open AnkiDroid")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MetricTile(
+                        value = if (total > 0) "$installed / $total" else "—",
+                        label = "Templates ready",
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
-                    Spacer(Modifier.size(8.dp))
-                    Text(
-                        "127.0.0.1:${state.bridgePort}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    MetricTile(
+                        value = "${keys.size}",
+                        label = if (provider.isNotBlank()) "Keys · $provider" else "Configured keys",
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
-                ActionRow {
-                    if (state.bridgeRunning) {
-                        OutlinedButton(onClick = onStopBridge) {
-                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Stop")
-                        }
-                        OutlinedButton(onClick = onRestartBridge) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Restart")
+            }
+
+            item {
+                SectionCard(
+                    title = "AnkiDroid connection",
+                    subtitle = "Exposes notes, tags, search, and card templates.",
+                    icon = Icons.Rounded.Link,
+                    iconContainerColor = if (state.backend.available) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    iconTint = if (state.backend.available) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill(
+                            if (state.backend.available) state.backend.label else "Not connected",
+                            state.backend.available,
+                        )
+                    }
+                    if (!state.backend.available) {
+                        Text(
+                            state.backend.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ActionRow {
+                            Button(onClick = onRequestAnkiPermission, shape = CircleShape) {
+                                Text("Grant API access")
+                            }
                         }
                     } else {
-                        Button(onClick = onStartBridge) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Start bridge")
+                        val caps = state.backend.capabilities.sorted()
+                        if (caps.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                caps.forEach { cap -> InfoChip(cap) }
+                            }
+                        } else {
+                            InfoChip("notes only")
                         }
                     }
                 }
             }
-        }
 
-        item {
-            SectionCard("AnkiDroid connection", "The AnkiDroid API exposes notes, tags and card templates.") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(
-                        if (state.backend.available) state.backend.label else "Not connected",
-                        state.backend.available,
-                    )
+            item {
+                SectionCard(
+                    title = "Add-on core",
+                    subtitle = "Bundled renderer and AI engine, synced from the desktop add-on.",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    KeyValue("Version", state.addonVersion.ifBlank { "—" }, mono = true)
+                    KeyValue("Provider", provider.ifBlank { "—" })
+                    KeyValue("Model", model.ifBlank { "—" }, mono = true)
+                    if (keys.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            keys.forEach { key -> InfoChip(key) }
+                        }
+                    } else {
+                        KeyValue("API keys", "none")
+                    }
+                    ActionRow {
+                        FilledTonalButton(onClick = onPickConfig, shape = CircleShape) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Import meta.json")
+                        }
+                        FilledTonalButton(onClick = onSettings, shape = CircleShape) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Settings")
+                        }
+                        OutlinedButton(
+                            onClick = onStopAll,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.Dangerous, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Stop all AI work")
+                        }
+                    }
                 }
-                if (!state.backend.available) {
+            }
+
+            item {
+                SectionCard(
+                    title = "Card templates",
+                    subtitle = "$installed of $total note types have the AI-Hints block.",
+                    icon = Icons.Rounded.Layers,
+                ) {
+                    ActionRow {
+                        Button(onClick = onInstallTemplates, shape = CircleShape) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Install / repair")
+                        }
+                        OutlinedButton(onClick = onRemoveTemplates, shape = CircleShape) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Remove")
+                        }
+                    }
                     Text(
-                        state.backend.reason,
+                        "Installing templates changes the note type, which triggers a full AnkiWeb sync — the same as on desktop.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                ActionRow {
-                    if (!state.backend.available) {
-                        Button(onClick = onRequestAnkiPermission) { Text("Grant API access") }
-                    }
-                    OutlinedButton(onClick = onOpenAnkiDroid) { Text("Open AnkiDroid") }
-                }
-                if (state.backend.available) {
-                    KeyValue(
-                        "Capabilities",
-                        state.backend.capabilities.sorted().joinToString(", ").ifBlank { "notes only" },
-                    )
-                }
             }
-        }
 
-        item {
-            SectionCard(
-                "Add-on core",
-                "Bundled renderer and AI engine, synced from the desktop add-on.",
-            ) {
-                KeyValue("Version", state.addonVersion.ifBlank { "—" }, mono = true)
-                KeyValue("Provider", provider.ifBlank { "—" })
-                KeyValue("Model", model.ifBlank { "—" })
-                KeyValue(
-                    "API keys",
-                    if (keys.isEmpty()) "none" else keys.joinToString(", "),
-                )
-                ActionRow {
-                    OutlinedButton(onClick = onPickConfig) { Text("Import meta.json") }
-                    OutlinedButton(onClick = onSettings) { Text("Open settings") }
-                }
-                ActionRow {
-                    OutlinedButton(onClick = onStopAll) { Text("Stop all AI work") }
-                }
-            }
-        }
-
-        item {
-            SectionCard(
-                "Card templates",
-                "$installed of $total note types have the AI-Hints block.",
-            ) {
-                ActionRow {
-                    Button(onClick = onInstallTemplates) { Text("Install / repair") }
-                    OutlinedButton(onClick = onRemoveTemplates) { Text("Remove") }
-                }
-                Text(
-                    "Installing templates changes the note type, which triggers a full AnkiWeb sync — the same as on desktop.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (state.templates.isNotEmpty()) {
-            item {
-                var expanded by rememberSaveable { mutableStateOf(false) }
-                ExpandableHeader(
-                    title = "Note types",
-                    subtitle = "$total installed/missing templates",
-                    expanded = expanded,
-                    onToggle = { expanded = !expanded },
-                )
-                if (expanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.templates.forEach { model ->
-                            TemplateRow(
-                                model = model,
-                                onInstallModel = { onInstallModel(model.id) },
-                                onRemoveModel = { onRemoveModel(model.id) },
-                            )
+            if (state.templates.isNotEmpty()) {
+                item {
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpandableHeader(
+                            title = "Note types",
+                            subtitle = "$installed of $total installed",
+                            expanded = expanded,
+                            onToggle = { expanded = !expanded },
+                        )
+                        AnimatedVisibility(
+                            visible = expanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                state.templates.forEach { modelItem ->
+                                    TemplateRow(
+                                        model = modelItem,
+                                        onInstallModel = { onInstallModel(modelItem.id) },
+                                        onRemoveModel = { onRemoveModel(modelItem.id) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        item { Spacer(Modifier.height(8.dp)) }
-    }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
     }
 }
 
@@ -486,35 +736,55 @@ private fun TemplateRow(
     onInstallModel: () -> Unit,
     onRemoveModel: () -> Unit,
 ) {
-    SectionCard(model.name, if (model.isCloze) "Cloze" else "Standard") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    SectionCard(
+        title = model.name,
+        subtitle = if (model.isCloze) "Cloze note type" else "Standard note type",
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             StatusPill(if (model.installed) "Installed" else "Missing", model.installed)
             if (model.bridge) {
-                Spacer(Modifier.size(6.dp))
                 StatusPill("Bridge JS", true)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onInstallModel) { Text("Install / repair") }
-            OutlinedButton(onClick = onRemoveModel) { Text("Remove") }
+        ActionRow {
+            FilledTonalButton(onClick = onInstallModel, shape = CircleShape) {
+                Text("Install / repair")
+            }
+            OutlinedButton(onClick = onRemoveModel, shape = CircleShape) {
+                Text("Remove")
+            }
         }
-        model.templates.forEach { template ->
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${template.ord + 1}. ${template.name}",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    template.side,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.size(8.dp))
-                StatusPill(if (template.installed) "ok" else "—", template.installed)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            model.templates.forEach { template ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "${template.ord + 1}. ${template.name}",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            template.side,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        StatusPill(if (template.installed) "ok" else "—", template.installed)
+                    }
+                }
             }
         }
     }

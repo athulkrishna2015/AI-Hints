@@ -1056,5 +1056,104 @@ if (!xssSafeHtml.includes('<anki-mathjax block="true">y^2</anki-mathjax>')) {
     throw new Error(`Safe anki-mathjax tag with block="true" should remain unescaped: ${xssSafeHtml}`);
 }
 
+console.log("\n--- TEST 34: COMPANION ANKIDROID EMOJI BUTTONS, SINGLE-LINE BAR & SWIPE TRANSPARENCY ---");
+const companionWithData = createMockDOM({ isAddonActive: true, hasData: true, isAnswerSide: false });
+global.window.__AI_HINTS_COMPANION__ = true;
+global.window.aiHintsOpenCompanion = async () => true;
+eval(scriptContent);
+const compContainer = companionWithData.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+if (!compContainer) throw new Error("Companion container should render");
+if (compContainer.getAttribute('contenteditable') !== null) {
+    throw new Error("Companion container must NOT set contenteditable so AnkiDroid swipes pass through hints and options");
+}
+const compBtnBox = compContainer.querySelector('.ai-hints-btn-box');
+if (!compBtnBox.className.includes('ai-hints-btn-box-compact')) {
+    throw new Error(`Companion button bar should use single-line compact class, got: ${compBtnBox.className}`);
+}
+const compBtns = compBtnBox.querySelectorAll('.ai-hints-btn');
+const compLabels = compBtns.map(b => b.textContent);
+for (const expected of ['✨', '💡', '🎯', '🗑️', '🔄', '📝']) {
+    if (!compLabels.includes(expected)) {
+        throw new Error(`Companion with-data missing emoji button ${expected}, got: ${compLabels.join(', ')}`);
+    }
+}
+if (compBtns.some(btn => btn.tagName === 'BUTTON' || typeof btn.onclick === 'function')) {
+    throw new Error("Companion controls must be gesture-transparent <div>s without onclick so AnkiDroid swipes work");
+}
+// Verify generating / lingering / failed states stay emoji-only in Companion mode
+const compCardId = global.window.aiHintsCurrentCard.id;
+global.window.aiHintsSetGenerating(true, null, null, compCardId, false);
+if (compBtns[0].textContent !== '✨') throw new Error(`Companion generating label must be emoji, got: ${compBtns[0].textContent}`);
+global.window.aiHintsSetGenerating(true, 'Lingering', null, compCardId, false);
+if (compBtns[0].textContent !== '⏳') throw new Error(`Companion lingering label must be emoji, got: ${compBtns[0].textContent}`);
+global.window.aiHintsSetGenerating(false, 'Failed', 'Network error', compCardId, false);
+if (compBtns[0].textContent !== '❌') throw new Error(`Companion failed label must be emoji, got: ${compBtns[0].textContent}`);
+
+const companionNoData = createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: false });
+global.window.__AI_HINTS_COMPANION__ = true;
+global.window.aiHintsOpenCompanion = async () => true;
+eval(scriptContent);
+const compNoDataBtns = companionNoData.getRendered()
+    .find(el => el.className && el.className.includes('ai-hints-container'))
+    .querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn');
+const compNoDataLabels = compNoDataBtns.map(b => b.textContent);
+for (const expected of ['✨', '⏭️', '🔄']) {
+    if (!compNoDataLabels.includes(expected)) {
+        throw new Error(`Companion no-data missing emoji button ${expected}, got: ${compNoDataLabels.join(', ')}`);
+    }
+}
+
+console.log("\n--- TEST 35: EXTRA BUTTONS SHOW ON ANSWER SIDE (COMPANION & STANDALONE) ---");
+const compAnswer = createMockDOM({ isAddonActive: true, hasData: true, isAnswerSide: true });
+global.window.__AI_HINTS_COMPANION__ = true;
+global.window.aiHintsOpenCompanion = async () => true;
+global.window.aiHintsUiConfig = { is_generating: false, is_answer_side: true };
+eval(scriptContent);
+const compAnswerBox = compAnswer.getRendered()
+    .find(el => el.className && el.className.includes('ai-hints-container'))
+    .querySelector('.ai-hints-btn-box');
+if (!compAnswerBox.className.includes('ai-hints-btn-box-compact')) {
+    throw new Error("Companion answer-side button bar must stay single-line compact");
+}
+const compAnswerLabels = compAnswerBox.querySelectorAll('.ai-hints-btn').map(b => b.textContent);
+for (const expected of ['✨', '💡', '🎯', '🗑️', '🔄', '📝']) {
+    if (!compAnswerLabels.includes(expected)) {
+        throw new Error(`Companion answer side missing button ${expected}, got: ${compAnswerLabels.join(', ')}`);
+    }
+}
+
+const standaloneAnswer = createMockDOM({ isAddonActive: false, hasData: true, isAnswerSide: true, showExtraButtons: false });
+eval(scriptContent);
+const standaloneAnswerLabels = standaloneAnswer.getRendered()
+    .find(el => el.className && el.className.includes('ai-hints-container'))
+    .querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').map(b => b.textContent);
+if (!standaloneAnswerLabels.includes('🔄')) {
+    throw new Error(`Standalone answer side should also show extra button 🔄, got: ${standaloneAnswerLabels.join(', ')}`);
+}
+
+console.log("\n--- TEST 36: SWIPE PASSTHROUGH CSS ALLOWS HORIZONTAL AND VERTICAL SWIPES ---");
+if (scriptContent.includes('touch-action: pan-y;')) {
+    throw new Error("template.js must not restrict touch-action to pan-y, which blocks Android horizontal swipes");
+}
+if (!scriptContent.includes('touch-action: pan-x pan-y;') || !scriptContent.includes('touch-action: manipulation;')) {
+    throw new Error("template.js CSS must allow pan-x pan-y on hints/options and manipulation on buttons");
+}
+
+console.log("\n--- TEST 37: BRIDGE.JS SETS COMPANION FLAG, SINGLETON GUARD & PRESERVES AUTHORITATIVE ORD ---");
+const bridgePath = path.join(__dirname, '..', 'companion', 'app', 'src', 'main', 'assets', 'ai_hints_bridge.js');
+const bridgeSource = fs.readFileSync(bridgePath, 'utf8');
+if (!bridgeSource.includes('window.__AI_HINTS_COMPANION__ = true;')) {
+    throw new Error("ai_hints_bridge.js must synchronously set window.__AI_HINTS_COMPANION__ = true");
+}
+if (!bridgeSource.includes('window.__aiHintsBridgeInstance')) {
+    throw new Error("ai_hints_bridge.js must guard against duplicate script injections via __aiHintsBridgeInstance");
+}
+if (!bridgeSource.includes('if (!CARD.ordFromApi)')) {
+    throw new Error("ai_hints_bridge.js must preserve authoritative CARD.ord from /card_identity instead of clobbering with detectOrd()");
+}
+if (!bridgeSource.includes('hasRenderedCurrentCard()')) {
+    throw new Error("ai_hints_bridge.js must detect missing/replaced .ai-hints-container-rendered in DOM");
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

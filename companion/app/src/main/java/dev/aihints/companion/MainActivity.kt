@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val graph get() = (application as AiHintsApp).graph
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         initialTab.intValue = tabIndexFor(intent).coerceAtLeast(0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

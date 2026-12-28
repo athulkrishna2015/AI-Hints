@@ -14,6 +14,19 @@
 (function () {
     "use strict";
 
+    // Mark Companion mode synchronously before template.js parses so it uses
+    // compact emoji buttons, single-line layout, and swipe-transparent controls.
+    window.__AI_HINTS_COMPANION__ = true;
+
+    // AnkiDroid can inject <script src=".../bridge.js"> multiple times in the
+    // same WebView (e.g. {{FrontSide}} + back template on answer side, or when
+    // advancing cards in place). Reuse the active instance instead of spawning
+    // competing timers and EventSource connections.
+    if (window.__aiHintsBridgeInstance && typeof window.__aiHintsBridgeInstance.onReinject === "function") {
+        window.__aiHintsBridgeInstance.onReinject();
+        return;
+    }
+
     var script = document.currentScript || (function () {
         var tags = document.getElementsByTagName("script");
         for (var i = tags.length - 1; i >= 0; i--) {
@@ -25,15 +38,20 @@
         ? script.src.replace(/\/bridge\.js(?:[?#].*)?$/, "")
         : "http://127.0.0.1:8766";
 
-    var CARD = { nid: null, id: null, ord: 0, isAnswer: false };
+    var CARD = { nid: null, id: null, cid: null, ord: 0, ordFromApi: false, isAnswer: false };
     var events = null;
     var genPollTimer = null;
     var genPollTries = 0;
     var lastPollLingering = false;
     var booted = false;
     var lastSignature = "";
+    var inFlightSignature = "";
     var stateSeq = 0;
     var bootPollTimer = null;
+    var qaObserver = null;
+    var domCheckTimer = null;
+    var pendingState = null;
+    var pendingApplyTimer = null;
     var banner = null;
 
     // Last successful /state payload. The floating action panel is rendered
@@ -429,6 +447,25 @@
     }
 
     // ------------------------------------------------------------------- state
+    function stopPendingApply() {
+        if (pendingApplyTimer) {
+            clearInterval(pendingApplyTimer);
+            pendingApplyTimer = null;
+        }
+    }
+
+    function hasRenderedCurrentCard() {
+        if (CARD.nid === null) return false;
+        var rendered = document.querySelector(".ai-hints-container-rendered");
+        if (!rendered) return false;
+        var renderedId = rendered.getAttribute("data-ai-hints-card-id");
+        var renderedOrd = rendered.getAttribute("data-ai-hints-card-ord");
+        var expectedId = CARD.id !== null && CARD.id !== undefined ? String(CARD.id) : String(CARD.nid);
+        if (renderedId !== expectedId && renderedId !== String(CARD.nid)) return false;
+        if (renderedOrd !== null && renderedOrd !== "" && renderedOrd !== String(CARD.ord)) return false;
+        return true;
+    }
+
     function applyState(payload) {
         if (!payload || !payload.ok) return;
         var card = payload.card || { id: String(CARD.nid), ord: CARD.ord };
@@ -441,12 +478,48 @@
         isGenerating = !!config.is_generating || !!config.is_lingering;
 
         if (typeof window.aiHintsSetup === "function") {
+            pendingState = null;
+            stopPendingApply();
             window.aiHintsSetup(card, lastHints, config, true);
+            restoreLiveOnlyButtons();
+        } else {
+            // template.js may still be loading asynchronously; queue this state
+            // and apply it as soon as window.aiHintsSetup is registered.
+            pendingState = payload;
+            if (!pendingApplyTimer) {
+                var waitTries = 0;
+                pendingApplyTimer = setInterval(function () {
+                    waitTries++;
+                    if (typeof window.aiHintsSetup === "function" && pendingState) {
+                        var queued = pendingState;
+                        pendingState = null;
+                        stopPendingApply();
+                        applyState(queued);
+                    } else if (waitTries >= 60) {
+                        stopPendingApply();
+                    }
+                }, 50);
+            }
         }
         ensureToolbar();
         updateToolbar();
         hideBanner();
     }
+
+    window.__aiHintsOnRendererReady = function () {
+        if (pendingState && typeof window.aiHintsSetup === "function") {
+            var queued = pendingState;
+            pendingState = null;
+            stopPendingApply();
+            applyState(queued);
+        } else if (CARD.nid !== null && !hasRenderedCurrentCard()) {
+            if (lastState && lastState.card && String(lastState.card.nid || lastState.card.id) === String(CARD.nid) && Number(lastState.card.ord || 0) === Number(CARD.ord)) {
+                applyState(lastState);
+            } else {
+                refreshState(true);
+            }
+        }
+    };
 
     function refreshHintsState(data) {
         lastHints = data === undefined ? null : data;
@@ -454,33 +527,46 @@
         updateToolbar();
     }
 
-    async function refreshState() {
+    async function refreshState(force) {
         removeLegacyFloatingActions();
         if (CARD.nid === null) return;
         CARD.isAnswer = await detectAnswer();
-        CARD.ord = detectOrd();
+        // Preserve authoritative ord resolved from /card_identity; DOM classes
+        // under AnkiDroid's new study screen can omit cardN and reset ord to 0.
+        if (!CARD.ordFromApi) {
+            CARD.ord = detectOrd();
+        }
         var signature = CARD.nid + ":" + CARD.ord + ":" + (CARD.isAnswer ? "a" : "q");
-        if (signature === lastSignature) return;
-        lastSignature = signature;
+        if (!force && signature === lastSignature && hasRenderedCurrentCard()) return;
+        if (!force && signature === inFlightSignature) return;
+        inFlightSignature = signature;
 
         var reqSeq = ++stateSeq;
         var reqNid = CARD.nid;
         var reqOrd = CARD.ord;
+        var reqIsAnswer = CARD.isAnswer;
         try {
             var payload = await postJson("/state", {
                 nid: reqNid,
                 ord: reqOrd,
-                isAnswer: CARD.isAnswer,
+                isAnswer: reqIsAnswer,
                 deck: detectDeck()
             });
             if (reqSeq !== stateSeq || CARD.nid !== reqNid || CARD.ord !== reqOrd) return;
+            inFlightSignature = "";
             if (!payload || !payload.ok) {
+                lastSignature = "";
                 await explainFailure(payload);
                 return;
             }
+            lastSignature = signature;
             applyState(payload);
             connectEvents();
         } catch (e) {
+            if (reqSeq === stateSeq) {
+                inFlightSignature = "";
+                lastSignature = "";
+            }
             showBanner("AI-Hints companion app is not running. Start it, then reload the card.");
         }
     }
@@ -700,8 +786,13 @@
 
     function findRendererControl(kind) {
         var buttons = document.querySelectorAll(".ai-hints-container .ai-hints-btn");
+        var expectedAction = kind === "hints" ? "toggle-hints" : "toggle-options";
         var pattern = kind === "hints" ? /hints?/i : /options?/i;
         for (var i = 0; i < buttons.length; i++) {
+            var action = buttons[i].getAttribute ? (buttons[i].getAttribute("data-ai-hints-action") || "") : "";
+            if (action === expectedAction) {
+                return buttons[i];
+            }
             var text = (buttons[i].textContent || "").trim();
             if (pattern.test(text) && !/generate|regenerate|clear|skip|refresh|json/i.test(text)) {
                 return buttons[i];
@@ -1068,125 +1159,235 @@
     function hideLiveOnlyButtons() {
         var buttons = document.querySelectorAll(".ai-hints-container .ai-hints-btn");
         for (var i = 0; i < buttons.length; i++) {
+            var action = buttons[i].getAttribute ? (buttons[i].getAttribute("data-ai-hints-action") || "") : "";
             var text = (buttons[i].textContent || "").trim();
-            if (/^(generate|regenerate|clear|skip|unskip|refresh|cancel)$/i.test(text)) {
+            if (action === "generate" || action === "clear" || action === "skip" || action === "refresh" ||
+                /^(generate|regenerate|clear|skip|unskip|refresh|cancel)$/i.test(text)) {
                 buttons[i].style.display = "none";
+                buttons[i].setAttribute("data-ai-hints-hidden-offline", "1");
             }
         }
     }
 
+    function restoreLiveOnlyButtons() {
+        var buttons = document.querySelectorAll(".ai-hints-container .ai-hints-btn[data-ai-hints-hidden-offline='1']");
+        for (var i = 0; i < buttons.length; i++) {
+            buttons[i].style.display = "";
+            buttons[i].removeAttribute("data-ai-hints-hidden-offline");
+        }
+    }
+
     // ------------------------------------------------------------------- boot
+    var apiReady = false;
+    var lastDomAnswer = false;
+    var lastOrd = 0;
+    var lastFrontText = "";
+    var pollBusy = false;
+
+    function resetCardSession(nextNid, nextOrd, ordFromApi, nextCid) {
+        CARD.nid = parseInt(nextNid, 10);
+        CARD.ord = parseInt(nextOrd, 10) || 0;
+        CARD.ordFromApi = !!ordFromApi;
+        CARD.cid = nextCid || null;
+        CARD.id = String(CARD.nid);
+        lastState = null;
+        lastHints = null;
+        pendingState = null;
+        stopPendingApply();
+        stopGenPoll();
+        isGenerating = false;
+        if (events) {
+            try { events.close(); } catch (e) {}
+            events = null;
+        }
+        lastSignature = "";
+        inFlightSignature = "";
+        removeLegacyFloatingActions();
+    }
+
+    async function checkCardAndDom(forceRefresh) {
+        if (!booted || pollBusy) return;
+        pollBusy = true;
+        try {
+            if (!apiReady && getApi()) {
+                apiReady = true;
+            }
+            var nextNid = null;
+            var nextOrd = null;
+            var nextOrdFromApi = false;
+            var nextCid = null;
+            var identity = null;
+            if (apiReady) {
+                identity = await getCurrentIdentity();
+                if (identity && hasCardId(identity.nid)) {
+                    nextNid = identity.nid;
+                    nextOrd = identity.ord;
+                    nextOrdFromApi = !!identity.fromCardId;
+                    nextCid = lastResolvedCardId;
+                }
+            }
+            if (!hasCardId(nextNid)) {
+                var currentText = extractCardFrontText();
+                if (CARD.nid === null || (currentText && currentText !== lastFrontText)) {
+                    lastFrontText = currentText;
+                    nextNid = await resolveViaBridge();
+                    nextOrd = detectOrd();
+                    nextOrdFromApi = false;
+                    nextCid = null;
+                }
+            } else {
+                var latestText = extractCardFrontText();
+                if (latestText) lastFrontText = latestText;
+            }
+
+            if (hasCardId(nextNid)) {
+                var cardChanged = (
+                    CARD.nid === null ||
+                    Number(nextNid) !== Number(CARD.nid) ||
+                    (nextOrd !== null && Number(nextOrd) !== Number(CARD.ord)) ||
+                    (nextCid && CARD.cid && String(nextCid) !== String(CARD.cid))
+                );
+                if (cardChanged) {
+                    resetCardSession(nextNid, nextOrd !== null ? nextOrd : detectOrd(), nextOrdFromApi, nextCid);
+                    await refreshState(true);
+                    lastDomAnswer = detectAnswerDom();
+                    lastOrd = CARD.ord;
+                    return;
+                }
+            }
+
+            if (CARD.nid === null) return;
+
+            var answer = detectAnswerDom();
+            var ord = CARD.ordFromApi ? CARD.ord : detectOrd();
+            var missingContainer = !hasRenderedCurrentCard();
+            if (forceRefresh || answer !== lastDomAnswer || ord !== lastOrd || missingContainer) {
+                lastDomAnswer = answer;
+                lastOrd = ord;
+                if (!CARD.ordFromApi) CARD.ord = ord;
+                // If #qa was replaced in place for the same card & side and we
+                // already have a valid cached state, re-apply immediately to
+                // avoid flicker, then verify against /state.
+                if (missingContainer && !forceRefresh && answer === CARD.isAnswer && lastState &&
+                    lastState.card && String(lastState.card.nid || lastState.card.id) === String(CARD.nid) &&
+                    Number(lastState.card.ord || 0) === Number(CARD.ord)) {
+                    applyState(lastState);
+                }
+                lastSignature = "";
+                await refreshState(true);
+            }
+        } finally {
+            pollBusy = false;
+        }
+    }
+
+    function scheduleDomCheck(forceRefresh) {
+        if (domCheckTimer) clearTimeout(domCheckTimer);
+        domCheckTimer = setTimeout(function () {
+            domCheckTimer = null;
+            checkCardAndDom(!!forceRefresh);
+        }, 80);
+    }
+
+    function startCardWatcher() {
+        lastDomAnswer = detectAnswerDom();
+        lastOrd = CARD.ord;
+        lastFrontText = extractCardFrontText();
+
+        if (!qaObserver && typeof window.MutationObserver === "function") {
+            try {
+                qaObserver = new window.MutationObserver(function () {
+                    scheduleDomCheck(false);
+                });
+                var qaRoot = document.getElementById("qa") || document.body;
+                if (qaRoot) {
+                    qaObserver.observe(qaRoot, { childList: true, subtree: false });
+                }
+                if (document.body) {
+                    qaObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+                }
+            } catch (e) {
+                qaObserver = null;
+            }
+        }
+
+        if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+        bootPollTimer = setInterval(function () {
+            checkCardAndDom(false);
+        }, 700);
+    }
+
     async function boot() {
         if (booted) return;
         booted = true;
 
-        var apiReady = false;
+        apiReady = false;
         for (var _a = 0; _a < 4 && !apiReady; _a++) {
             if (getApi()) { apiReady = true; break; }
             await new Promise(function (resolve) { setTimeout(resolve, 200); });
         }
 
         var nid = null;
+        var identity = null;
         if (apiReady) {
             for (var _b = 0; _b < 10; _b++) {
-                var identity = await getCurrentIdentity();
-                if (identity && hasCardId(identity.nid)) { nid = identity.nid; CARD.ord = identity.ord; break; }
+                identity = await getCurrentIdentity();
+                if (identity && hasCardId(identity.nid)) {
+                    nid = identity.nid;
+                    break;
+                }
                 await new Promise(function (resolve) { setTimeout(resolve, 250); });
             }
         }
         if (!hasCardId(nid)) {
             nid = await resolveViaBridge();
+            identity = null;
         }
-        if (nid === null || nid === undefined || String(nid) === "-1" || String(nid) === "unknown") {
+        if (!hasCardId(nid)) {
             hideLiveOnlyButtons();
             showBanner(
                 "AI-Hints: could not get this card's ID from AnkiDroid. Check API access and " +
                 "reinstall templates from the AI-Hints app; New study screen can stay enabled."
             );
+            // Still start the card watcher so navigating to the next card or
+            // delayed AnkiDroidJS readiness recovers automatically.
+            startCardWatcher();
             return;
         }
-        CARD.nid = parseInt(nid, 10);
-        // The API/provider identity is authoritative; DOM classes can be
-        // absent or stale under the new study screen.
-        if (!identity) CARD.ord = detectOrd();
+        resetCardSession(
+            nid,
+            identity ? identity.ord : detectOrd(),
+            Boolean(identity && identity.fromCardId),
+            identity && identity.fromCardId ? lastResolvedCardId : null
+        );
         CARD.isAnswer = await detectAnswer();
-        lastSignature = "";
-        await refreshState();
-
-        // Safety net for reviewers that reveal the answer or advance cards without reloading.
-        var lastDomAnswer = detectAnswerDom();
-        var lastOrd = CARD.ord;
-        var lastFrontText = extractCardFrontText();
-        var pollBusy = false;
-        if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
-        bootPollTimer = setInterval(async function () {
-            if (!booted || CARD.nid === null || pollBusy) return;
-            pollBusy = true;
-            try {
-                var nextNid = null;
-                var nextCid = null;
-                var priorCid = null;
-                var identity = null;
-                if (apiReady) {
-                    priorCid = lastResolvedCardId;
-                    identity = await getCurrentIdentity();
-                    nextNid = identity ? identity.nid : null;
-                    nextCid = lastResolvedCardId;
-                    if (identity && identity.fromCardId && nextCid && priorCid === nextCid) nextNid = CARD.nid;
-                } else {
-                    var currentText = extractCardFrontText();
-                    if (currentText && currentText !== lastFrontText) {
-                        lastFrontText = currentText;
-                        nextNid = await resolveViaBridge();
-                    }
-                }
-                if (nextNid && (nextNid !== CARD.nid || (nextCid && priorCid && nextCid !== priorCid))) {
-                    CARD.nid = nextNid;
-                    CARD.ord = identity ? identity.ord : detectOrd();
-                    stopGenPoll();
-                    isGenerating = false;
-                    if (events) {
-                        try { events.close(); } catch (e) {}
-                        events = null;
-                    }
-                    lastSignature = "";
-                    await refreshState();
-                    var oldFab = document.getElementById("ai-hints-fab");
-                    if (oldFab && oldFab.parentNode) oldFab.parentNode.removeChild(oldFab);
-                    var oldPanel = document.getElementById("ai-hints-action-panel");
-                    if (oldPanel && oldPanel.parentNode) oldPanel.parentNode.removeChild(oldPanel);
-                    lastDomAnswer = detectAnswerDom();
-                    lastOrd = CARD.ord;
-                    return;
-                }
-                // AnkiDroid can replace the card body in place without re-running
-                // this script; re-attach the floating panel if that happened.
-                if (toolbar && !document.documentElement.contains(toolbar)) {
-                    toolbar = null;
-                    panel = null;
-                    toolbarButtons = {};
-                    panelOpen = false;
-                    ensureToolbar();
-                    updateToolbar();
-                    lastSignature = "";
-                    refreshState();
-                }
-                var answer = detectAnswerDom();
-                var ord = detectOrd();
-                if (answer !== lastDomAnswer || ord !== lastOrd) {
-                    lastDomAnswer = answer;
-                    lastOrd = ord;
-                    lastSignature = "";
-                    refreshState();
-                }
-            } finally {
-                pollBusy = false;
-            }
-        }, 700);
+        await refreshState(true);
+        startCardWatcher();
     }
+
+    window.__aiHintsBridgeInstance = {
+        onReinject: function () {
+            removeLegacyFloatingActions();
+            if (!booted) {
+                boot();
+                return;
+            }
+            // Re-attach observer if AnkiDroid replaced #qa or body children.
+            if (qaObserver) {
+                try { qaObserver.disconnect(); } catch (e) {}
+                qaObserver = null;
+            }
+            startCardWatcher();
+            lastSignature = "";
+            scheduleDomCheck(true);
+        }
+    };
 
     window.addEventListener("pagehide", function () {
         stopGenPoll();
+        stopPendingApply();
+        if (domCheckTimer) { clearTimeout(domCheckTimer); domCheckTimer = null; }
+        if (qaObserver) { try { qaObserver.disconnect(); } catch (e) {} qaObserver = null; }
         if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
         if (events) {
             try { events.close(); } catch (e) {}

@@ -11,16 +11,19 @@
 
     // 1. Configuration & Styling
     const STYLES = `
-        .ai-hints-container { margin-top: 10px; text-align: left; font-family: inherit; clear: both; font-size: inherit; touch-action: pan-y; }
-        .ai-hints-content-box { margin-top: 8px; padding: 8px; border-radius: 8px; display: none; }
+        .ai-hints-container { margin-top: 10px; text-align: left; font-family: inherit; clear: both; font-size: inherit; touch-action: pan-x pan-y; }
+        .ai-hints-content-box { margin-top: 8px; padding: 8px; border-radius: 8px; display: none; touch-action: pan-x pan-y; }
         .ai-hints-content-active { display: block; border: 1px dashed #aaa; background-color: rgba(128,128,128,0.06); }
         .ai-hints-btn-box { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
-        .ai-hints-btn { padding: 4px 10px; cursor: pointer; border-radius: 6px; border: 1px solid #999; background-color: #f0f0f0; color: #222; font-size: 12px; font-weight: 500; transition: background-color 0.15s ease, box-shadow 0.15s ease; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+        .ai-hints-btn-box.ai-hints-btn-box-compact { flex-wrap: nowrap; gap: 4px; justify-content: center; align-items: center; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+        .ai-hints-btn-box.ai-hints-btn-box-compact::-webkit-scrollbar { display: none; }
+        .ai-hints-btn-box.ai-hints-btn-box-compact .ai-hints-btn { flex: 0 0 auto; white-space: nowrap; padding: 4px 8px; min-width: 30px; text-align: center; }
+        .ai-hints-btn { padding: 4px 10px; cursor: pointer; border-radius: 6px; border: 1px solid #999; background-color: #f0f0f0; color: #222; font-size: 12px; font-weight: 500; transition: background-color 0.15s ease, box-shadow 0.15s ease; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
         .ai-hints-btn:hover { background-color: #e0e0e0; }
         .ai-hints-btn:active { background-color: #d0d0d0; transform: translateY(1px); }
-        .ai-hints-btn:disabled { opacity: 0.5; cursor: default; }
-        .ai-hints-list, .ai-hints-hint-list { margin-top: 6px; padding-left: 0; margin-bottom: 0; list-style-type: none; }
-        .ai-hints-list li, .ai-hints-hint-list li { margin-bottom: 4px; line-height: 1.3; white-space: pre-wrap; font-style: normal !important; touch-action: pan-y; }
+        .ai-hints-btn:disabled, .ai-hints-btn.ai-hints-btn-disabled, .ai-hints-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+        .ai-hints-list, .ai-hints-hint-list { margin-top: 6px; padding-left: 0; margin-bottom: 0; list-style-type: none; touch-action: pan-x pan-y; }
+        .ai-hints-list li, .ai-hints-hint-list li { margin-bottom: 4px; line-height: 1.3; white-space: pre-wrap; font-style: normal !important; touch-action: pan-x pan-y; }
         .ai-hints-list li { 
             cursor: pointer; 
             padding: 6px 12px; 
@@ -213,6 +216,20 @@
 
     // 2. State & Helpers
     const isAddonActive = !!window.aiHintsUiConfig;
+    const isCompanionMode = () => Boolean(window.__AI_HINTS_COMPANION__) || (isAddonActive && typeof window.aiHintsOpenCompanion === 'function');
+    const shouldUseEmojis = () => !isAddonActive || isCompanionMode();
+    const useGestureTransparentControls = () => !isAddonActive || isCompanionMode();
+    const setControlDisabled = (control, disabled) => {
+        const isDisabled = !!disabled;
+        control.disabled = isDisabled;
+        if (isDisabled) {
+            control.setAttribute('aria-disabled', 'true');
+            control.classList.add('ai-hints-btn-disabled');
+        } else {
+            if (typeof control.removeAttribute === 'function') control.removeAttribute('aria-disabled');
+            control.classList.remove('ai-hints-btn-disabled');
+        }
+    };
 
     if (isAddonActive) {
         const updateActiveState = (e, isDown) => {
@@ -1307,13 +1324,15 @@
             }
         });
 
-        // Keep compact icon-only controls on small standalone/mobile screens;
-        // this is independent of the old optional emoji setting.
-        const useEmojis = !isAddonActive;
-        const showExtra = isAddonActive || mobileCfg.showExtraButtons;
+        // Keep compact icon-only controls on standalone mobile and Android
+        // Companion screens while preserving desktop Anki text labels.
+        const isCompanion = isCompanionMode();
+        const useEmojis = shouldUseEmojis();
+        const gestureTransparent = useGestureTransparentControls();
+        const showExtra = isAddonActive || mobileCfg.showExtraButtons || onAnswer;
 
         const labels = {
-            generate: (isAddonActive && !manualData) ? "Generate AI Hints" : (useEmojis ? "✨" : "Regenerate"),
+            generate: useEmojis ? "✨" : ((isAddonActive && !manualData) ? "Generate AI Hints" : "Regenerate"),
             hints: useEmojis ? "💡" : "Show Hints",
             options: useEmojis ? "🎯" : "Show Options",
             refresh: useEmojis ? "🔄" : "Refresh",
@@ -1460,9 +1479,13 @@
             targetBlocks = [null];
         }
 
-        // Ensure we clear the placeholder if we are about to render something (or even if we are not, if it was stale)
-        const placeholder = document.querySelector('ai-hints');
-        if (placeholder) placeholder.innerHTML = '';
+        // Ensure we clear every placeholder (e.g., {{FrontSide}} + back-side anchors on answer side)
+        if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('ai-hints').forEach(p => { p.innerHTML = ''; });
+        } else {
+            const placeholder = document.querySelector('ai-hints');
+            if (placeholder) placeholder.innerHTML = '';
+        }
 
         targetBlocks.forEach(block => {
             if (block && block.dataset.aiHintsRendered) return;
@@ -1501,9 +1524,9 @@
                 container.className = 'ai-hints-container ai-hints-container-rendered';
                 // AnkiDroid treats any contentEditable attribute, including
                 // "false", as an interactive gesture target. Keep this
-                // protection on desktop, but omit it on mobile so swipes can
-                // reach AnkiDroid's document-level gesture handler.
-                if (isAddonActive) container.setAttribute('contenteditable', 'false');
+                // protection on desktop, but omit it on mobile (both standalone
+                // and Companion) so swipes pass through hints and options.
+                if (!gestureTransparent) container.setAttribute('contenteditable', 'false');
                 container.setAttribute('data-ai-hints-card-id', String(cardId));
                 if (ord !== undefined && ord !== null) container.setAttribute('data-ai-hints-card-ord', String(ord));
                 if (hasAuthoritativeData) {
@@ -1514,24 +1537,25 @@
                 }
                 
                 const btnBox = document.createElement('div');
-                btnBox.className = 'ai-hints-btn-box';
+                btnBox.className = useEmojis ? 'ai-hints-btn-box ai-hints-btn-box-compact' : 'ai-hints-btn-box';
                 container.appendChild(btnBox);
 
                 // AnkiDroid ignores gestures that start on BUTTON elements or on
                 // elements with an onclick property. Use gesture-transparent
-                // controls on mobile while retaining native buttons on desktop.
+                // controls on mobile (both standalone and Companion) while
+                // retaining native buttons on desktop.
                 const createControl = () => {
-                    const control = document.createElement(isAddonActive ? 'button' : 'div');
+                    const control = document.createElement(gestureTransparent ? 'div' : 'button');
                     control.className = 'ai-hints-btn';
-                    if (!isAddonActive) {
+                    if (gestureTransparent) {
                         control.setAttribute('role', 'button');
                         control.setAttribute('tabindex', '0');
                     }
                     return control;
                 };
                 const setControlHandler = (control, handler) => {
-                    if (isAddonActive) control.onclick = handler;
-                    else control.addEventListener('click', handler);
+                    if (gestureTransparent) control.addEventListener('click', handler);
+                    else control.onclick = handler;
                 };
 
                 const contentBox = document.createElement('div');
@@ -1579,12 +1603,13 @@
                     if (oSection) oSection.style.display = state.options ? 'block' : 'none';
                 };
 
-                // Desktop: Generate Button
+                // Desktop & Companion: Generate Button
                 if (isAddonActive) {
-                    const genBtn = document.createElement('button');
-                    genBtn.className = 'ai-hints-btn';
+                    const genBtn = createControl();
                     genBtn.dataset.aiHintsAction = 'generate';
                     genBtn.textContent = hasContent ? (useEmojis ? "✨" : "Regenerate") : labels.generate;
+                    genBtn.title = hasContent ? "Regenerate AI hints" : "Generate AI hints";
+                    genBtn.setAttribute('aria-label', genBtn.title);
                     // Resting label, used to restore the button after a failed/offline
                     // attempt. The click handler overwrites textContent with the
                     // optimistic "Generating..." label, so capturing it later is wrong.
@@ -1594,18 +1619,18 @@
                     // is fully off: disable the button and never show its animation.
                     const generationEnabled = uiCfg.generation_enabled !== false;
                     if (!generationEnabled) {
-                        genBtn.disabled = true;
+                        setControlDisabled(genBtn, true);
                         genBtn.title = "AI generation is disabled — enable hints or options in Settings.";
                     }
 
                     if (generationEnabled && uiCfg.is_lingering) {
                         genBtn.textContent = useEmojis ? "⏳" : "⏳ Waiting for higher-priority model… (Stop)";
-                        genBtn.disabled = false;
+                        setControlDisabled(genBtn, false);
                         genBtn.title = "Click to stop generation";
                         genBtn.classList.add('ai-hints-btn-lingering');
                     } else if (generationEnabled && uiCfg.is_generating) {
                         genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
-                        genBtn.disabled = false;
+                        setControlDisabled(genBtn, false);
                         genBtn.title = "Click to stop generation";
                         genBtn.classList.add('ai-hints-btn-generating');
                     } else if (uiCfg.is_pregenerating) {
@@ -1681,15 +1706,16 @@
                         openModelPickerForTouch();
                     });
                     
-                    genBtn.onclick = (e) => {
+                    setControlHandler(genBtn, (e) => {
                         if (e) { e.stopPropagation(); e.preventDefault(); }
+                        if (genBtn.disabled || genBtn.getAttribute('aria-disabled') === 'true') return;
                         if (genBtn.classList.contains('ai-hints-btn-generating') || genBtn.classList.contains('ai-hints-btn-lingering')) {
-                            genBtn.disabled = true;
+                            setControlDisabled(genBtn, true);
                             genBtn.textContent = useEmojis ? "⏹️" : "Stopping...";
                             if (typeof pycmd === 'function') pycmd('ai_hints_cancel');
-                        } else if (e.altKey) {
+                        } else if (e && e.altKey) {
                             openModelPicker((provider, model, variant) => {
-                                genBtn.disabled = false;
+                                setControlDisabled(genBtn, false);
                                 genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                                 genBtn.title = "Click to stop generation";
                                 genBtn.classList.remove('ai-hints-btn-pregenerating');
@@ -1701,7 +1727,7 @@
                                 }
                             });
                         } else {
-                            genBtn.disabled = false;
+                            setControlDisabled(genBtn, false);
                             genBtn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                             genBtn.title = "Click to stop generation";
                             // Switch to foreground style immediately
@@ -1709,22 +1735,22 @@
                             genBtn.classList.add('ai-hints-btn-generating');
                             if (typeof pycmd === 'function') pycmd('ai_hints_generate');
                         }
-                    };
+                    });
                     btnBox.appendChild(genBtn);
 
                     // Skip Button (only if not already generated or skipped)
                     if (!hasContent && !data?._skipped) {
-                        const skipBtn = document.createElement('button');
-                        skipBtn.className = 'ai-hints-btn';
+                        const skipBtn = createControl();
                         skipBtn.dataset.aiHintsAction = 'skip';
                         skipBtn.textContent = labels.skip;
                         skipBtn.title = "Skip AI generation for this card permanently";
-                        skipBtn.onclick = (e) => {
+                        skipBtn.setAttribute('aria-label', skipBtn.title);
+                        setControlHandler(skipBtn, (e) => {
                             if (e) { e.stopPropagation(); e.preventDefault(); }
                             if (confirm("Skip AI generation for this card? This will add an empty marker to prevent auto-generation.")) {
                                 pycmd('ai_hints_skip');
                             }
-                        };
+                        });
                         btnBox.appendChild(skipBtn);
                     }
                 }
@@ -2292,6 +2318,7 @@
         }
 
         const uiCfg = window.aiHintsUiConfig || {};
+        const useEmojis = shouldUseEmojis();
 
         // If generation is fully disabled, keep generate/regenerate buttons
         // disabled and strip any generating/pre-generating animation classes.
@@ -2309,39 +2336,43 @@
         }
         
         genBtns.forEach(btn => {
+            const isGenBtn = (btn.dataset && btn.dataset.aiHintsAction === 'generate') ||
+                btn.textContent.includes("AI Hints") || btn.textContent.includes("Regenerate") ||
+                btn.classList.contains('ai-hints-btn-generating') || btn.classList.contains('ai-hints-btn-pregenerating') ||
+                btn.classList.contains('ai-hints-btn-lingering');
             if (!generationEnabled) {
-                btn.disabled = true;
-                btn.classList.remove('ai-hints-btn-generating');
-                btn.classList.remove('ai-hints-btn-pregenerating');
-                btn.classList.remove('ai-hints-btn-lingering');
-                btn.title = "AI generation is disabled — enable hints or options in Settings.";
+                if (isGenBtn) {
+                    setControlDisabled(btn, true);
+                    btn.classList.remove('ai-hints-btn-generating');
+                    btn.classList.remove('ai-hints-btn-pregenerating');
+                    btn.classList.remove('ai-hints-btn-lingering');
+                    btn.title = "AI generation is disabled — enable hints or options in Settings.";
+                }
                 return;
             }
-            if (btn.textContent.includes("AI Hints") || btn.textContent.includes("Regenerate") || 
-                btn.classList.contains('ai-hints-btn-generating') || btn.classList.contains('ai-hints-btn-pregenerating') ||
-                btn.classList.contains('ai-hints-btn-lingering')) {
+            if (isGenBtn) {
                 
                 if (uiCfg.is_lingering) {
-                    btn.disabled = false;
-                    btn.textContent = "⏳ Waiting for higher-priority model… (Stop)";
+                    setControlDisabled(btn, false);
+                    btn.textContent = useEmojis ? "⏳" : "⏳ Waiting for higher-priority model… (Stop)";
                     btn.title = "A higher-priority model timed out once; waiting for its extended-deadline retry. Click to stop.";
                     btn.classList.remove('ai-hints-btn-generating');
                     btn.classList.remove('ai-hints-btn-pregenerating');
                     btn.classList.add('ai-hints-btn-lingering');
                 } else if (uiCfg.is_generating) {
-                    btn.disabled = false;
+                    setControlDisabled(btn, false);
                     btn.textContent = useEmojis ? "✨" : "✨ Generating... (Stop)";
                     btn.title = "Click to stop generation";
                     btn.classList.remove('ai-hints-btn-pregenerating');
                     btn.classList.remove('ai-hints-btn-lingering');
                     btn.classList.add('ai-hints-btn-generating');
                 } else if (uiCfg.is_pregenerating) {
-                    btn.disabled = false;
+                    setControlDisabled(btn, false);
                     btn.classList.remove('ai-hints-btn-generating');
                     btn.classList.remove('ai-hints-btn-lingering');
                     btn.classList.add('ai-hints-btn-pregenerating');
                 } else {
-                    btn.disabled = false;
+                    setControlDisabled(btn, false);
                     btn.classList.remove('ai-hints-btn-generating');
                     btn.classList.remove('ai-hints-btn-pregenerating');
                     btn.classList.remove('ai-hints-btn-lingering');
@@ -2464,6 +2495,9 @@
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => init());
     else init();
+    if (typeof window.__aiHintsOnRendererReady === 'function') {
+        try { window.__aiHintsOnRendererReady(); } catch (e) {}
+    }
     
     if (window.aiHintsInterval) {
         clearInterval(window.aiHintsInterval);

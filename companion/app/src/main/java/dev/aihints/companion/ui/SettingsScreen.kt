@@ -4,21 +4,40 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,8 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.aihints.companion.core.prettyJson
 import org.json.JSONObject
 
@@ -62,6 +84,9 @@ private val ESSENTIALS = listOf(
     "debug_logging",
 )
 
+private val SETTINGS_SECTIONS = listOf("Essentials", "All keys", "Raw JSON")
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: UiState,
@@ -87,52 +112,60 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = section == 0,
-                    onClick = { section = 0 },
-                    label = { Text("Essentials") },
-                )
-                FilterChip(
-                    selected = section == 1,
-                    onClick = { section = 1 },
-                    label = { Text("All keys") },
-                )
-                FilterChip(
-                    selected = section == 2,
-                    onClick = { section = 2 },
-                    label = { Text("Raw JSON") },
-                )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SETTINGS_SECTIONS.forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = section == index,
+                        onClick = { section = index },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = SETTINGS_SECTIONS.size,
+                        ),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
 
         if (section == 0) {
             item {
-                SectionCard("Provider", "Every add-on provider is available; keys are stored on this device only.") {
+                SectionCard(
+                    title = "Provider",
+                    subtitle = "Every add-on provider is available; keys stay on this device only.",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
                     KeyValue("Provider", provider.ifBlank { "—" })
-                    KeyValue("Model", model.ifBlank { "—" })
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onImport) { Text("Import meta.json") }
-                        OutlinedButton(onClick = { onTestProvider(provider, model) }) {
+                    KeyValue("Model", model.ifBlank { "—" }, mono = true)
+                    ActionRow {
+                        FilledTonalButton(onClick = onImport, shape = CircleShape) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Import meta.json")
+                        }
+                        FilledTonalButton(
+                            onClick = { onTestProvider(provider, model) },
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
                             Text("Test provider")
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             enabled = provider.isNotBlank() && !state.fetchingModels,
                             onClick = { onFetchModels(provider) },
+                            shape = CircleShape,
                         ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
                             Text(if (state.fetchingModels) "Fetching…" else "Fetch models")
                         }
-                        Text(
-                            "Fetch asks the provider for its model list, like the desktop provider tab.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -156,11 +189,34 @@ fun SettingsScreen(
                     }
                     key != null && key !in disabledSet
                 }
-                SectionCard("Advanced fallback matrix", "Imported from the add-on meta.json and used by normal Generate requests.") {
-                    KeyValue("Enabled", if (enabled) "Yes" else "No")
-                    KeyValue("Total priority rows", allRows.size.toString())
-                    KeyValue("Active (enabled) rows", activeRows.toString())
-                    KeyValue("Disabled rows", disabledSet.size.toString())
+                SectionCard(
+                    title = "Advanced fallback matrix",
+                    subtitle = "Imported from desktop meta.json and used by Generate requests.",
+                    icon = Icons.Rounded.SwapHoriz,
+                ) {
+                    StatusPill(if (enabled) "Matrix enabled" else "Matrix disabled", enabled)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MetricTile(
+                            value = activeRows.toString(),
+                            label = "Active",
+                            modifier = Modifier.weight(1f),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        MetricTile(
+                            value = allRows.size.toString(),
+                            label = "Total rows",
+                            modifier = Modifier.weight(1f),
+                        )
+                        MetricTile(
+                            value = disabledSet.size.toString(),
+                            label = "Disabled",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
             items(ESSENTIALS.filter { it in state.config }) { key ->
@@ -188,19 +244,25 @@ fun SettingsScreen(
                             expandedGroups = if (expanded) expandedGroups - group else expandedGroups + group
                         },
                     )
-                    if (expanded) {
-                        HorizontalDivider()
-                    }
                 }
                 if (group in expandedGroups) {
                     items(keys, key = { "key-${it.key}" }) { schema ->
-                        Column(Modifier.fillMaxWidth()) {
-                            ConfigField(
-                                schema = schema,
-                                value = state.config[schema.key],
-                                onChange = { value -> onValueChange(schema.key, value) },
-                            )
-                            HorizontalDivider(Modifier.padding(top = 8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                            ) {
+                                ConfigField(
+                                    schema = schema,
+                                    value = state.config[schema.key],
+                                    onChange = { value -> onValueChange(schema.key, value) },
+                                )
+                            }
                         }
                     }
                 }
@@ -210,8 +272,9 @@ fun SettingsScreen(
         if (section == 2) {
             item {
                 SectionCard(
-                    "Raw configuration",
-                    "The full add-on config, exactly as the AI core reads it.",
+                    title = "Raw configuration",
+                    subtitle = "The full add-on config, exactly as the AI core reads it.",
+                    icon = Icons.Rounded.Code,
                 ) {
                     OutlinedTextField(
                         value = rawText,
@@ -229,15 +292,25 @@ fun SettingsScreen(
                         supportingText = if (rawError != null) {
                             { Text(rawError!!, style = MaterialTheme.typography.bodySmall) }
                         } else null,
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        ),
+                        shape = ExpressiveFieldShape,
                         minLines = 12,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionRow {
                         Button(
                             enabled = rawError == null,
                             onClick = { onApplyRawJson(rawText) },
+                            shape = CircleShape,
                         ) { Text("Apply raw JSON") }
-                        OutlinedButton(onClick = { rawText = prettyJson(state.config); rawError = null }) {
+                        OutlinedButton(
+                            onClick = { rawText = prettyJson(state.config); rawError = null },
+                            shape = CircleShape,
+                        ) {
                             Text("Revert")
                         }
                     }
@@ -246,26 +319,48 @@ fun SettingsScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSave) { Text("Save settings") }
-                OutlinedButton(onClick = onReset) { Text("Reset defaults") }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ActionRow {
+                        Button(onClick = onSave, shape = CircleShape) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Save settings")
+                        }
+                        OutlinedButton(onClick = onReset, shape = CircleShape) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Reset defaults")
+                        }
+                    }
+                    Text(
+                        "Settings are stored in the app's private directory and are never bundled into the APK.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Normal,
+                    )
+                }
             }
-        }
-
-        item {
-            Text(
-                "Settings are stored in the app's private directory and are never bundled into the APK.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Normal,
-            )
         }
     }
 
     if (state.fetchedProvider.isNotBlank()) {
         AlertDialog(
             onDismissRequest = onCloseModels,
-            title = { Text("Models · ${state.fetchedProvider}") },
+            shape = RoundedCornerShape(28.dp),
+            title = {
+                Text(
+                    "Models · ${state.fetchedProvider}",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 Column(
                     Modifier
@@ -280,23 +375,33 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    state.fetchedModels.forEach { name ->
+                    state.fetchedModels.forEachIndexed { idx, name ->
                         TextButton(
                             onClick = { onSelectModel(state.fetchedProvider, name) },
                             modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text(name, modifier = Modifier.fillMaxWidth())
+                            Text(
+                                name,
+                                modifier = Modifier.fillMaxWidth(),
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (idx < state.fetchedModels.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = onCloseModels) { Text("Close") }
+                FilledTonalButton(onClick = onCloseModels, shape = CircleShape) { Text("Close") }
             },
             dismissButton = {
                 TextButton(
                     enabled = !state.fetchingModels,
                     onClick = { onFetchModels(state.fetchedProvider) },
+                    shape = CircleShape,
                 ) { Text("Refresh") }
             },
         )
