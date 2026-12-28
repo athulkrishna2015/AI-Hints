@@ -94,13 +94,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(
     vm: AppViewModel,
@@ -111,6 +111,77 @@ fun AppRoot(
     onPickConfig: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    AppRootContent(
+        state = state,
+        initialTab = initialTab,
+        tabRequest = tabRequest,
+        onConsumeMessage = { vm.consumeMessage() },
+        onRefresh = { vm.refresh() },
+        onStartBridge = { vm.startBridge() },
+        onStopBridge = { vm.stopBridge() },
+        onRestartBridge = { vm.restartBridge() },
+        onRequestAnkiPermission = onRequestAnkiPermission,
+        onOpenAnkiDroid = onOpenAnkiDroid,
+        onInstallTemplates = { vm.installTemplates(null) },
+        onRemoveTemplates = { vm.removeTemplates(null) },
+        onInstallModel = { vm.installTemplates(it) },
+        onRemoveModel = { vm.removeTemplates(it) },
+        onStopAll = { vm.stopAll() },
+        onPickConfig = onPickConfig,
+        onBulkAction = { query, action, limit -> vm.bulkAction(query, action, limit) },
+        onStartBatch = { query, limit, provider, model, skip -> vm.startBatch(query, limit, provider, model, skip) },
+        onPauseBatch = { vm.pauseBatch() },
+        onResumeBatch = { vm.resumeBatch() },
+        onCancelBatch = { vm.cancelBatch() },
+        onValueChange = { key, value -> vm.setValue(key, value) },
+        onApplyRawJson = { raw -> vm.replaceConfig(raw) },
+        onSaveConfig = { vm.saveConfig() },
+        onResetConfig = { vm.resetConfig() },
+        onTestProvider = { provider, model -> vm.testProvider(provider, model) },
+        onFetchModels = { provider -> vm.fetchModels(provider) },
+        onSelectModel = { provider, model -> vm.selectModel(provider, model) },
+        onCloseModels = { vm.closeFetchedModels() },
+        onRefreshLogs = { vm.refreshLogs() },
+        onClearLogs = { vm.clearLogs() },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppRootContent(
+    state: UiState,
+    initialTab: Int = 0,
+    tabRequest: Int = 0,
+    autoPollLogs: Boolean = true,
+    onConsumeMessage: () -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onStartBridge: () -> Unit = {},
+    onStopBridge: () -> Unit = {},
+    onRestartBridge: () -> Unit = {},
+    onRequestAnkiPermission: () -> Unit = {},
+    onOpenAnkiDroid: () -> Unit = {},
+    onInstallTemplates: () -> Unit = {},
+    onRemoveTemplates: () -> Unit = {},
+    onInstallModel: (Long) -> Unit = {},
+    onRemoveModel: (Long) -> Unit = {},
+    onStopAll: () -> Unit = {},
+    onPickConfig: () -> Unit = {},
+    onBulkAction: (String, String, Int) -> Unit = { _, _, _ -> },
+    onStartBatch: (String, Int, String, String, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onPauseBatch: () -> Unit = {},
+    onResumeBatch: () -> Unit = {},
+    onCancelBatch: () -> Unit = {},
+    onValueChange: (String, Any?) -> Unit = { _, _ -> },
+    onApplyRawJson: (String) -> Unit = {},
+    onSaveConfig: () -> Unit = {},
+    onResetConfig: () -> Unit = {},
+    onTestProvider: (String, String) -> Unit = { _, _ -> },
+    onFetchModels: (String) -> Unit = {},
+    onSelectModel: (String, String) -> Unit = { _, _ -> },
+    onCloseModels: () -> Unit = {},
+    onRefreshLogs: () -> Unit = {},
+    onClearLogs: () -> Unit = {},
+) {
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
     var showSupport by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -125,15 +196,15 @@ fun AppRoot(
         val text = state.error ?: state.message ?: return@LaunchedEffect
         snackbar.currentSnackbarData?.dismiss()
         snackbar.showSnackbar(text)
-        vm.consumeMessage()
+        onConsumeMessage()
     }
 
-    LaunchedEffect(tab) {
-        if (tab == 4) {
-            vm.refreshLogs()
+    LaunchedEffect(tab, autoPollLogs) {
+        if (tab == 4 && autoPollLogs) {
+            onRefreshLogs()
             while (true) {
                 kotlinx.coroutines.delay(2000)
-                vm.refreshLogs()
+                onRefreshLogs()
             }
         }
     }
@@ -186,7 +257,7 @@ fun AppRoot(
                             strokeWidth = 2.5.dp,
                         )
                     } else {
-                        FilledTonalIconButton(onClick = { vm.refresh() }) {
+                        FilledTonalIconButton(onClick = onRefresh) {
                             Icon(
                                 Icons.Rounded.Refresh,
                                 contentDescription = "Refresh",
@@ -213,6 +284,7 @@ fun AppRoot(
                 tonalElevation = 0.dp,
             ) {
                 NavigationBarItem(
+                    modifier = Modifier.testTag("nav_tab_status"),
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     icon = {
@@ -224,6 +296,7 @@ fun AppRoot(
                     label = { Text("Status") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("nav_tab_cards"),
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     icon = {
@@ -235,6 +308,7 @@ fun AppRoot(
                     label = { Text("Cards") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("nav_tab_batch"),
                     selected = tab == 2,
                     onClick = { tab = 2 },
                     icon = {
@@ -254,6 +328,7 @@ fun AppRoot(
                     label = { Text("Batch") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("nav_tab_settings"),
                     selected = tab == 3,
                     onClick = { tab = 3 },
                     icon = {
@@ -265,6 +340,7 @@ fun AppRoot(
                     label = { Text("Settings") },
                 )
                 NavigationBarItem(
+                    modifier = Modifier.testTag("nav_tab_logs"),
                     selected = tab == 4,
                     onClick = { tab = 4 },
                     icon = {
@@ -289,52 +365,52 @@ fun AppRoot(
                 0 -> StatusScreen(
                     state = state,
                     modifier = Modifier.padding(padding),
-                    onRefresh = { vm.refresh() },
-                    onStartBridge = { vm.startBridge() },
-                    onStopBridge = { vm.stopBridge() },
-                    onRestartBridge = { vm.restartBridge() },
+                    onRefresh = onRefresh,
+                    onStartBridge = onStartBridge,
+                    onStopBridge = onStopBridge,
+                    onRestartBridge = onRestartBridge,
                     onRequestAnkiPermission = onRequestAnkiPermission,
                     onOpenAnkiDroid = onOpenAnkiDroid,
-                    onInstallTemplates = { vm.installTemplates(null) },
-                    onRemoveTemplates = { vm.removeTemplates(null) },
-                    onInstallModel = { vm.installTemplates(it) },
-                    onRemoveModel = { vm.removeTemplates(it) },
-                    onStopAll = { vm.stopAll() },
+                    onInstallTemplates = onInstallTemplates,
+                    onRemoveTemplates = onRemoveTemplates,
+                    onInstallModel = onInstallModel,
+                    onRemoveModel = onRemoveModel,
+                    onStopAll = onStopAll,
                     onPickConfig = onPickConfig,
                     onSettings = { tab = 3 },
                 )
                 1 -> CardsScreen(
                     state = state,
                     modifier = Modifier.padding(padding),
-                    onBulkAction = { query, action, limit -> vm.bulkAction(query, action, limit) },
-                    onBatch = { query, limit -> vm.startBatch(query, limit, "", "", true) },
+                    onBulkAction = onBulkAction,
+                    onBatch = { query, limit -> onStartBatch(query, limit, "", "", true) },
                 )
                 2 -> BatchScreen(
                     state = state,
                     modifier = Modifier.padding(padding),
-                    onStart = { query, limit, provider, model, skip -> vm.startBatch(query, limit, provider, model, skip) },
-                    onPause = { vm.pauseBatch() },
-                    onResume = { vm.resumeBatch() },
-                    onCancel = { vm.cancelBatch() },
+                    onStart = onStartBatch,
+                    onPause = onPauseBatch,
+                    onResume = onResumeBatch,
+                    onCancel = onCancelBatch,
                 )
                 3 -> SettingsScreen(
                     state = state,
                     modifier = Modifier.padding(padding),
-                    onValueChange = { key, value -> vm.setValue(key, value) },
-                    onApplyRawJson = { raw -> vm.replaceConfig(raw) },
-                    onSave = { vm.saveConfig() },
-                    onReset = { vm.resetConfig() },
+                    onValueChange = onValueChange,
+                    onApplyRawJson = onApplyRawJson,
+                    onSave = onSaveConfig,
+                    onReset = onResetConfig,
                     onImport = onPickConfig,
-                    onTestProvider = { provider, model -> vm.testProvider(provider, model) },
-                    onFetchModels = { provider -> vm.fetchModels(provider) },
-                    onSelectModel = { provider, model -> vm.selectModel(provider, model) },
-                    onCloseModels = { vm.closeFetchedModels() },
+                    onTestProvider = onTestProvider,
+                    onFetchModels = onFetchModels,
+                    onSelectModel = onSelectModel,
+                    onCloseModels = onCloseModels,
                 )
                 else -> LogsScreen(
                     state = state,
                     modifier = Modifier.padding(padding),
-                    onRefresh = { vm.refreshLogs() },
-                    onClear = { vm.clearLogs() },
+                    onRefresh = onRefreshLogs,
+                    onClear = onClearLogs,
                 )
             }
         }

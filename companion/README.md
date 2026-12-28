@@ -27,13 +27,29 @@ external ContentProvider API.
 
 ## Screenshots
 
-Captured from the CI-built Companion on an Android 14 emulator. The Support
-dialog images together show the complete optional support popup, including its
-UPI, Bitcoin, and Ethereum QR codes.
+Captured programmatically in GitHub Actions CI with Roborazzi (Android 14,
+Material 3 Expressive UI). The Support dialog images together show the complete
+optional support popup, including its UPI, Bitcoin, and Ethereum QR codes.
 
 ### Status
 
 ![AI-Hints Companion status screen](screenshots/companion-status.png)
+
+### Cards
+
+![AI-Hints Companion cards browser screen](screenshots/companion-cards.png)
+
+### Batch
+
+![AI-Hints Companion batch generation screen](screenshots/companion-batch.png)
+
+### Settings
+
+![AI-Hints Companion settings screen](screenshots/companion-settings.png)
+
+### Logs
+
+![AI-Hints Companion logs screen](screenshots/companion-logs.png)
 
 ### Support and QR codes
 
