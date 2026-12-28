@@ -69,8 +69,8 @@ android {
         applicationId = "dev.aihints.companion"
         minSdk = 24
         targetSdk = 34
-        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 6
-        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.0.4"
+        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 7
+        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

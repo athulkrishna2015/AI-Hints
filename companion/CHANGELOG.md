@@ -1,5 +1,18 @@
 # AI-Hints Companion changelog
 
+## v1.1.0 (2026-12-28) — versionCode 7
+
+### Added
+- **Material 3 Expressive redesign:** dynamic Material You color with a cobalt/teal/amber fallback palette, expressive hero cards, metric tiles and chips, spring-animated controls, redesigned Status, Cards, Batch, Settings and Logs screens, and edge-to-edge layout.
+
+### Fixed
+- **AnkiDroid reviewer controls:** Companion controls now use compact emoji buttons on a single-line bar, with extra controls available on the answer side.
+- **Swipe gestures:** hints, options and controls no longer block AnkiDroid swipe gestures.
+- **Next-card loading:** fixed intermittent failures to load the next card's content, including cloze ordinal handling on the new study screen.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.0.apk` from the [AI-Hints Companion v1.1.0 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.0). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.0.4 (2026-12-28) — versionCode 6
 
 ### Fixed
