@@ -1,5 +1,14 @@
 # AI-Hints Companion changelog
 
+## v1.0.4 (2026-12-28) — versionCode 6
+
+### Fixed
+- **Non-English cards resolve on the new study screen:** bridge request bodies are now decoded as UTF-8, so card text in any language (e.g. Malayalam) matches correctly instead of failing with “could not get this card's ID”. Cloze cards resolve even when the displayed ordinal is unavailable, and live controls (Regenerate, Clear, Refresh) appear.
+- **Signing:** every CI build, not just versioned ones, is signed with the persistent project key, so updates always install in place.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.0.4.apk` from the [AI-Hints Companion v1.0.4 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.0.4). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.0.3 (2026-12-27) — versionCode 5
 
 ### Fixed
