@@ -170,26 +170,24 @@ class Engine:
 
         query = " ".join(parts)
         try:
-            raw = self.port.findCards(query, 50)
-            cards = json.loads(raw or "[]")
-            if not cards and tokens:
-                # Some providers (AnkiDroid content provider) return nothing
-                # for quoted multi-token phrases. Retry unquoted, then with
-                # single tokens; strict text matching below still prevents
-                # guessing among candidates.
-                raw = self.port.findCards(" ".join(tokens), 50)
-                cards = json.loads(raw or "[]")
-            if not cards:
-                merged = []
-                seen_keys = set()
-                for tok in tokens:
-                    raw = self.port.findCards(tok, 50)
-                    for entry in json.loads(raw or "[]"):
-                        if isinstance(entry, dict):
-                            key = (entry.get("nid"), entry.get("ord"))
-                            if key not in seen_keys:
-                                seen_keys.add(key)
-                                merged.append(entry)
+            cards = json.loads(self.port.findCards(query, 50) or "[]")
+            if tokens:
+                # The deck/note query can hit the 50-candidate cap before
+                # reaching this note (large decks), and some providers
+                # return nothing for quoted multi-token phrases. Always
+                # merge a token-only query's candidates too; the strict
+                # text matching below still prevents guessing.
+                merged = list(cards) if isinstance(cards, list) else []
+                seen_keys = {
+                    (e.get("nid"), e.get("ord"))
+                    for e in merged if isinstance(e, dict)
+                }
+                for extra in json.loads(self.port.findCards(" ".join(tokens), 50) or "[]"):
+                    if isinstance(extra, dict):
+                        key = (extra.get("nid"), extra.get("ord"))
+                        if key not in seen_keys:
+                            seen_keys.add(key)
+                            merged.append(extra)
                 cards = merged
         except Exception as exc:
             return {"ok": False, "error": str(exc) or exc.__class__.__name__}
@@ -198,7 +196,6 @@ class Engine:
 
         parser = self._parser()
         dom_no_cloze = self._strip_cloze_placeholders(dom_norm)
-        _dbg = []  # TEMP diagnostic
         exact_matches: List[Tuple[int, int]] = []
         contains_matches: List[Tuple[int, int]] = []
         seen_nids = set()
@@ -229,8 +226,6 @@ class Engine:
                 if not front_norm:
                     continue
                 front_no_cloze = self._strip_cloze_placeholders(front_norm)
-                if "അമരാവതി" in front_no_cloze and len(_dbg) < 6:
-                    _dbg.append([nid, try_ord, front_no_cloze[:300]])
                 if front_norm == dom_norm or (front_no_cloze and front_no_cloze == dom_no_cloze):
                     exact_matches.append((nid, try_ord))
                     break
@@ -248,7 +243,7 @@ class Engine:
             return {"ok": True, "nid": nid, "ord": int(matched_ord)}
         if len(exact_matches) > 1 or len(contains_matches) > 1:
             return {"ok": False, "error": "ambiguous"}
-        return {"ok": False, "error": "not-found", "dbg": {"dom": dom_norm[:600], "fronts": _dbg}}
+        return {"ok": False, "error": "not-found"}
 
     def resolve_card_id(self, cid: int) -> Dict[str, Any]:
         """Resolve a native Anki card id without guessing from card text."""
