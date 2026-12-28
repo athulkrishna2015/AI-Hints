@@ -198,6 +198,7 @@ class Engine:
 
         parser = self._parser()
         dom_no_cloze = self._strip_cloze_placeholders(dom_norm)
+        _dbg_fronts = []  # TEMP diagnostic, removed once matching is verified
         exact_matches: List[int] = []
         contains_matches: List[int] = []
         seen_nids = set()
@@ -222,6 +223,8 @@ class Engine:
             if not front_norm:
                 continue
             front_no_cloze = self._strip_cloze_placeholders(front_norm)
+            if len(_dbg_fronts) < 5:
+                _dbg_fronts.append(front_no_cloze[:250])
             if front_norm == dom_norm or (front_no_cloze and front_no_cloze == dom_no_cloze):
                 exact_matches.append(nid)
             elif len(front_norm) >= 4 and (
@@ -235,7 +238,7 @@ class Engine:
             return {"ok": True, "nid": contains_matches[0], "ord": int(ord_)}
         if len(exact_matches) > 1 or len(contains_matches) > 1:
             return {"ok": False, "error": "ambiguous"}
-        return {"ok": False, "error": "not-found"}
+        return {"ok": False, "error": "not-found", "dbg": {"dom": dom_no_cloze[:250], "fronts": _dbg_fronts, "n": len(seen_nids)}}
 
     def resolve_card_id(self, cid: int) -> Dict[str, Any]:
         """Resolve a native Anki card id without guessing from card text."""
