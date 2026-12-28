@@ -59,9 +59,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add companion/screenshots/companion-status.png \
-            companion/screenshots/companion-support-top.png \
-            companion/screenshots/companion-support-bottom.png
+          git add companion/screenshots/*.png
           if ! git diff --cached --quiet; then
             git commit -m "docs: refresh CI Companion screenshots"
             gh auth setup-git
@@ -107,8 +105,6 @@ jobs:
         with:
           name: companion-screenshots
           path: |
-            companion/screenshots/companion-status.png
-            companion/screenshots/companion-support-top.png
-            companion/screenshots/companion-support-bottom.png
+            companion/screenshots/*.png
           if-no-files-found: error
           retention-days: 30
