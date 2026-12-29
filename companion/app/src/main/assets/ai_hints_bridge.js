@@ -1118,7 +1118,7 @@
     }, { passive: true });
 
     ["touchend", "touchcancel", "touchmove", "scroll"].forEach(function (name) {
-        document.addEventListener(name, clearPress, { passive: true });
+        document.addEventListener(name, clearPress, { passive: true, capture: true });
     });
 
     document.addEventListener("click", function (event) {

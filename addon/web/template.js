@@ -14,7 +14,7 @@
         .ai-hints-container { margin-top: 10px; text-align: left; font-family: inherit; clear: both; font-size: inherit; touch-action: pan-x pan-y; }
         .ai-hints-content-box { margin-top: 8px; padding: 8px; border-radius: 8px; display: none; touch-action: pan-x pan-y; }
         .ai-hints-content-active { display: block; border: 1px dashed #aaa; background-color: rgba(128,128,128,0.06); }
-        .ai-hints-btn-box { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+        .ai-hints-btn-box { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; touch-action: pan-x pan-y; }
         .ai-hints-btn-box.ai-hints-btn-box-compact { flex-wrap: nowrap; gap: 4px; justify-content: center; align-items: center; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
         .ai-hints-btn-box.ai-hints-btn-box-compact::-webkit-scrollbar { display: none; }
         .ai-hints-btn-box.ai-hints-btn-box-compact .ai-hints-btn { flex: 0 0 auto; white-space: nowrap; padding: 4px 8px; min-width: 30px; text-align: center; }
@@ -219,6 +219,85 @@
     const isCompanionMode = () => Boolean(window.__AI_HINTS_COMPANION__) || (isAddonActive && typeof window.aiHintsOpenCompanion === 'function');
     const shouldUseEmojis = () => !isAddonActive || isCompanionMode();
     const useGestureTransparentControls = () => !isAddonActive || isCompanionMode();
+    const isAnkiMobile = () => typeof window.anki !== 'undefined' &&
+        typeof window.webkit !== 'undefined' &&
+        !!(window.webkit.messageHandlers && window.webkit.messageHandlers.cb);
+    const SWIPE_MOVE_THRESHOLD_PX = 10;
+    const POST_SWIPE_CLICK_SUPPRESS_MS = 400;
+    // Shield stationary taps on buttons/hints/options from bubbling to
+    // AnkiDroid's reviewer tap gestures while leaving touchstart/touchmove
+    // (and swiped touchend) untouched so swipe gestures pass through cleanly.
+    const attachTapShieldAllowSwipe = (el, opts) => {
+        if (!el || typeof el.addEventListener !== 'function') return;
+        const shouldAllowTapBubble = opts && typeof opts.shouldAllowTapBubble === 'function'
+            ? opts.shouldAllowTapBubble
+            : null;
+        let startX = 0;
+        let startY = 0;
+        let tracking = false;
+        let didSwipe = false;
+        let suppressClickUntil = 0;
+
+        el.addEventListener('touchstart', (event) => {
+            const touches = event && event.touches;
+            if (!touches || touches.length !== 1) {
+                tracking = false;
+                didSwipe = true;
+                return;
+            }
+            startX = touches[0].clientX;
+            startY = touches[0].clientY;
+            tracking = true;
+            didSwipe = false;
+        }, { passive: true });
+
+        el.addEventListener('touchmove', (event) => {
+            if (!tracking || didSwipe) return;
+            const touches = event && event.touches;
+            if (!touches || touches.length !== 1) {
+                didSwipe = true;
+                return;
+            }
+            const dx = touches[0].clientX - startX;
+            const dy = touches[0].clientY - startY;
+            if (Math.hypot(dx, dy) > SWIPE_MOVE_THRESHOLD_PX) {
+                didSwipe = true;
+            }
+        }, { passive: true });
+
+        el.addEventListener('touchend', (event) => {
+            const wasSwipe = didSwipe;
+            const wasTracking = tracking;
+            tracking = false;
+            didSwipe = false;
+            if (wasSwipe) {
+                suppressClickUntil = Date.now() + POST_SWIPE_CLICK_SUPPRESS_MS;
+                return;
+            }
+            if (wasTracking && !(shouldAllowTapBubble && shouldAllowTapBubble(event))) {
+                event.stopPropagation();
+            }
+        }, { passive: true });
+
+        el.addEventListener('touchcancel', () => {
+            tracking = false;
+            didSwipe = false;
+        }, { passive: true });
+
+        el.addEventListener('click', (event) => {
+            if (Date.now() < suppressClickUntil) {
+                suppressClickUntil = 0;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }, true);
+
+        el.addEventListener('click', (event) => {
+            if (!(shouldAllowTapBubble && shouldAllowTapBubble(event))) {
+                event.stopPropagation();
+            }
+        });
+    };
     const setControlDisabled = (control, disabled) => {
         const isDisabled = !!disabled;
         control.disabled = isDisabled;
@@ -841,8 +920,13 @@
             }
                 
             if (useGestureTransparentControls()) {
-                // Tap selects the hint/option; swipe still passes to AnkiDroid.
+                // Tap stays local to the hint/option; swipe still passes to AnkiDroid.
                 li.classList.add('tappable');
+                const isOptionItem = title.toLowerCase().includes('option');
+                attachTapShieldAllowSwipe(
+                    li,
+                    isOptionItem ? { shouldAllowTapBubble: () => isAnkiMobile() && !isAnswerSide() } : null
+                );
             }
 
             if (title.toLowerCase().includes('option')) {
@@ -896,10 +980,7 @@
                     // we skip the JS reveal and let the native tap-to-reveal flip the
                     // card (the saved selection still renders on the answer side).
                     // Desktop and AnkiDroid use the platform JS APIs below as before.
-                    const isAnkiMobile = typeof window.anki !== 'undefined' &&
-                        typeof window.webkit !== 'undefined' &&
-                        !!(window.webkit.messageHandlers && window.webkit.messageHandlers.cb);
-                    if (!isAnkiMobile) {
+                    if (!isAnkiMobile()) {
                         if (typeof pycmd === 'function') {
                             pycmd('ans');
                         } else if (typeof window.anki !== 'undefined' && typeof window.anki.showAnswer === 'function') {
@@ -1559,6 +1640,7 @@
                     if (gestureTransparent) {
                         control.setAttribute('role', 'button');
                         control.setAttribute('tabindex', '0');
+                        attachTapShieldAllowSwipe(control);
                     }
                     return control;
                 };

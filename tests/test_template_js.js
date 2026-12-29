@@ -71,15 +71,44 @@ function createMockDOM(env) {
                 if (name === 'class') el.className = String(value);
             },
             getAttribute: (name) => attrs[name] || null,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-            click: () => {
-                if (typeof el.onclick === 'function') {
-                    el.onclick({
-                        stopPropagation: () => {},
-                        preventDefault: () => {}
-                    });
+            _listeners: {},
+            addEventListener: (type, fn, opts) => {
+                const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+                if (!el._listeners[type]) el._listeners[type] = [];
+                el._listeners[type].push({ fn, capture });
+            },
+            removeEventListener: (type, fn, opts) => {
+                const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+                if (!el._listeners[type]) return;
+                el._listeners[type] = el._listeners[type].filter(l => !(l.fn === fn && l.capture === capture));
+            },
+            dispatchEvent: (event) => {
+                const ev = Object.assign({
+                    target: el,
+                    currentTarget: el,
+                    defaultPrevented: false,
+                    _propagationStopped: false,
+                    _immediateStopped: false,
+                    stopPropagation() { this._propagationStopped = true; },
+                    stopImmediatePropagation() { this._propagationStopped = true; this._immediateStopped = true; },
+                    preventDefault() { this.defaultPrevented = true; }
+                }, event);
+                const list = el._listeners[ev.type] || [];
+                for (const l of list.filter(x => x.capture)) {
+                    if (ev._immediateStopped) break;
+                    l.fn(ev);
                 }
+                for (const l of list.filter(x => !x.capture)) {
+                    if (ev._immediateStopped) break;
+                    l.fn(ev);
+                }
+                if (ev.type === 'click' && !ev._immediateStopped && typeof el.onclick === 'function') {
+                    el.onclick(ev);
+                }
+                return ev;
+            },
+            click: () => {
+                el.dispatchEvent({ type: 'click' });
             },
             appendChild: (child) => {
                 child.parentNode = el;
@@ -1179,6 +1208,101 @@ console.log("\n--- TEST 40: SKIPPED CARDS DO NOT SHOW CARD-ID WARNING ---");
 if (!bridgeSource.includes("function isSkippedCard()") ||
         !bridgeSource.includes("if (isSkippedCard())")) {
     throw new Error("bridge must suppress the could-not-get-card-ID banner on skipped cards");
+}
+
+console.log("\n--- TEST 41: TAP SHIELD BLOCKS STATIONARY TAPS WHILE SWIPES PASS THROUGH ---");
+{
+    let ansCalled = 0;
+    const gestureEnv = createMockDOM({ isAddonActive: true, hasData: true, isAnswerSide: false });
+    global.window.__AI_HINTS_COMPANION__ = true;
+    global.pycmd = (cmd) => { if (cmd === 'ans') ansCalled++; };
+    eval(scriptContent);
+    const gContainer = gestureEnv.getRendered().find(el => el.className && el.className.includes('ai-hints-container'));
+    const gHintBtn = gContainer.querySelector('.ai-hints-btn-box').querySelectorAll('.ai-hints-btn').find(b => b.textContent === '💡');
+    const gHintLi = gContainer.querySelector('.ai-hints-hint-list').querySelectorAll('li')[0];
+    const gOptLi = gContainer.querySelector('.ai-hints-list').querySelectorAll('li')[0];
+    if (!gHintBtn || !gHintLi || !gOptLi) {
+        throw new Error("TEST 41 setup failed: expected button, hint li, and option li");
+    }
+
+    const runTouchTap = (el) => {
+        const ts = el.dispatchEvent({ type: 'touchstart', touches: [{ clientX: 50, clientY: 50 }] });
+        const te = el.dispatchEvent({ type: 'touchend', touches: [], changedTouches: [{ clientX: 51, clientY: 51 }] });
+        const ck = el.dispatchEvent({ type: 'click' });
+        return { ts, te, ck };
+    };
+    const runTouchSwipe = (el) => {
+        const ts = el.dispatchEvent({ type: 'touchstart', touches: [{ clientX: 50, clientY: 50 }] });
+        const tm = el.dispatchEvent({ type: 'touchmove', touches: [{ clientX: 110, clientY: 52 }] });
+        const te = el.dispatchEvent({ type: 'touchend', touches: [], changedTouches: [{ clientX: 110, clientY: 52 }] });
+        const strayClick = el.dispatchEvent({ type: 'click' });
+        return { ts, tm, te, strayClick };
+    };
+
+    // 1. Button stationary tap: touchend & click stop propagation, action toggles hints
+    const hintSection = gContainer.querySelector('.ai-hints-section');
+    const beforeDisplay = hintSection.style.display;
+    const btnTap = runTouchTap(gHintBtn);
+    if (btnTap.ts._propagationStopped || btnTap.ts.defaultPrevented) {
+        throw new Error("Button touchstart must not stopPropagation or preventDefault (needed for swipes)");
+    }
+    if (!btnTap.te._propagationStopped || btnTap.te.defaultPrevented) {
+        throw new Error("Button stationary touchend must stopPropagation without preventDefault");
+    }
+    if (!btnTap.ck._propagationStopped) {
+        throw new Error("Button click must stopPropagation so AnkiDroid tap gestures do not fire");
+    }
+    if (hintSection.style.display === beforeDisplay) {
+        throw new Error("Button stationary tap must still toggle hints section");
+    }
+
+    // 2. Button swipe: touchstart/touchmove/touchend pass through, stray post-swipe click suppressed
+    const afterTapDisplay = hintSection.style.display;
+    const btnSwipe = runTouchSwipe(gHintBtn);
+    if (btnSwipe.ts._propagationStopped || btnSwipe.tm._propagationStopped || btnSwipe.te._propagationStopped) {
+        throw new Error("Button swipe must not stopPropagation on touchstart/touchmove/touchend");
+    }
+    if (btnSwipe.ts.defaultPrevented || btnSwipe.tm.defaultPrevented || btnSwipe.te.defaultPrevented) {
+        throw new Error("Button swipe must not preventDefault on touchstart/touchmove/touchend");
+    }
+    if (!btnSwipe.strayClick._immediateStopped || !btnSwipe.strayClick.defaultPrevented) {
+        throw new Error("Stray post-swipe click on button must be swallowed");
+    }
+    if (hintSection.style.display !== afterTapDisplay) {
+        throw new Error("Swipe over button must not trigger button toggle");
+    }
+
+    // 3. Hint li stationary tap vs swipe
+    const hintTap = runTouchTap(gHintLi);
+    if (!hintTap.te._propagationStopped || !hintTap.ck._propagationStopped) {
+        throw new Error("Hint stationary tap must stopPropagation on touchend and click");
+    }
+    const hintSwipe = runTouchSwipe(gHintLi);
+    if (hintSwipe.ts._propagationStopped || hintSwipe.tm._propagationStopped || hintSwipe.te._propagationStopped) {
+        throw new Error("Hint swipe must pass through touchstart/touchmove/touchend to AnkiDroid");
+    }
+
+    // 4. Option li swipe does NOT select/reveal; stationary tap DOES select/reveal & stops propagation
+    ansCalled = 0;
+    const optSwipe = runTouchSwipe(gOptLi);
+    if (optSwipe.ts._propagationStopped || optSwipe.tm._propagationStopped || optSwipe.te._propagationStopped) {
+        throw new Error("Option swipe must pass through touchstart/touchmove/touchend to AnkiDroid");
+    }
+    if (ansCalled !== 0) {
+        throw new Error("Swipe over option must not select option or reveal answer");
+    }
+    const optTap = runTouchTap(gOptLi);
+    if (!optTap.te._propagationStopped || !optTap.ck._propagationStopped) {
+        throw new Error("Option stationary tap must stopPropagation on touchend and click");
+    }
+    if (ansCalled !== 1) {
+        throw new Error("Option stationary tap must still reveal answer (pycmd ans)");
+    }
+
+    // 5. Bridge clearPress uses capture phase so stopped touchend still cancels long-press timer
+    if (!bridgeSource.includes('document.addEventListener(name, clearPress, { passive: true, capture: true })')) {
+        throw new Error("ai_hints_bridge.js must attach clearPress in capture phase so tap-shielded touchend cancels long-press");
+    }
 }
 
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
