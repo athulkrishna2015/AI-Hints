@@ -1164,5 +1164,16 @@ if (compItems.length === 0 || compItems.some(li => !li.className.includes('tappa
     throw new Error("Hint/option items must carry the tappable class so taps select them instead of an AnkiDroid tap gesture");
 }
 
+console.log("\n--- TEST 39: FOREIGN-CARD DATA/EVENTS NEVER BLEED INTO CURRENT CARD ---");
+if (!bridgeSource.includes('String(event.nid) !== String(CARD.nid)')) {
+    throw new Error("bridge handleEvent must drop events whose nid is not the current card");
+}
+if (!bridgeSource.includes('String(payloadNid) !== String(CARD.nid)')) {
+    throw new Error("bridge applyState must drop /state payloads for a different card");
+}
+if (!scriptContent.includes('if (dataCardId && !isCurrentCard)')) {
+    throw new Error("aiHintsUpdateData must not render data belonging to a different card");
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

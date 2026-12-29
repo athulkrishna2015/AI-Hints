@@ -469,6 +469,17 @@
     function applyState(payload) {
         if (!payload || !payload.ok) return;
         var card = payload.card || { id: String(CARD.nid), ord: CARD.ord };
+        // Never render another card's state: a /state response or queued
+        // payload from before a next-card/undo transition must not bleed
+        // into the card now on screen.
+        var payloadNid = card.nid !== undefined && card.nid !== null ? card.nid : card.id;
+        if (CARD.nid !== null && payloadNid !== undefined && payloadNid !== null &&
+                String(payloadNid) !== String(CARD.nid)) {
+            return;
+        }
+        if (card.ord !== undefined && card.ord !== null && Number(card.ord) !== Number(CARD.ord)) {
+            return;
+        }
         CARD.id = card.id;
         lastState = payload;
         lastHints = payload.hints === undefined ? null : payload.hints;
@@ -604,6 +615,14 @@
 
     function handleEvent(event) {
         if (!event || !event.type) return;
+        // Events are emitted per note; a generation finishing for the
+        // previous card (next card / undo) must not apply to this card.
+        if (event.nid !== undefined && event.nid !== null && String(event.nid) !== String(CARD.nid)) {
+            return;
+        }
+        if (event.cardId !== undefined && event.cardId !== null && String(event.cardId) !== String(CARD.nid)) {
+            return;
+        }
         if (event.ord !== undefined && event.ord !== null && Number(event.ord) !== Number(CARD.ord)) {
             return;
         }
@@ -1185,6 +1204,7 @@
     var pollBusy = false;
 
     function resetCardSession(nextNid, nextOrd, ordFromApi, nextCid) {
+        stateSeq++; // invalidate any in-flight /state request for the old card
         CARD.nid = parseInt(nextNid, 10);
         CARD.ord = parseInt(nextOrd, 10) || 0;
         CARD.ordFromApi = !!ordFromApi;

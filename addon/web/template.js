@@ -2241,6 +2241,11 @@
         const isCurrentCard = !dataCardId || (String(dataCardId) === String(cardId) && 
                               (dataCardOrd === null || String(dataCardOrd) === String(ord)));
 
+        if (dataCardId && !isCurrentCard) {
+            // Data for a different card (pre-generation finishing after
+            // next-card/undo) must never render on the current card.
+            return;
+        }
         if (isCurrentCard && window.aiHintsUiConfig) {
             window.aiHintsUiConfig.is_generating = false;
             window.aiHintsUiConfig.is_lingering = false;
