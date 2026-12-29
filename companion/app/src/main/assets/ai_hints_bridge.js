@@ -1170,12 +1170,20 @@
         return false;
     }
 
+    var lastResolveFailText = "";
+    var lastResolveFailAt = 0;
+
     async function resolveViaBridge() {
         var meta = document.getElementById("ai-hints-meta");
         var deck = meta ? (meta.getAttribute("data-deck") || "") : "";
         var noteType = meta ? (meta.getAttribute("data-type") || "") : "";
         var text = extractCardFrontText();
         if (!text) return null;
+        // The 700ms card watcher would otherwise re-run the same failing
+        // search several times a second; back off per unchanged card text.
+        if (text === lastResolveFailText && Date.now() - lastResolveFailAt < 5000) {
+            return null;
+        }
         try {
             var res = await postJson("/resolve", {
                 deck: deck,
@@ -1184,9 +1192,12 @@
                 ord: detectOrd()
             });
             if (res && res.ok && res.nid) {
+                lastResolveFailText = "";
                 return parseInt(res.nid, 10);
             }
         } catch (e) { /* bridge unreachable or ambiguous */ }
+        lastResolveFailText = text;
+        lastResolveFailAt = Date.now();
         return null;
     }
 

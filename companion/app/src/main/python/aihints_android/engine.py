@@ -156,7 +156,10 @@ class Engine:
             parts.append(f'note:"{self._anki_escape(note_type.strip())}"')
 
         # Add up to 3 distinctive words from the visible text to narrow search.
-        words = re.findall(r"[A-Za-z0-9\u00c0-\u024f\u0d00-\u0d7f]{3,}", dom_norm)
+        # [^\W_] is unicode word chars minus underscore; the old explicit
+        # Latin-1 range included \u00d7/\u00f7, producing tokens like
+        # "7\u00d714" that Anki search can never match.
+        words = re.findall(r"[^\W_]{3,}", dom_norm, flags=re.UNICODE)
         if len(words) < 3:
             # Short numeric fronts (e.g. "7 \u00d7 14 = [...]") have no long
             # words; number tokens still narrow the candidate search, and
