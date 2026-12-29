@@ -1,5 +1,19 @@
 # AI-Hints Companion changelog
 
+## v1.1.1 (2026-12-29) — versionCode 8
+
+### Added
+- **Logs tab tools:** search, All/Errors/Warnings filter, and Copy/Export/Share buttons for the currently filtered lines. Log text is selectable for copy-paste.
+
+### Fixed
+- **Raw JSON crash:** the Settings Raw JSON editor is now height-bounded and scrolls internally instead of crashing the app; config save errors surface as an error state instead of a crash.
+- **Cards tab:** removed the obsolete "In-reviewer controls" card.
+- **Tap vs swipe in AnkiDroid:** reviewer buttons and hint/option items are now `tappable`, so taps trigger the button/selection instead of an AnkiDroid tap gesture, while swipes starting on them still register as reviewer gestures.
+- **Cross-card data bleed:** data or events belonging to a different card (e.g. a generation finishing after next-card/undo) are no longer rendered on the current card.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.1.apk` from the [AI-Hints Companion v1.1.1 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.1). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.0 (2026-12-28) — versionCode 7
 
 ### Added

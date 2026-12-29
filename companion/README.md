@@ -1,6 +1,6 @@
 # AI-Hints Companion
 
-**Current release: v1.0.2**
+**Current release: v1.1.1**
 
 Download the signed **AI-Hints-Companion-v1.0.2.apk** from the
 [AI-Hints v11.0.1 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.1).
