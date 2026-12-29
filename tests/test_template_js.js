@@ -1155,5 +1155,14 @@ if (!bridgeSource.includes('hasRenderedCurrentCard()')) {
     throw new Error("ai_hints_bridge.js must detect missing/replaced .ai-hints-container-rendered in DOM");
 }
 
+console.log("\n--- TEST 38: TAPPABLE CONTROLS & HINT/OPTION ITEMS (TAP LOCAL, SWIPE PASSES) ---");
+if (compBtns.some(btn => !btn.className.includes('tappable'))) {
+    throw new Error("Companion controls must carry the tappable class so taps trigger the button instead of an AnkiDroid tap gesture");
+}
+const compItems = compContainer.querySelectorAll('li').filter(el => el.tagName === 'LI');
+if (compItems.length === 0 || compItems.some(li => !li.className.includes('tappable'))) {
+    throw new Error("Hint/option items must carry the tappable class so taps select them instead of an AnkiDroid tap gesture");
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

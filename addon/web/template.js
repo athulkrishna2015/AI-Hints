@@ -840,6 +840,11 @@
                 }
             }
                 
+            if (useGestureTransparentControls()) {
+                // Tap selects the hint/option; swipe still passes to AnkiDroid.
+                li.classList.add('tappable');
+            }
+
             if (title.toLowerCase().includes('option')) {
                 li.addEventListener('click', (event) => {
                     // A click landing on the per-item ✕ must never start inline
@@ -1543,10 +1548,14 @@
                 // AnkiDroid ignores gestures that start on BUTTON elements or on
                 // elements with an onclick property. Use gesture-transparent
                 // controls on mobile (both standalone and Companion) while
-                // retaining native buttons on desktop.
+                // retaining native buttons on desktop. The 'tappable' class
+                // tells AnkiDroid's new reviewer (and AnkiMobile) to pass taps
+                // through to the control so the tap triggers its action instead
+                // of a reviewer tap gesture, while swipes starting on the
+                // control still register as reviewer swipe gestures.
                 const createControl = () => {
                     const control = document.createElement(gestureTransparent ? 'div' : 'button');
-                    control.className = 'ai-hints-btn';
+                    control.className = gestureTransparent ? 'ai-hints-btn tappable' : 'ai-hints-btn';
                     if (gestureTransparent) {
                         control.setAttribute('role', 'button');
                         control.setAttribute('tabindex', '0');
