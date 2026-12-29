@@ -292,7 +292,9 @@ fun LogsScreen(
                 }
             }
 
-            AnimatedVisibility(
+            // Fully qualified: the unqualified name resolves to the
+            // ColumnScope overload inside this Column/Box nesting.
+            androidx.compose.animation.AnimatedVisibility(
                 visible = visibleLogs.isNotEmpty() && !isNearBottom,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
