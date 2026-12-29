@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -223,22 +222,6 @@ fun CardsScreen(
             )
         }
 
-        SectionCard(
-            title = "In-reviewer controls",
-            subtitle = null,
-            icon = Icons.Rounded.TipsAndUpdates,
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-            iconContainerColor = MaterialTheme.colorScheme.secondary,
-            iconTint = MaterialTheme.colorScheme.onSecondary,
-        ) {
-            Text(
-                "While the bridge is running, open a card in AnkiDroid. The floating ✨ button shows " +
-                    "Generate/Regenerate, model picker, hints, options, refresh, skip/unskip, clear, " +
-                    "undo/redo, and the app shortcut.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 
     val action = pending

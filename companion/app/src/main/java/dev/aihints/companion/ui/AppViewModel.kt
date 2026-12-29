@@ -203,7 +203,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveConfig() {
         viewModelScope.launch {
-            val payload = _state.value.config.toJsonObject().toString()
+            val payload = try {
+                _state.value.config.toJsonObject().toString()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = e.message ?: "Invalid settings")
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("set_config", payload)) }
             if (result.optBoolean("ok")) {
                 _state.value = _state.value.copy(
@@ -239,7 +244,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(error = e.message ?: "Invalid JSON")
                 return@launch
             }
-            val payload = parsed.toJsonObject().toString()
+            val payload = try {
+                parsed.toJsonObject().toString()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = e.message ?: "Invalid JSON")
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("set_config", payload)) }
             if (result.optBoolean("ok")) {
                 _state.value = _state.value.copy(

@@ -299,7 +299,10 @@ fun SettingsScreen(
                         ),
                         shape = ExpressiveFieldShape,
                         minLines = 12,
-                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 24,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 240.dp, max = 420.dp),
                     )
                     ActionRow {
                         Button(
