@@ -186,6 +186,10 @@ def read_meta_config():
     try:
         with open(_meta_path(), encoding="utf-8") as f:
             meta = json.load(f)
+    except FileNotFoundError:
+        # Fresh install: Anki creates meta.json on first config save, so a
+        # missing file just means "defaults", not an error.
+        return None
     except Exception as e:
         logger.error(f"AI-Hints: read_meta_config() could not read {_meta_path()}: {e}")
         return None
