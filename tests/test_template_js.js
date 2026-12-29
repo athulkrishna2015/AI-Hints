@@ -1175,5 +1175,11 @@ if (!scriptContent.includes('if (dataCardId && !isCurrentCard)')) {
     throw new Error("aiHintsUpdateData must not render data belonging to a different card");
 }
 
+console.log("\n--- TEST 40: SKIPPED CARDS DO NOT SHOW CARD-ID WARNING ---");
+if (!bridgeSource.includes("function isSkippedCard()") ||
+        !bridgeSource.includes("if (isSkippedCard())")) {
+    throw new Error("bridge must suppress the could-not-get-card-ID banner on skipped cards");
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -1155,6 +1155,21 @@
         return (clone.textContent || "").replace(/\s+/g, " ").trim();
     }
 
+    function isSkippedCard() {
+        // Generation was intentionally skipped for this card; the standalone
+        // "AI generation skipped." message already says so, and live controls
+        // are not needed, so an identity failure must not warn here.
+        var blocks = document.querySelectorAll(".ai-hints-json");
+        for (var i = 0; i < blocks.length; i++) {
+            if ((blocks[i].textContent || "").indexOf("_skipped") !== -1) return true;
+        }
+        var containers = document.querySelectorAll(".ai-hints-container");
+        for (var j = 0; j < containers.length; j++) {
+            if ((containers[j].textContent || "").indexOf("AI generation skipped") !== -1) return true;
+        }
+        return false;
+    }
+
     async function resolveViaBridge() {
         var meta = document.getElementById("ai-hints-meta");
         var deck = meta ? (meta.getAttribute("data-deck") || "") : "";
@@ -1276,7 +1291,10 @@
                 }
             }
 
-            if (CARD.nid === null) return;
+            if (CARD.nid === null) {
+                if (isSkippedCard()) hideBanner();
+                return;
+            }
 
             var answer = detectAnswerDom();
             var ord = CARD.ordFromApi ? CARD.ord : detectOrd();
@@ -1365,6 +1383,10 @@
         }
         if (!hasCardId(nid)) {
             hideLiveOnlyButtons();
+            if (isSkippedCard()) {
+                startCardWatcher();
+                return;
+            }
             showBanner(
                 "AI-Hints: could not get this card's ID from AnkiDroid. Check API access and " +
                 "reinstall templates from the AI-Hints app; New study screen can stay enabled."

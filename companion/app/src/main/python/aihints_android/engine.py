@@ -157,6 +157,11 @@ class Engine:
 
         # Add up to 3 distinctive words from the visible text to narrow search.
         words = re.findall(r"[A-Za-z0-9\u00c0-\u024f\u0d00-\u0d7f]{3,}", dom_norm)
+        if len(words) < 3:
+            # Short numeric fronts (e.g. "7 \u00d7 14 = [...]") have no long
+            # words; number tokens still narrow the candidate search, and
+            # the strict exact-text match below prevents guessing.
+            words += re.findall(r"\d+", dom_norm)
         seen_w = set()
         tokens: List[str] = []
         for w in sorted(words, key=len, reverse=True):
