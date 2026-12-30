@@ -181,10 +181,17 @@ class Engine:
         for tok in tokens:
             parts.append(f'"{self._anki_escape(tok)}"')
 
+        scoped = bool(deck.strip() or note_type.strip())
+        if not scoped and tokens and all(len(t) < 3 for t in tokens):
+            # Unscoped search on sub-3-char tokens (e.g. "1") is unbounded
+            # on the AnkiDroid provider (~30s); without deck/note scope we
+            # cannot resolve such a card quickly or uniquely. Bail out
+            # instead of stalling card boot.
+            return {"ok": False, "error": "not-found"}
         query = " ".join(parts)
         try:
             cards = json.loads(self.port.findCards(query, 50) or "[]")
-            if tokens:
+            if tokens and scoped:
                 # The deck/note query can hit the 50-candidate cap before
                 # reaching this note (large decks), and some providers
                 # return nothing for quoted multi-token phrases. Always
@@ -229,7 +236,15 @@ class Engine:
             # is hidden, so try every plausible ordinal and keep the one
             # that actually matches. Strict equality/substring checks below
             # still prevent guessing among different notes.
-            for try_ord in dict.fromkeys([int(ord_), 0, 1, 2, 3, 4, 5, 6, 7]):
+            # Only cloze notes need ordinal probing; for Basic notes the
+            # front only depends on ord via reversed templates (0/1).
+            try:
+                _model = note.model() or {}
+            except Exception:
+                _model = {}
+            _is_cloze = _model.get("type") == 1 or "cloze" in str(_model.get("name") or "").lower()
+            _ord_tries = [int(ord_), 0, 1, 2, 3, 4, 5, 6, 7] if _is_cloze else [int(ord_), 0, 1]
+            for try_ord in dict.fromkeys(_ord_tries):
                 card = CardProxy(nid, try_ord)
                 try:
                     front, _ = parser.get_note_content(note, card)

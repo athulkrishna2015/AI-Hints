@@ -157,7 +157,7 @@ class TestCompanionParity(unittest.TestCase):
             return orig(query, limit)
         port.findCards = recording
         engine = Engine(self.store, port)
-        res = engine.resolve_card("", "", "42", 0)
+        res = engine.resolve_card("Deck", "", "42", 0)
         self.assertEqual(res, {"ok": True, "nid": 101, "ord": 0})
         self.assertTrue(any('"42"' in q for q in queries), queries)
         self.assertFalse(any(q.strip() == "" for q in queries), queries)
