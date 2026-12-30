@@ -284,10 +284,14 @@ jobs:
             echo "Release $tag already exists; refusing to replace a published release." >&2
             exit 1
           fi
-          awk -v version="$VERSION" -v code="$VERSION_CODE" '
-            /^## v1\.0\.0/ {sub(/v1\.0\.0/, "v" version); sub(/versionCode 2/, "versionCode " code)}
-            {print}
+          # Release notes = only this version's changelog section, not the
+          # whole changelog history.
+          awk -v version="$VERSION" '
+            $0 ~ "^## v" version " " {found=1}
+            found && /^## v/ && $0 !~ "^## v" version " " {exit}
+            found {print}
           ' CHANGELOG.md > /tmp/companion-release-notes.md
+          test -s /tmp/companion-release-notes.md || { echo "No CHANGELOG.md section for v$VERSION" >&2; exit 1; }
           gh release create "$tag" \
             "dist-release/AI-Hints-Companion-v$VERSION-arm64-v8a.apk" \
             "dist-release/AI-Hints-Companion-v$VERSION-x86_64.apk" \
