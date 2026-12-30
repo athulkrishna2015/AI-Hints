@@ -11,8 +11,10 @@ AI-Hints Companion brings the [AI-Hints](https://github.com/athulkrishna2015/AI-
 Anki add-on to Android. It runs next to **unmodified AnkiDroid** and reuses the
 add-on's own AI client, card parser and reviewer renderer.
 
-The current signed Companion app is **v1.0.2**. Download it from the
-[AI-Hints v11.0.1 GitHub release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/v11.0.1).
+The current signed Companion app is **v1.1.4**. Download it from the
+[companion-v1.1.4 GitHub release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.4),
+or tap [Add AI-Hints Companion to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.aihints.companion%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fathulkrishna2015%2FAI-Hints%22%2C%22author%22%3A%22athulkrishna2015%22%2C%22name%22%3A%22AI-Hints%20Companion%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22filterReleaseTitlesByRegEx%5C%22%3A%5C%22Companion%5C%22%2C%5C%22sortMethodChoice%5C%22%3A%5C%22date%5C%22%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%5C%22%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D) on your phone to track
+Companion releases and get updates automatically.
 For the desktop add-on, template-based mobile support, and its complete
 configuration/data guides, start at the [AI-Hints documentation index](../../docs/index.md).
 
