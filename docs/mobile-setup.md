@@ -6,7 +6,7 @@ For a full native Android review and generation experience, install the separate
 maintained **AI-Hints Companion for AnkiDroid (v1.0.2)**. It shares the desktop
 add-on's Python core and renderer, but is a separate Android app with its own
 setup and configuration. See the [Companion guide](../companion/README.md) and
-download the signed APK from the [Companion v1.1.1 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.1).
+download the signed APK from the [Companion v1.1.2 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.2).
 The template-based mobile setup below continues to support AnkiDroid,
 AnkiMobile, and AnkiWeb without installing the Companion.
 

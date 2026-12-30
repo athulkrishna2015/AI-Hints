@@ -1,5 +1,15 @@
 # AI-Hints Companion changelog
 
+## v1.1.2 (2026-12-30) — versionCode 9
+
+### Fixed
+- **Card-ID resolution on the new study screen:** the card-identity bridge path (`/card_identity`) is reconnected to the AnkiDroid backend, skipped cards no longer show a card-ID warning, and short numeric cards resolve without multi-second stalls.
+- **Bridge robustness:** malformed request bodies now return HTTP 400 instead of 500, malformed commands report a clear “bad command” error, and unscoped short-token searches are bounded instead of scanning the whole collection.
+- **Tap handling in the reviewer:** control buttons and hint/option items are tap-shielded so taps activate them reliably while swipes still pass through as reviewer gestures.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.2.apk` from the [AI-Hints Companion v1.1.2 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.2). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.1 (2026-12-29) — versionCode 8
 
 ### Added

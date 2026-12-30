@@ -28,7 +28,7 @@ AI-Hints uses Artificial Intelligence to generate helpful hints and multiple-cho
 - **GitHub**: https://github.com/athulkrishna2015/AI-Hints
 - **Report an Issue**: https://github.com/athulkrishna2015/AI-Hints/issues
 - **Releases**: https://github.com/athulkrishna2015/AI-Hints/releases
-- **Android Companion v1.1.1 APK**: https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.1
+- **Android Companion v1.1.2 APK**: https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.2
 - **Changelog**: https://github.com/athulkrishna2015/AI-Hints/blob/master/changelog.md
 - **Configuration Reference**: https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/config-reference.md
 - **Data & Storage Format**: https://github.com/athulkrishna2015/AI-Hints/blob/master/docs/data-format.md
