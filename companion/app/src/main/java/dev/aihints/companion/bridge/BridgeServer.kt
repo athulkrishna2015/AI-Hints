@@ -69,6 +69,13 @@ class BridgeServer(
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
+        } catch (e: BadRequestException) {
+            text(
+                session,
+                Response.Status.BAD_REQUEST,
+                JSONObject().put("ok", false).put("error", e.message ?: "bad request").toString(),
+                origin,
+            )
         } catch (e: JSONException) {
             text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"bad json"}""", origin)
         } catch (e: Exception) {
@@ -96,29 +103,24 @@ class BridgeServer(
 
     private fun state(session: IHTTPSession, origin: String?): Response {
         val payload = JSONObject(body(session))
-        val nid = payload.optLong("nid", -1)
-        if (nid < 0) return text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"nid required"}""", origin)
-        val ord = payload.optInt("ord", 0)
-        val isAnswer = payload.optBoolean("isAnswer", false)
-        val deck = payload.optString("deck", "")
+        val nid = requiredLong(payload, "nid", minValue = 0L, missingError = "nid required")
+        val ord = optionalNonNegativeInt(payload, "ord", default = 0)
+        val isAnswer = optionalBoolean(payload, "isAnswer", default = false)
+        val deck = optionalString(payload, "deck", default = "")
         val result = py.call("state", nid, ord, isAnswer, deck)
         return text(session, Response.Status.OK, result, origin)
     }
 
     private fun resolve(session: IHTTPSession, origin: String?): Response {
         val payload = JSONObject(body(session))
-        val deck = payload.optString("deck", "")
-        val noteType = payload.optString("noteType", "")
-        val text = payload.optString("text", "")
-        val ord = payload.optInt("ord", 0)
-        val result = py.call("resolve_card", deck, noteType, text, ord)
-        AppLog.d("resolve_card ord=$ord -> $result")
+        val req = parseResolveRequest(payload)
+        val result = py.call("resolve_card", req.deck, req.noteType, req.text, req.ord)
+        AppLog.d("resolve_card ord=${req.ord} -> $result")
         return text(session, Response.Status.OK, result, origin)
     }
 
     private fun cardIdentity(session: IHTTPSession, origin: String?): Response {
-        val cid = JSONObject(body(session)).optLong("cid", -1)
-        if (cid <= 0) return text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"cid required"}""", origin)
+        val cid = requiredLong(JSONObject(body(session)), "cid", minValue = 1L, missingError = "cid required")
         return text(session, Response.Status.OK, py.call("resolve_card_id", cid), origin)
     }
 
@@ -129,9 +131,8 @@ class BridgeServer(
 
     private fun command(session: IHTTPSession, origin: String?): Response {
         val payload = JSONObject(body(session))
-        val nid = payload.optLong("nid", -1)
-        if (nid < 0) return text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"nid required"}""", origin)
-        val ord = payload.optInt("ord", 0)
+        val nid = requiredLong(payload, "nid", minValue = 0L, missingError = "nid required")
+        val ord = optionalNonNegativeInt(payload, "ord", default = 0)
         val command = payload.optJSONObject("command") ?: payload
         if (command.optString("action") == "open_app") {
             return openApp(session, origin, command.optString("tab", ""))
@@ -291,5 +292,84 @@ class BridgeServer(
         // arrive with this origin. Only a local WebView using the
         // asset loader can produce it; a remote web page cannot.
         return scheme == "https" && host == "appassets.androidplatform.net"
+    }
+
+    internal class BadRequestException(message: String) : Exception(message)
+
+    internal data class ResolveRequest(
+        val deck: String,
+        val noteType: String,
+        val text: String,
+        val ord: Int,
+    )
+
+    internal companion object {
+        fun parseResolveRequest(payload: JSONObject): ResolveRequest = ResolveRequest(
+            deck = optionalString(payload, "deck", default = ""),
+            noteType = optionalString(payload, "noteType", default = ""),
+            text = optionalString(payload, "text", default = ""),
+            ord = optionalNonNegativeInt(payload, "ord", default = 0),
+        )
+
+        fun optionalString(payload: JSONObject, key: String, default: String = ""): String {
+            if (!payload.has(key) || payload.isNull(key)) return default
+            val value = payload.get(key)
+            if (value is String) return value
+            throw BadRequestException("invalid field: $key")
+        }
+
+        fun optionalNonNegativeInt(payload: JSONObject, key: String, default: Int = 0): Int {
+            if (!payload.has(key) || payload.isNull(key)) return default
+            val parsed = toWholeLong(payload.get(key))
+                ?: throw BadRequestException("invalid field: $key")
+            if (parsed < 0L || parsed > Int.MAX_VALUE.toLong()) {
+                throw BadRequestException("invalid field: $key")
+            }
+            return parsed.toInt()
+        }
+
+        fun optionalBoolean(payload: JSONObject, key: String, default: Boolean = false): Boolean {
+            if (!payload.has(key) || payload.isNull(key)) return default
+            val value = payload.get(key)
+            if (value is Boolean) return value
+            throw BadRequestException("invalid field: $key")
+        }
+
+        fun requiredLong(
+            payload: JSONObject,
+            key: String,
+            minValue: Long,
+            missingError: String,
+        ): Long {
+            if (!payload.has(key) || payload.isNull(key)) {
+                throw BadRequestException(missingError)
+            }
+            val parsed = toWholeLong(payload.get(key))
+                ?: throw BadRequestException("invalid field: $key")
+            if (parsed < minValue) {
+                throw BadRequestException(missingError)
+            }
+            return parsed
+        }
+
+        private fun toWholeLong(value: Any?): Long? = when (value) {
+            is Int -> value.toLong()
+            is Long -> value
+            is Short -> value.toLong()
+            is Byte -> value.toLong()
+            is Double -> if (
+                value.isFinite() &&
+                value % 1.0 == 0.0 &&
+                value >= Long.MIN_VALUE.toDouble() &&
+                value <= Long.MAX_VALUE.toDouble()
+            ) value.toLong() else null
+            is Float -> if (
+                value.isFinite() &&
+                value % 1.0f == 0.0f &&
+                value >= Long.MIN_VALUE.toFloat() &&
+                value <= Long.MAX_VALUE.toFloat()
+            ) value.toLong() else null
+            else -> null
+        }
     }
 }
