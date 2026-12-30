@@ -31,12 +31,13 @@ on:
       - "addon/**"
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
-      - "README.md"
-      - "companion/README.md"
-      - "companion/CHANGELOG.md"
-      - "companion/docs/**"
-      - "changelog.md"
-      - ".github/workflows/sync-wiki.yml"
+      # Docs-only changes don't need an APK build (wiki sync still runs).
+      - "!companion/**/*.md"
+      - "!addon/**/*.md"
+      - "!tests/**/*.md"
+      - "!companion/docs/**"
+      - "!companion/assets/**"
+      - "!companion/screenshots/**"
   workflow_dispatch:
     inputs:
       prepare_release:
@@ -62,12 +63,13 @@ on:
       - "addon/**"
       - "tests/**"
       - ".github/workflows/build-companion-apk.yml"
-      - "README.md"
-      - "companion/README.md"
-      - "companion/CHANGELOG.md"
-      - "companion/docs/**"
-      - "changelog.md"
-      - ".github/workflows/sync-wiki.yml"
+      # Docs-only changes don't need an APK build (wiki sync still runs).
+      - "!companion/**/*.md"
+      - "!addon/**/*.md"
+      - "!tests/**/*.md"
+      - "!companion/docs/**"
+      - "!companion/assets/**"
+      - "!companion/screenshots/**"
 
 permissions:
   contents: write
