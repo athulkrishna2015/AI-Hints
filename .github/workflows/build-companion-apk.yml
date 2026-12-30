@@ -79,6 +79,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_name: ${{ steps.build-mode.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,31 +136,75 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Build debug APK
+      - name: Determine build mode
+        id: build-mode
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PREPARE_RELEASE: ${{ inputs.prepare_release }}
+          BUILD_VERSION: ${{ inputs.release_version }}
+          APP_VERSION: ${{ steps.app-version.outputs.version }}
+        run: |
+          if [ -n "$RELEASE_TAG" ] || [ "$PREPARE_RELEASE" = "true" ] || [ -n "$BUILD_VERSION" ]; then
+            version="${BUILD_VERSION:-${RELEASE_TAG#companion-v}}"
+            version="${version:-$APP_VERSION}"
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=app-release-${version}" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=app-debug-default" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build debug APK (CI only)
+        if: steps.build-mode.outputs.is_release != 'true'
+        working-directory: companion
+        env:
+          CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleDebug --console=plain
+
+      - name: Build per-ABI release APKs (R8 shrunk)
+        if: steps.build-mode.outputs.is_release == 'true'
         working-directory: companion
         env:
           CHAQUOPY_BUILD_PYTHON: /usr/bin/python3
           RELEASE_TAG: ${{ inputs.release_tag }}
           BUILD_VERSION: ${{ inputs.release_version }}
           BUILD_VERSION_CODE: ${{ inputs.release_version_code }}
+          RESOLVED_VERSION: ${{ steps.build-mode.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          extra_args=()
           if [ -n "$BUILD_VERSION" ] && [ -n "$BUILD_VERSION_CODE" ]; then
             case "$BUILD_VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "Invalid release_version" >&2; exit 1 ;; esac
             case "$BUILD_VERSION_CODE" in ''|*[!0-9]*) echo "Invalid release_version_code" >&2; exit 1 ;; esac
-            ./gradlew :app:assembleDebug -PcompanionVersionName="$BUILD_VERSION" -PcompanionVersionCode="$BUILD_VERSION_CODE" --console=plain
+            extra_args+=("-PcompanionVersionName=$BUILD_VERSION" "-PcompanionVersionCode=$BUILD_VERSION_CODE")
           elif [ -n "$BUILD_VERSION" ] || [ -n "$BUILD_VERSION_CODE" ]; then
             echo "Both release_version and release_version_code are required together." >&2
             exit 1
           elif [ -n "$RELEASE_TAG" ]; then
             version="${RELEASE_TAG#companion-v}"
-            ./gradlew :app:assembleDebug -PcompanionVersionName="$version" --console=plain
-          else
-            ./gradlew :app:assembleDebug --console=plain
+            extra_args+=("-PcompanionVersionName=$version")
           fi
+
+          mkdir -p dist-release
+          rm -f dist-release/*
+          for abi in arm64-v8a x86_64; do
+            ./gradlew :app:assembleRelease -PabiFilters="$abi" "${extra_args[@]}" --console=plain
+            test -f app/build/outputs/apk/release/app-release.apk
+            cp app/build/outputs/apk/release/app-release.apk "dist-release/AI-Hints-Companion-v${RESOLVED_VERSION}-${abi}.apk"
+          done
+          (cd dist-release && sha256sum AI-Hints-Companion-v"${RESOLVED_VERSION}"-*.apk > SHA256SUMS)
+          ls -lh dist-release/
 
       - name: Validate release tag
         if: inputs.release_tag != '' && inputs.prepare_release != true
@@ -182,13 +228,25 @@ jobs:
           app_version="$(grep -E 'versionName = providers\.gradleProperty' app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
           test "$version" = "$app_version" || { echo "Release tag $version does not match app version $app_version" >&2; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload debug CI APK artifact
+        if: steps.build-mode.outputs.is_release != 'true'
+        uses: actions/upload-artifact@v4
         with:
-          name: app-debug-${{ inputs.release_version || 'default' }}
+          name: ${{ steps.build-mode.outputs.artifact_name }}
           path: companion/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
 
-      - name: Attach signed APK to versioned release
+      - name: Upload per-ABI release APK artifacts
+        if: steps.build-mode.outputs.is_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build-mode.outputs.artifact_name }}
+          path: |
+            companion/dist-release/AI-Hints-Companion-v*.apk
+            companion/dist-release/SHA256SUMS
+          retention-days: 14
+
+      - name: Attach signed per-ABI release APKs to versioned release
         if: inputs.release_tag != '' && inputs.prepare_release != true
         working-directory: companion
         env:
@@ -197,30 +255,11 @@ jobs:
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           tag_version="${RELEASE_TAG#companion-v}"
-          built_version="${RELEASE_TAG#companion-v}"
-          test "$tag_version" = "$built_version" || { echo "Tag version $tag_version does not match built app version $built_version" >&2; exit 1; }
-          cp app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk"
-          sha256sum "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" > SHA256SUMS
-          gh release upload "$RELEASE_TAG" "AI-Hints-Companion-v${RELEASE_TAG#companion-v}.apk" SHA256SUMS --repo "$GITHUB_REPOSITORY"
-
-      - name: Publish latest signed Companion APK
-        # This workflow is build/test-only. Release assets are attached by the
-        # Release workflow after explicit release approval, never to the
-        # mutable companion-latest release from an ordinary push or dispatch.
-        if: false
-        working-directory: companion
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.app-version.outputs.version }}
-        run: |
-          apk="AI-Hints-Companion-v${VERSION}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
-          sha256sum "$apk" > SHA256SUMS
-          gh release view companion-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create companion-latest --repo "$GITHUB_REPOSITORY" \
-              --title "AI-Hints Companion (latest CI build)" \
-              --notes "Latest CI APK built from companion/ in this repository. Signed with the persistent Companion project key and suitable for in-place updates."
-          gh release upload companion-latest "$apk" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" \
+            "dist-release/AI-Hints-Companion-v${tag_version}-arm64-v8a.apk" \
+            "dist-release/AI-Hints-Companion-v${tag_version}-x86_64.apk" \
+            dist-release/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY"
 
       - name: Stage a versioned release draft
         if: github.event_name == 'workflow_dispatch' && inputs.prepare_release == true && inputs.release_version != '' && inputs.release_version_code != '' && inputs.release_tag == '' && github.ref == 'refs/heads/master'
@@ -245,12 +284,13 @@ jobs:
             echo "Release $tag already exists; refusing to replace a published release." >&2
             exit 1
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk "AI-Hints-Companion-v$VERSION.apk"
-          sha256sum "AI-Hints-Companion-v$VERSION.apk" > SHA256SUMS
           awk -v version="$VERSION" -v code="$VERSION_CODE" '
             /^## v1\.0\.0/ {sub(/v1\.0\.0/, "v" version); sub(/versionCode 2/, "versionCode " code)}
             {print}
           ' CHANGELOG.md > /tmp/companion-release-notes.md
-          gh release create "$tag" "AI-Hints-Companion-v$VERSION.apk" SHA256SUMS \
+          gh release create "$tag" \
+            "dist-release/AI-Hints-Companion-v$VERSION-arm64-v8a.apk" \
+            "dist-release/AI-Hints-Companion-v$VERSION-x86_64.apk" \
+            dist-release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "AI-Hints Companion v$VERSION" \
             --notes-file /tmp/companion-release-notes.md --draft

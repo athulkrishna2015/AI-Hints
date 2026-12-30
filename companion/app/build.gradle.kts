@@ -65,6 +65,16 @@ android {
     compileSdk = 34
     buildToolsVersion = "34.0.0"
 
+    // Chaquopy requires ndk.abiFilters on every variant (incompatible with AGP
+    // splits.abi). Pass -PabiFilters=arm64-v8a or -PabiFilters=x86_64 to build
+    // separate per-CPU release APKs; debug builds default to both ABIs.
+    val requestedAbis = providers.gradleProperty("abiFilters").orNull
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+        ?: listOf("arm64-v8a", "x86_64")
+
     defaultConfig {
         applicationId = "dev.aihints.companion"
         minSdk = 24
@@ -73,7 +83,7 @@ android {
         versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.3"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += requestedAbis
         }
     }
 
@@ -97,8 +107,14 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            // R8 code & resource shrinking strips unused classes (including
+            // unused icons from material-icons-extended) from release APKs.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (signingConfigs.findByName("ci") != null) {
+                signingConfig = signingConfigs.getByName("ci")
+            }
         }
     }
 
