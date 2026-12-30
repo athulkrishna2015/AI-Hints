@@ -6,7 +6,7 @@
 - **Smaller per-CPU release APKs:** releases now ship separate R8-shrunk APKs per CPU architecture instead of one combined debug-style APK, dropping the download from ~51 MB to ~22 MB. No feature changes.
 
 ### Install and update
-- Download `AI-Hints-Companion-v1.1.4-arm64-v8a.apk` from the [AI-Hints Companion v1.1.4 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.4) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks). It is signed with the existing project key and updates earlier Companion versions in place.
+- Download `AI-Hints-Companion-v1.1.4-arm64-v8a.apk` from the [AI-Hints Companion v1.1.4 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.4) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
 
 ## v1.1.3 (2026-12-30) — versionCode 10
 

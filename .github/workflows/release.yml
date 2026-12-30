@@ -128,6 +128,7 @@ jobs:
           set -euo pipefail
           cp companion-artifact/AI-Hints-Companion-v"${COMPANION_VERSION}"-arm64-v8a.apk .
           cp companion-artifact/AI-Hints-Companion-v"${COMPANION_VERSION}"-x86_64.apk .
+          cp companion-artifact/AI-Hints-Companion-v"${COMPANION_VERSION}"-universal.apk .
           cp companion-artifact/SHA256SUMS .
 
       - name: Set up Python
@@ -227,6 +228,7 @@ jobs:
             gh release upload "$TAG" "$ASSET" \
               "AI-Hints-Companion-v${COMPANION_VERSION}-arm64-v8a.apk" \
               "AI-Hints-Companion-v${COMPANION_VERSION}-x86_64.apk" \
+              "AI-Hints-Companion-v${COMPANION_VERSION}-universal.apk" \
               SHA256SUMS --clobber
           else
             gh release upload "$TAG" "$ASSET" --clobber
