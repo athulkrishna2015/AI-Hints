@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.3 (2026-12-30) — versionCode 10
+
+### Fixed
+- **Bridge payload validation:** malformed JSON field types are rejected immediately with HTTP 400 before reaching the Python core. Resolve text/deck/note type must be strings, ordinals must be non-negative whole numbers, and identifiers and state fields are type-checked.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.3.apk` from the [AI-Hints Companion v1.1.3 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.3). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.2 (2026-12-30) — versionCode 9
 
 ### Fixed
