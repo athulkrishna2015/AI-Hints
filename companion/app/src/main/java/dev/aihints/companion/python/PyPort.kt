@@ -66,6 +66,15 @@ class PyPort(
         backend.port()?.updateModel(modelJson)
     }
 
+    fun readCardIdentity(cid: Long): String {
+        return try {
+            backend.port()?.readCardIdentity(cid) ?: "{}"
+        } catch (e: Exception) {
+            AppLog.e("readCardIdentity($cid) failed", e)
+            "{}"
+        }
+    }
+
     fun findCards(query: String, limit: Int): String {
         return try {
             backend.port()?.findCards(query, limit) ?: "[]"

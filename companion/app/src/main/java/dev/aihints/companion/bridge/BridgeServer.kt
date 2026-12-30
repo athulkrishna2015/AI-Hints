@@ -7,6 +7,7 @@ import dev.aihints.companion.anki.BackendManager
 import dev.aihints.companion.core.AppLog
 import dev.aihints.companion.python.PyEngine
 import fi.iki.elonen.NanoHTTPD
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -68,6 +69,8 @@ class BridgeServer(
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
+        } catch (e: JSONException) {
+            text(session, Response.Status.BAD_REQUEST, """{"ok":false,"error":"bad json"}""", origin)
         } catch (e: Exception) {
             AppLog.e("Bridge error on $path", e)
             text(session, Response.Status.INTERNAL_ERROR, """{"ok":false,"error":"internal"}""", origin)
@@ -133,7 +136,12 @@ class BridgeServer(
         if (command.optString("action") == "open_app") {
             return openApp(session, origin, command.optString("tab", ""))
         }
-        val result = py.call("command", nid, ord, command.toString())
+        // Non-object commands (e.g. a raw JSON string) go to Python verbatim
+        // so it can report "bad command" instead of a misleading empty action.
+        val commandJson = payload.optJSONObject("command")?.toString()
+            ?: payload.optString("command").takeIf { it.isNotBlank() }
+            ?: command.toString()
+        val result = py.call("command", nid, ord, commandJson)
         return text(session, Response.Status.OK, result, origin)
     }
 

@@ -173,6 +173,11 @@ class Engine:
                 tokens.append(w)
             if len(tokens) >= 3:
                 break
+        if not tokens:
+            # No >=3-char word tokens (short numeric front, CJK text, ...).
+            # Search the whole visible text as one phrase instead of falling
+            # through to an unbounded deck:* scan (~19s on large collections).
+            tokens = [dom_norm[:50]]
         for tok in tokens:
             parts.append(f'"{self._anki_escape(tok)}"')
 

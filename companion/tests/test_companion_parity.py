@@ -148,6 +148,20 @@ class TestCompanionParity(unittest.TestCase):
         res = engine.resolve_card("", "", "Carbon is C and oxygen is [...]", 0)
         self.assertEqual(res, {"ok": True, "nid": 202, "ord": 1})
 
+    def test_resolve_short_numeric_text_uses_phrase_token(self):
+        port = FakePort({101: _basic_note(101, front="42")}, scheduled=[{"nid": 101, "ord": 0}])
+        queries = []
+        orig = port.findCards
+        def recording(query, limit):
+            queries.append(query)
+            return orig(query, limit)
+        port.findCards = recording
+        engine = Engine(self.store, port)
+        res = engine.resolve_card("", "", "42", 0)
+        self.assertEqual(res, {"ok": True, "nid": 101, "ord": 0})
+        self.assertTrue(any('"42"' in q for q in queries), queries)
+        self.assertFalse(any(q.strip() == "" for q in queries), queries)
+
     def test_multi_cloze_cards_have_independent_generating_state(self):
         port = FakePort({202: _cloze_note(202)})
         engine = Engine(self.store, port)
