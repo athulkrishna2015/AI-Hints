@@ -19,6 +19,21 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 - Always end released sections with the Anki restart reminder.
 -->
 
+## 11.0.3 (2026-12-31)
+
+### Fixed
+- **Settings safety:** If the add-on's saved settings file is ever corrupted, AI-Hints now stops and reports it instead of overwriting your API keys and settings with defaults.
+- **Hint blocks with nested formatting:** Hints containing nested HTML (for example formatted lists or math) are no longer cut short when cards are cleaned, formatted, or re-generated.
+- **Reviewer reliability:** Cancelling generation now only affects the current card, undo/redo of AI writes waits until the note update actually succeeds, and batch generation no longer risks freezing on large decks.
+- **Settings dialog:** Confirmation buttons follow your operating system's button order, Escape cancels instead of saving the inline hint editor, and several settings-tab crashes are fixed.
+- **Exports and logs:** CSV export handles quoted tags with spaces and writes atomically; log filtering and model-list handling are hardened against malformed data.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v11.0.2...v11.0.3
+
 ## 11.0.2 (2026-12-27)
 
 ### Fixed
