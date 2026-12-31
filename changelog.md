@@ -19,6 +19,27 @@ Release-note format (Keep a Changelog + SemVer, compact/Anki-style):
 - Always end released sections with the Anki restart reminder.
 -->
 
+## 11.1.0 (2026-12-31)
+
+AI-Hints 11.1.0 rolls up the full desktop code-review hardening pass: safer settings storage, more reliable reviewing and batch generation, and a settings dialog that behaves natively on every platform.
+
+### Changed
+- **Native settings dialogs:** Confirmation buttons now follow your operating system's conventions (KDE, GNOME, macOS, Windows), destructive actions default to Cancel, and Escape always cancels — including in the inline hint editor.
+- **Accessible provider controls:** Icon-only buttons in the Providers tab now have tooltips and screen-reader names.
+
+### Fixed
+- **Settings safety:** A corrupted settings file now stops the save with an error instead of overwriting your API keys and settings with defaults.
+- **Hint blocks with nested formatting:** Hints containing nested HTML are no longer cut short when cards are cleaned, formatted, or re-generated, and valid LaTeX backslashes are preserved.
+- **Reviewer reliability:** Cancelling generation only affects the current card, undo/redo of AI writes waits until the note update succeeds, and currency amounts like $5 to $10 are no longer mistaken for math.
+- **Batch generation:** Fixed a deadlock risk on large decks and several state-sync issues after batch runs.
+- **Exports and logs:** CSV export handles quoted tags with spaces and writes atomically; log highlighting and model-list handling are hardened against malformed data.
+
+### Upgrade & Install
+- **AnkiWeb (Recommended):** In Anki, go to **Tools -> Add-ons -> Check for Updates** (code `2119980872`), then **restart Anki**.
+- **Manual:** Download the `.ankiaddon` file from the release assets below, double-click it to install, and **restart Anki**.
+
+**Full Changelog:** https://github.com/athulkrishna2015/AI-Hints/compare/v11.0.3...v11.1.0
+
 ## 11.0.3 (2026-12-31)
 
 ### Fixed
