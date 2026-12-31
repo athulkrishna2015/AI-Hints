@@ -25,12 +25,7 @@ Builds:
     subdir: companion
     gradle:
       - yes
-    output: app/build/outputs/apk/release/app-release.apk
-
-AutoUpdateMode: Version
-UpdateCheckMode: Tags ^companion-v[0-9.]+$
-CurrentVersion: 1.1.6
-CurrentVersionCode: 13
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
 
 MaintainerNotes: |-
   The Android app lives in companion/; the build materialises the shared
@@ -40,3 +35,10 @@ MaintainerNotes: |-
   this may need discussion with packagers or a from-source Python build.
   Default build includes arm64-v8a + x86_64 native libs in one APK.
   Requires AnkiDroid (external + JavaScript APIs) at runtime.
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^companion-v[0-9.]+$
+UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
+CurrentVersion: 1.1.6
+CurrentVersionCode: 13
+
