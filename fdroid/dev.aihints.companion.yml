@@ -19,9 +19,9 @@ RepoType: git
 Repo: https://github.com/athulkrishna2015/AI-Hints.git
 
 Builds:
-  - versionName: 1.1.5
-    versionCode: 12
-    commit: companion-v1.1.5
+  - versionName: 1.1.6
+    versionCode: 13
+    commit: companion-v1.1.6
     subdir: companion
     gradle:
       - yes
@@ -29,14 +29,13 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
-CurrentVersion: 1.1.5
-CurrentVersionCode: 12
+CurrentVersion: 1.1.6
+CurrentVersionCode: 13
 
 MaintainerNotes: |-
   The Android app lives in companion/; the build materialises the shared
   add-on core from ../addon at build time (no network fetch). Companion is
-  GPL-3.0-or-later from v1.1.6; v1.1.5 and earlier were MIT, so the first
-  F-Droid build should be v1.1.6 or later. KNOWN ISSUE: the app embeds
+  GPL-3.0-or-later from v1.1.6 (v1.1.5 and earlier were MIT). KNOWN ISSUE: the app embeds
   Python via Chaquopy, which ships prebuilt native libraries from Maven —
   this may need discussion with packagers or a from-source Python build.
   Default build includes arm64-v8a + x86_64 native libs in one APK.

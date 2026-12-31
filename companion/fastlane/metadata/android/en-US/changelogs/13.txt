@@ -1,0 +1,1 @@
+Now GPL-3.0-or-later licensed, with F-Droid listing metadata. No behavior changes.

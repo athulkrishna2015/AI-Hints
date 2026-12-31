@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.6 (2027-01-01) — versionCode 13
+
+### Changed
+- **Licensing**: Companion is now licensed under GPL-3.0-or-later (earlier releases remain MIT; the desktop add-on stays MIT), with F-Droid listing metadata added in preparation for official F-Droid publication. No behavior changes.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.6-arm64-v8a.apk` from the [AI-Hints Companion v1.1.6 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.6) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.5 (2026-12-31) — versionCode 12
 
 ### Fixed
