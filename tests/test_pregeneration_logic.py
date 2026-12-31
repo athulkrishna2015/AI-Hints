@@ -92,6 +92,11 @@ class TestPregeneration(unittest.TestCase):
             "storage_mode": "json"
         }
         self.mock_mw.addonManager.getConfig.return_value = self.config
+        # Same isolation as test_shortcuts: _get_config may resolve a
+        # different mw mock in a combined run.
+        patcher = patch.object(reviewer_hooks, "_get_config", return_value=self.config)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_pregen_caching_logic(self):
         """Verify that pre-generated data is cached and NOT saved to note immediately."""

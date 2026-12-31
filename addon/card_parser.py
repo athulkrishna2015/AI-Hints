@@ -213,6 +213,7 @@ class CardParser:
         # Handle new format with separate correct_answer and distractors.
         # We keep correct_answer so it survives into JSON storage; it is NOT
         # rendered in the UI (the frontend only reads "hints" and "options").
+        data = dict(data)
         correct_answer_raw = None
         if "correct_answer" in data and "distractors" in data:
             ans = data.get("correct_answer", "")
@@ -353,8 +354,8 @@ class CardParser:
         Uses the first field as Front and all others as Back context.
         For reversed cards (card.ord > 0 on non-cloze notes), reads the card
         template's qfmt to determine the actual front field and swaps accordingly."""
-        model = note.model()
-        model_name = model["name"].lower()
+        model = note.model() or {}
+        model_name = str(model.get("name") or "").lower()
         fields = list(note.items())
         if not fields:
             return "", ""
@@ -422,13 +423,9 @@ class CardParser:
         html_text = re.sub(r"<(script|style).*?>.*?</\1>", "", html_text, flags=re.DOTALL | re.IGNORECASE)
         
         # Aggressively remove AI-Hints blocks (JSON and container) including their content
-        # to prevent existing hints from polluting the AI prompt context.
-        html_text = re.sub(
-            r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>.*?</div>', 
-            "", 
-            html_text, 
-            flags=re.DOTALL | re.IGNORECASE
-        )
+        # to prevent existing hints from polluting the AI prompt context (depth-balanced).
+        for match in reversed(list(_iter_hint_blocks(html_text))):
+            html_text = html_text[:match.start()] + html_text[match.end():]
 
         # Convert images to a textual placeholder with their source filename / alt text
         def replace_img(match):
@@ -684,7 +681,7 @@ class CardParser:
                         if card_key:
                              # Ensure it is keyed
                              if not self._is_keyed_payload(parsed):
-                                  if "hints" in parsed or "options" in parsed:
+                                  if any(k in parsed for k in ("hints", "options", "_skipped", "correct_answer")):
                                        parsed = {"c1": parsed}
                                   else:
                                        parsed = {}
@@ -704,7 +701,7 @@ class CardParser:
                         if note and not new_data.get("_skipped"):
                             parsed = self.purge_orphaned_cloze_keys(parsed, note)
                              
-                        new_block = self._build_block(parsed, toggles, card if not card_key else None, minimal=bool(new_data.get("_skipped")))
+                        new_block = self._build_block(parsed, toggles, card if not card_key else None, minimal=self._is_skip_only_payload(parsed))
                         return current_val[:match.start()] + new_block + current_val[match.end():]
                     except Exception:
                         pass
@@ -726,7 +723,7 @@ class CardParser:
                         if isinstance(parsed, dict):
                             # Ensure it's keyed format
                             if not self._is_keyed_payload(parsed):
-                                if "hints" in parsed or "options" in parsed:
+                                if any(k in parsed for k in ("hints", "options", "_skipped", "correct_answer")):
                                     parsed = {"c1": parsed}
                                 else:
                                     parsed = {}
@@ -741,7 +738,7 @@ class CardParser:
                             parsed[card_key] = new_data
                             if note and not new_data.get("_skipped"):
                                 parsed = self.purge_orphaned_cloze_keys(parsed, note)
-                            new_block = self._build_block(parsed, toggles, None, minimal=bool(new_data.get("_skipped"))) # keep universal
+                            new_block = self._build_block(parsed, toggles, None, minimal=self._is_skip_only_payload(parsed)) # keep universal
                             return current_val[:match.start()] + new_block + current_val[match.end():]
                     except Exception:
                         pass
@@ -757,7 +754,7 @@ class CardParser:
                         parsed = {legacy_key: legacy_data}
                         parsed[card_key] = new_data
                         
-                        new_block = self._build_block(parsed, toggles, None, minimal=bool(new_data.get("_skipped"))) # universal
+                        new_block = self._build_block(parsed, toggles, None, minimal=self._is_skip_only_payload(parsed)) # universal
                         return current_val[:match.start()] + new_block + current_val[match.end():]
 
         # 3. No match found: Append new block
@@ -1189,11 +1186,16 @@ class CardParser:
                     field_cleared = True
 
             # 2. Clean naked/raw JSON strings left behind by older versions or failures
+            # Never strip JSON that lives inside a remaining wrapped hint block
+            # (e.g., another card's non-keyed <div class="ai-hints-json"> block).
             import json
+            wrapped_spans = [(m.start(), m.end()) for m in _iter_hint_blocks(new_val)]
             for start_idx, end_idx, candidate in reversed(find_json_candidates(new_val)):
+                if any(ws <= start_idx and end_idx <= we for ws, we in wrapped_spans):
+                    continue
                 try:
                     # Clean candidate of internal HTML tags for parsing safety
-                    clean_candidate = re.sub(r'<[^>]+>', '', candidate)
+                    clean_candidate = html.unescape(re.sub(r'<[^>]+>', '', candidate))
                     parsed = _safe_loads(clean_candidate)
                     if isinstance(parsed, dict):
                         is_ai_hints = False
@@ -1288,9 +1290,7 @@ class CardParser:
                                         
                             if block_modified:
                                 new_payload = self.serialize_json_payload(parsed)
-                                new_attrs = block_html.split(">", 1)[0].replace(f'<div class="{self.json_class}"', "").strip()
-                                new_block = f'<div class="{self.json_class}" {new_attrs} style="display:none">{new_payload}</div>'
-                                new_val = new_val[:match.start()] + new_block + new_val[match.end():]
+                                new_val = new_val[:match.start(1)] + new_payload + new_val[match.end(1):]
                                 field_modified = True
                                 modified = True
                         except Exception as e:
@@ -1370,8 +1370,14 @@ class CardParser:
             # hand-edited or externally written block containing a bare
             # \alpha). Without this the block looks hint-less forever:
             # find_hints_block never matches and format migration skips it.
-            repaired = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', unescaped)
-            repaired = re.sub(r'\\(?![\"\\/bfnrtu])', r'\\\\', repaired)
+            repaired = re.sub(
+                r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]|.)',
+                lambda m: m.group(0) if (
+                    (len(m.group(0)) == 6 and m.group(0).startswith('\\u'))
+                    or (len(m.group(0)) == 2 and m.group(0)[1] in '"\\/bfnrt')
+                ) else '\\' + m.group(0),
+                unescaped,
+            )
             if repaired != unescaped:
                 parsed = _loads_or_none(repaired)
         if not isinstance(parsed, dict):
@@ -1631,6 +1637,7 @@ class CardParser:
                 continue
                 
             new_val = val
+            field_changed = False
             matches = list(_iter_hint_blocks(val))
             for match in reversed(matches):
                 block_html = match.group(0)
@@ -1652,12 +1659,13 @@ class CardParser:
                     if is_flat or raw_payload != formatted_payload:
                         # Rebuild the div block
                         new_val = new_val[:match.start(1)] + formatted_payload + new_val[match.end(1):]
+                        field_changed = True
                         note_changed = True
                 except Exception as e:
                     from .logger import logger
                     logger.error(f"Error checking/formatting JSON block: {e}")
                     
-            if note_changed:
+            if field_changed:
                 note[f_name] = new_val
                 
         return note_changed

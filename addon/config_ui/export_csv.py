@@ -186,7 +186,7 @@ class ExportCsvDialog(QDialog):
         self.tag_edit.editingFinished.connect(self._on_scope_value_changed)
         try:
             completer = QCompleter(list_tag_names(self._col))
-            completer.setCaseSensitivity(0)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
             self.tag_edit.setCompleter(completer)
         except Exception:
             pass

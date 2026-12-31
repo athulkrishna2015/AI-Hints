@@ -594,10 +594,8 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                     return
             except Exception:
                 pass
-            try:
-                tooltip(msg)
-            except Exception:
-                pass
+            # Never call Qt tooltip() from a background thread when taskman is unavailable.
+            logger.info(f"AI-Hints model update: {msg}")
 
         def _run():
             try:
@@ -889,14 +887,16 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         else:
             tooltip(f"Testing {provider.capitalize()} model: {model_name}...")
 
+        from .tab_providers import DEFAULT_TEST_QUESTION, DEFAULT_TEST_ANSWER
+        snapped_test_front = self.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
+        snapped_test_back = self.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
+
         def _run_test():
             from ..logger import log_context
             log_context.source = "model_test"
+            test_front = snapped_test_front
+            test_back = snapped_test_back
             try:
-                # Use the configured custom test prompt
-                from .tab_providers import DEFAULT_TEST_QUESTION, DEFAULT_TEST_ANSWER
-                test_front = self.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
-                test_back = self.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
                 
                 # We use generate_options directly to test the full pipeline
                 res = client.generate_options(test_front, test_back, override_provider=provider, only_this_provider=True)
@@ -975,45 +975,56 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         if hasattr(self, 'local_model_edit') and hasattr(self, 'local_test_status_label'):
             targets.append(("local", self.local_model_edit, self.local_test_status_label))
 
+        # Snapshot all Qt widget values on the main thread before spawning worker.
+        from .tab_providers import DEFAULT_TEST_QUESTION, DEFAULT_TEST_ANSWER
+        snapped_test_front = self.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
+        snapped_test_back = self.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
+        snapped_config = dict(self.config or {})
+        snapped_local_providers = dict(self.local_providers_data or {}) if hasattr(self, "local_providers_data") else {}
+        snapped_custom_providers = dict(self.custom_providers_data or {}) if hasattr(self, "custom_providers_data") else {}
+        snapped_targets = []
+        for provider, combobox, status_label in targets:
+            api_key = self.api_key_edits[provider].text().strip() if provider in getattr(self, "api_key_edits", {}) else ""
+            if not api_key and provider not in ["local"] and provider not in snapped_custom_providers and provider not in snapped_local_providers:
+                continue
+            snapped_targets.append((provider, combobox, status_label, api_key, combobox.currentText().strip()))
+
         # Run tests sequentially in a background thread
         import threading
         def _runner():
             from ..logger import log_context
             log_context.source = "model_test"
-            for provider, combobox, status_label in targets:
+            for provider, combobox, status_label, api_key, model_name in snapped_targets:
                 if TEST_CANCELLATIONS.get(test_key):
                     break
-                # Only test if configured/enabled
-                api_key = self.api_key_edits[provider].text().strip() if provider in self.api_key_edits else ""
-                local_providers = self.local_providers_data or {}
-                if not api_key and provider not in ["local"] and provider not in self.custom_providers_data and provider not in local_providers:
-                    continue
                 
                 # Update UI to Testing...
-                def _start(c=combobox, s=status_label):
-                    c.setEnabled(False)
-                    if s:
-                        s.setText("⏳ Testing...")
-                        s.setToolTip(f"Testing model: {c.currentText()}")
-                        s.setStyleSheet("font-weight: bold; color: orange; margin-left: 5px;")
+                def _start(c=combobox, s=status_label, m=model_name):
+                    try:
+                        c.setEnabled(False)
+                        if s:
+                            s.setText("⏳ Testing...")
+                            s.setToolTip(f"Testing model: {m}")
+                            s.setStyleSheet("font-weight: bold; color: orange; margin-left: 5px;")
+                    except RuntimeError:
+                        pass
                 mw.taskman.run_on_main(lambda _fn=_start: _safe_main(_fn, self))
                 
-                model_name = combobox.currentText().strip()
                 status = "✅ Success"
                 detail = ""
-                test_front = self.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
-                test_back = self.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
+                test_front = snapped_test_front
+                test_back = snapped_test_back
 
                 try:
-                    temp_config = self.config.copy()
+                    temp_config = dict(snapped_config)
                     if api_key:
-                        if "api_keys" not in temp_config: temp_config["api_keys"] = {}
+                        temp_config["api_keys"] = dict(temp_config.get("api_keys") or {})
                         temp_config["api_keys"][provider] = api_key
-                    if hasattr(self, "local_providers_data"):
-                        temp_config["local_providers"] = self.local_providers_data
-                    if hasattr(self, "custom_providers_data"):
-                        temp_config["custom_providers"] = self.custom_providers_data
-                    if "models" not in temp_config: temp_config["models"] = {}
+                    if snapped_local_providers:
+                        temp_config["local_providers"] = snapped_local_providers
+                    if snapped_custom_providers:
+                        temp_config["custom_providers"] = snapped_custom_providers
+                    temp_config["models"] = dict(temp_config.get("models") or {})
                     temp_config["models"][provider] = model_name
 
                     if provider == "local":
@@ -1049,13 +1060,16 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                     
                 # Update UI to result
                 def _end(c=combobox, s=status_label, st=status, d=detail, m=model_name, p=provider):
-                    c.setEnabled(True)
-                    if s:
-                        color = "green" if "Success" in st else "red"
-                        PERSISTENT_TEST_STATUSES[p] = (st, d, color, m)
-                        s.setText(st)
-                        s.setToolTip(d)
-                        s.setStyleSheet(f"font-weight: bold; color: {color}; margin-left: 5px;")
+                    color = "green" if "Success" in st else "red"
+                    PERSISTENT_TEST_STATUSES[p] = (st, d, color, m)
+                    try:
+                        c.setEnabled(True)
+                        if s:
+                            s.setText(st)
+                            s.setToolTip(d)
+                            s.setStyleSheet(f"font-weight: bold; color: {color}; margin-left: 5px;")
+                    except RuntimeError:
+                        pass
                 mw.taskman.run_on_main(lambda _fn=_end: _safe_main(_fn, self))
                 
             def _done_all():
@@ -1226,9 +1240,9 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         name = dlg.name_edit.text().strip()
         api_key = dlg.key_edit.text().strip()
         if old_name and old_name != name:
-            del self.custom_providers_data[old_name]
-            if hasattr(self, "api_key_edits") and old_name in self.api_key_edits:
-                del self.api_key_edits[old_name]
+            self.custom_providers_data.pop(old_name, None)
+            if hasattr(self, "api_key_edits"):
+                self.api_key_edits.pop(old_name, None)
             self._rename_provider(old_name, name)
         self.custom_providers_data[name] = {
             "url": dlg.url_edit.text().strip(),
@@ -1274,7 +1288,7 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
         item = self.custom_list.currentItem()
         if not item: return
         name = item.text()
-        del self.custom_providers_data[name]
+        self.custom_providers_data.pop(name, None)
         self.refresh_custom_list()
         
     def on_restore_current_tab(self):
@@ -1353,12 +1367,19 @@ class ConfigDialog(QDialog, GeneralTabMixin, ProvidersTabMixin, AdvancedTabMixin
                 w = item.widget()
                 if w: w.deleteLater()
         self.model_edits = {}
+        self.api_key_edits = {}
+        self.provider_widgets = {}
+        if hasattr(self, "provider_timeout_spins"):
+            self.provider_timeout_spins = {}
         for p in default_priority:
             w = ProviderRowWidget(p, self)
             model_name = models.get(p, DEFAULT_MODELS.get(p, ""))
             if w.edit.findText(model_name) == -1: w.edit.addItem(model_name)
             w.edit.setCurrentText(model_name)
             self.model_edits[p] = w.edit
+            self.provider_widgets[p] = w
+            if hasattr(self, "provider_timeout_spins"):
+                self.provider_timeout_spins[p] = w.timeout_spin
             self.models_layout.addWidget(w)
         tooltip("Provider defaults restored.")
 
@@ -2256,13 +2277,10 @@ def _build_orphans_cleanup_dialog(parent, orphaned_hints, parser):
                 val = note[f_name]
                 if not isinstance(val, str) or parser.json_class not in val:
                     continue
-                pattern = re.compile(
-                    rf'<div\b[^>]*class=["\'][^"\']*{parser.json_class}[^"\']*["\'][^>]*>(.*?)</div>',
-                    flags=re.DOTALL | re.IGNORECASE,
-                )
+                from ..card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
                 new_val = val
                 field_changed = False
-                matches = list(pattern.finditer(val))
+                matches = list(_cp_iter_hint_blocks(val))
                 for match in reversed(matches):
                     block_html = match.group(0)
                     raw_payload = match.group(1)
@@ -2437,41 +2455,60 @@ def _safe_main(fn, owner=None):
         pass
 
 
-def _confirm_modeless(parent, title, text, on_proceed, on_cancel=None):
+def _confirm_modeless(parent, title, text, on_proceed, on_cancel=None, destructive=None):
     """Show a Proceed/Cancel confirmation without blocking Anki.
 
     Replacement for askUser gates on long operations: nothing runs
     until Proceed is clicked, but the reviewer/browser stay usable
-    while the confirmation sits open.
+    while the confirmation sits open. Uses QDialogButtonBox so button
+    ordering adapts to KDE, GNOME, macOS, and Windows HIG conventions,
+    and routes Escape/window-close to ``on_cancel``.
     """
-    from aqt.qt import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+    from aqt.qt import QDialog, QVBoxLayout, QLabel, QDialogButtonBox, Qt
     dlg = QDialog(_live_widget(parent))
     dlg.setWindowTitle(title)
     dlg.setModal(False)
+    dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
     layout = QVBoxLayout(dlg)
     lbl = QLabel(text)
     lbl.setWordWrap(True)
     layout.addWidget(lbl)
-    row = QHBoxLayout()
-    cancel_btn = QPushButton("Cancel")
-    proceed_btn = QPushButton("Proceed")
-    proceed_btn.setDefault(True)
-    row.addWidget(cancel_btn)
-    row.addWidget(proceed_btn)
-    layout.addLayout(row)
+
+    if destructive is None:
+        _low = f"{title} {text}".lower()
+        destructive = any(tok in _low for tok in ("warning", "remove", "delete", "clear", "reset", "restore", "discard"))
+
+    btn_box = QDialogButtonBox(dlg)
+    proceed_btn = btn_box.addButton("Proceed", QDialogButtonBox.ButtonRole.AcceptRole)
+    cancel_btn = btn_box.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
+    if destructive:
+        # HIG standard: default focus on Cancel for destructive/reset actions.
+        cancel_btn.setDefault(True)
+        cancel_btn.setFocus()
+    else:
+        proceed_btn.setDefault(True)
+    layout.addWidget(btn_box)
     dlg.setLayout(layout)
 
-    def _proceed_clicked():
-        dlg.close()
+    handled = {"done": False}
+
+    def _on_accept():
+        if handled["done"]:
+            return
+        handled["done"] = True
+        dlg.accept()
         on_proceed()
 
-    def _cancel_clicked():
-        dlg.close()
+    def _on_reject():
+        if handled["done"]:
+            return
+        handled["done"] = True
         if on_cancel is not None:
             on_cancel()
 
-    proceed_btn.clicked.connect(_proceed_clicked)
-    cancel_btn.clicked.connect(_cancel_clicked)
+    proceed_btn.clicked.connect(_on_accept)
+    cancel_btn.clicked.connect(dlg.reject)
+    dlg.rejected.connect(_on_reject)
     dlg.show()
     return dlg
 

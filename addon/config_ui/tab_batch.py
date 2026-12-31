@@ -1042,7 +1042,14 @@ class BatchTabMixin:
                 on_cancel=lambda: self.regen_status_label.setText("Cancelled."))
 
         def _regen_chunk():
-            if getattr(self, "_regen_scan_cancelled", False):
+            try:
+                from aqt.qt import sip as _sip
+                if _sip.isdeleted(self):
+                    gen.close()
+                    return
+            except Exception:
+                pass
+            if not getattr(mw, "col", None) or getattr(self, "_regen_scan_cancelled", False):
                 gen.close()
                 _finish_regen_scan(None)
                 return
@@ -1058,10 +1065,14 @@ class BatchTabMixin:
                     _finish_regen_scan([])
                     return
                 scan_state.update(scanned=scanned, total=total, matched=matched)
-            self.regen_progress_bar.setMaximum(scan_state["total"] or 1)
-            self.regen_progress_bar.setValue(scan_state["scanned"])
-            self.regen_status_label.setText(
-                f"Scanning for '{model}'… {scan_state['scanned']}/{scan_state['total']} (matched {scan_state['matched']})")
+            try:
+                self.regen_progress_bar.setMaximum(scan_state["total"] or 1)
+                self.regen_progress_bar.setValue(scan_state["scanned"])
+                self.regen_status_label.setText(
+                    f"Scanning for '{model}'… {scan_state['scanned']}/{scan_state['total']} (matched {scan_state['matched']})")
+            except RuntimeError:
+                gen.close()
+                return
             QTimer.singleShot(0, _regen_chunk)
 
         QTimer.singleShot(0, _regen_chunk)
@@ -1431,8 +1442,9 @@ class BatchTabMixin:
                                         for fval in (fields or []):
                                             if not isinstance(fval, str):
                                                 continue
-                                            for m in _re.finditer(r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>', fval, _re.DOTALL | _re.IGNORECASE):
-                                                raw = _html.unescape(m.group(1) or "")
+                                            from ..card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
+                                            for _bm in _cp_iter_hint_blocks(fval):
+                                                raw = _html.unescape(_bm.group(1) or "")
                                                 try:
                                                     parsed = _safe_loads(raw)
                                                 except Exception:
@@ -1492,6 +1504,12 @@ class BatchTabMixin:
                             yield ("card", processed_cards, processed_cards)
                         return (final_ids, skipped_count)
                     def _fallback_scan_gen():
+                        from ..reviewer_hooks import (
+                            _get_card_from_collection,
+                            card_has_hints,
+                            _card_saved_version,
+                            _version_less_than,
+                        )
                         final_ids = []
                         skipped_count = 0
                         for i, cid in enumerate(source_cids):
@@ -1522,6 +1540,18 @@ class BatchTabMixin:
 
                     def _scan_chunk():
                         nonlocal scan_gen
+                        try:
+                            from aqt.qt import sip as _sip
+                            if _sip.isdeleted(self) or _sip.isdeleted(progress):
+                                return
+                        except Exception:
+                            pass
+                        if not getattr(mw, "col", None):
+                            try:
+                                progress.close()
+                            except Exception:
+                                pass
+                            return
                         if progress.wasCanceled():
                             logger.info("AI-Hints Batch: Scanning canceled by user.")
                             progress.close()

@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import shutil
@@ -112,13 +113,16 @@ def resolve_data_file(filename: str) -> str:
 
 
 _config_cache = {}
+_config_cache_lock = threading.Lock()
+_META_MISSING = object()
 
 
 def _invalidate_config_cache(addon_package=None):
-    if addon_package is None:
-        _config_cache.clear()
-    else:
-        _config_cache.pop(addon_package, None)
+    with _config_cache_lock:
+        if addon_package is None:
+            _config_cache.clear()
+        else:
+            _config_cache.pop(addon_package, None)
 
 
 def escape_search_quoted(text) -> str:
@@ -157,20 +161,47 @@ def get_cached_config(addon_package):
         return {}
     if mw is None or "Mock" in type(mw).__name__:
         try:
-            return mw.addonManager.getConfig(addon_package) or {}
+            config = mw.addonManager.getConfig(addon_package) or {}
+            return config if isinstance(config, dict) else {}
         except Exception:
             return {}
     key = (_stat_key(_meta_path()), _stat_key(os.path.join(_ADDON_DIR, "config.json")))
-    hit = _config_cache.get(addon_package)
-    if hit is not None and hit[0] == key:
-        return dict(hit[1])
+    with _config_cache_lock:
+        hit = _config_cache.get(addon_package)
+        if hit is not None and hit[0] == key:
+            return copy.deepcopy(hit[1])
     try:
         config = mw.addonManager.getConfig(addon_package) or {}
+        if not isinstance(config, dict):
+            return {}
     except Exception:
         return {}
-    master = dict(config)
-    _config_cache[addon_package] = (key, master)
-    return dict(master)
+    master = copy.deepcopy(config)
+    with _config_cache_lock:
+        _config_cache[addon_package] = (key, master)
+    return copy.deepcopy(master)
+
+
+def _read_meta_config_checked():
+    """Read meta.json, returning ``_META_MISSING`` on FileNotFoundError and
+    ``None`` on transient read/JSON/schema errors so callers never treat an
+    unreadable existing file as an empty fresh install."""
+    try:
+        with open(_meta_path(), encoding="utf-8") as f:
+            meta = json.load(f)
+    except FileNotFoundError:
+        return _META_MISSING
+    except Exception as e:
+        logger.error(f"AI-Hints: read_meta_config() could not read {_meta_path()}: {e}")
+        return None
+    if not isinstance(meta, dict):
+        logger.error(f"AI-Hints: read_meta_config() got non-dict meta from {_meta_path()}")
+        return None
+    config = meta.get("config")
+    if not isinstance(config, dict):
+        logger.error(f"AI-Hints: read_meta_config() got no 'config' dict in {_meta_path()}")
+        return None
+    return config
 
 
 def read_meta_config():
@@ -183,24 +214,8 @@ def read_meta_config():
     ``__file__``) bypasses that name-based lookup entirely, so the dialog
     and batch code always start from the actual on-disk config.
     """
-    try:
-        with open(_meta_path(), encoding="utf-8") as f:
-            meta = json.load(f)
-    except FileNotFoundError:
-        # Fresh install: Anki creates meta.json on first config save, so a
-        # missing file just means "defaults", not an error.
-        return None
-    except Exception as e:
-        logger.error(f"AI-Hints: read_meta_config() could not read {_meta_path()}: {e}")
-        return None
-    if not isinstance(meta, dict):
-        logger.error(f"AI-Hints: read_meta_config() got non-dict meta from {_meta_path()}")
-        return None
-    config = meta.get("config")
-    if not isinstance(config, dict):
-        logger.error(f"AI-Hints: read_meta_config() got no 'config' dict in {_meta_path()}")
-        return None
-    return config
+    res = _read_meta_config_checked()
+    return None if res is _META_MISSING else res
 
 
 def atomic_write_json(path, data):
@@ -246,14 +261,19 @@ def get_orphans_check_time():
     Stored in its own sidecar file; on first use a legacy value left in
     meta.json is migrated over so existing state is preserved.
     """
-    data = read_json_file(_orphans_state_path(), {})
-    if isinstance(data, dict) and data.get("last_orphans_check_time"):
-        return int(data["last_orphans_check_time"])
+    with _write_lock:
+        data = read_json_file(_orphans_state_path(), {})
+        if isinstance(data, dict) and data.get("last_orphans_check_time"):
+            try:
+                return int(data["last_orphans_check_time"])
+            except (TypeError, ValueError):
+                pass
     try:
         legacy = (read_meta_config() or {}).get("last_orphans_check_time", 0) or 0
         if legacy:
-            set_orphans_check_time(legacy)
-            return int(legacy)
+            legacy_int = int(legacy)
+            set_orphans_check_time(legacy_int)
+            return legacy_int
     except Exception:
         pass
     return 0
@@ -261,11 +281,12 @@ def get_orphans_check_time():
 
 def set_orphans_check_time(ts):
     """Record the orphan-hint scan timestamp in orphan_scan_state.json."""
-    data = read_json_file(_orphans_state_path(), {}) or {}
-    if not isinstance(data, dict):
-        data = {}
-    data["last_orphans_check_time"] = int(ts)
-    atomic_write_json(_orphans_state_path(), data)
+    with _write_lock:
+        data = read_json_file(_orphans_state_path(), {}) or {}
+        if not isinstance(data, dict):
+            data = {}
+        data["last_orphans_check_time"] = int(ts)
+        atomic_write_json(_orphans_state_path(), data)
 
 
 def _log_write(addon_package, mode, on_disk, merged, changed_keys=None):
@@ -334,14 +355,15 @@ def write_pretty_config(addon_package, config):
     """
     from aqt import mw
 
-    target = dict(config or {})
-    on_disk = read_meta_config() or {}
-    try:
-        mw.addonManager.writeConfig(addon_package, target)
-        _invalidate_config_cache(addon_package)
-        _log_write(addon_package, "addonManager(full-replace)", on_disk, target)
-    except Exception as e:
-        logger.error(f"AI-Hints: write_pretty_config via addonManager failed: {e}")
+    with _write_lock:
+        target = dict(config or {})
+        on_disk = read_meta_config() or {}
+        try:
+            mw.addonManager.writeConfig(addon_package, target)
+            _invalidate_config_cache(addon_package)
+            _log_write(addon_package, "addonManager(full-replace)", on_disk, target)
+        except Exception as e:
+            logger.error(f"AI-Hints: write_pretty_config via addonManager failed: {e}")
 
 
 
@@ -401,7 +423,14 @@ def write_pretty_config_preserve_keys(addon_package, config):
        available without creating a backup on every config save.
     """
     with _write_lock:
-        on_disk = read_meta_config() or {}
+        raw_on_disk = _read_meta_config_checked()
+        if raw_on_disk is None:
+            logger.error(
+                "AI-Hints: aborting preserve-merge config write because existing "
+                "meta.json could not be read/parsed (refusing to overwrite with partial data)."
+            )
+            return False
+        on_disk = {} if raw_on_disk is _META_MISSING else raw_on_disk
         incoming = dict(config or {})
 
         # Preserved = on-disk keys the incoming snapshot did NOT mention. A large

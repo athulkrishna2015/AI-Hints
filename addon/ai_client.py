@@ -56,12 +56,9 @@ def _blacklist_path() -> str:
 
 def _write_blacklist_file(data):
     """Atomically write the blacklist payload to blacklist.json."""
+    from .config_io import atomic_write_json
     with _blacklist_lock:
-        path = _blacklist_path()
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        atomic_write_json(_blacklist_path(), data)
 
 LOG_SYSTEM_PROMPT_CHARS = 120
 
@@ -86,6 +83,8 @@ def _extract_system_text(data: Any) -> str:
                 if isinstance(block, dict) and isinstance(block.get("text"), str):
                     return block["text"]
         si = data.get("system_instruction")
+        if isinstance(si, str):
+            return si
         if isinstance(si, dict):
             parts = si.get("parts")
             if isinstance(parts, list) and parts:
@@ -123,7 +122,9 @@ def _elide_system(data: Any, sys_hash: str) -> Any:
             else block
             for block in out["system"]
         ]
-    if isinstance(out.get("system_instruction"), dict):
+    if isinstance(out.get("system_instruction"), str):
+        out["system_instruction"] = marker
+    elif isinstance(out.get("system_instruction"), dict):
         out["system_instruction"] = {"parts": [{"text": marker}]}
     return out
 
@@ -385,26 +386,30 @@ def _check_network_online(force: bool = False) -> bool:
     # foreground generation without a corresponding offline transition.
     return _NETWORK_STATE["online"] is not False
 
+_monitor_lock = threading.Lock()
+
+
 def _start_network_monitor():
     """Starts a background thread to periodically update network status (once)."""
     global _monitor_thread
-    if _monitor_thread is not None and _monitor_thread.is_alive():
-        return
+    with _monitor_lock:
+        if _monitor_thread is not None and _monitor_thread.is_alive():
+            return
 
-    def monitor():
-        _sleep_event = threading.Event()
-        while True:
-            _check_network_online()
-            # Poll fast while offline so generation resumes within seconds of the
-            # connection coming back; back off to the normal interval when online.
-            # ponytail: single flag flip, not an event-driven watcher - a real
-            # socket/connectivity-notify listener would need per-platform code.
-            retrying_probe = _NETWORK_STATE.get("offline_failures", 0) > 0
-            _sleep_event.wait(3 if _NETWORK_STATE["online"] is False or retrying_probe else 30)
+        def monitor():
+            _sleep_event = threading.Event()
+            while True:
+                _check_network_online()
+                # Poll fast while offline so generation resumes within seconds of the
+                # connection coming back; back off to the normal interval when online.
+                # ponytail: single flag flip, not an event-driven watcher - a real
+                # socket/connectivity-notify listener would need per-platform code.
+                retrying_probe = _NETWORK_STATE.get("offline_failures", 0) > 0
+                _sleep_event.wait(3 if _NETWORK_STATE["online"] is False or retrying_probe else 30)
 
-    _monitor_thread = threading.Thread(target=monitor, daemon=True)
-    _monitor_thread.name = "AI-Hints-NetworkMonitor"
-    _monitor_thread.start()
+        _monitor_thread = threading.Thread(target=monitor, daemon=True)
+        _monitor_thread.name = "AI-Hints-NetworkMonitor"
+        _monitor_thread.start()
 
 
 # Started lazily on first AIClient construction / callback registration
@@ -1515,6 +1520,7 @@ class AIClient:
 
     def _call_provider(self, provider: str, system_prompt: str, prompt: str, override_model: str = "") -> Dict[str, List[str]]:
         previous_provider = self._request_provider
+        previous_model = self._request_model
         self._request_provider = provider
         custom_providers = self.config.get("custom_providers") or {}
         if not isinstance(custom_providers, dict):
@@ -1537,6 +1543,7 @@ class AIClient:
                 return self._call_openai_compatible(provider, system_prompt, prompt, override_model=override_model)
         finally:
             self._request_provider = previous_provider
+            self._request_model = previous_model
 
     @staticmethod
     def _reasoning_rejected(code, body) -> bool:
@@ -1576,8 +1583,11 @@ class AIClient:
         if not isinstance(custom_cfg, dict):
             custom_cfg = {}
         url = str(custom_cfg.get("url", "") or "").strip()
-        if url and not url.endswith("/chat/completions"):
-            url = url.rstrip("/") + "/chat/completions"
+        if url:
+            parts = urllib.parse.urlsplit(url)
+            if not parts.path.rstrip("/").endswith("/chat/completions"):
+                new_path = parts.path.rstrip("/") + "/chat/completions"
+                url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, parts.fragment))
         
         keys = self._api_keys_for_custom(provider_name, custom_cfg)
         if not keys:
@@ -2950,51 +2960,61 @@ class AIClient:
         blacklist.json is absent, so existing cooldowns are preserved.
         """
         global _BLACKLIST_LOADED
-        _BLACKLIST_LOADED = True
-        data = None
-        try:
-            path = _blacklist_path()
-            if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-            else:
-                # Migrate legacy meta.json storage into the dedicated file.
-                from .config_io import read_meta_config
-                legacy = (read_meta_config() or {}).get("model_blacklist_data")
-                if isinstance(legacy, dict):
-                    data = legacy
-                    try:
-                        _write_blacklist_file(data)
-                    except Exception:
-                        pass
-        except Exception as e:
-            logger.error(f"AI-Hints: Failed to load blacklist: {e}")
-            return
+        with _blacklist_lock:
+            if _BLACKLIST_LOADED:
+                return
+            data = None
+            migrate_legacy = False
+            try:
+                path = _blacklist_path()
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        data = json.load(f)
+                else:
+                    # Migrate legacy meta.json storage into the dedicated file.
+                    from .config_io import read_meta_config
+                    legacy = (read_meta_config() or {}).get("model_blacklist_data")
+                    if isinstance(legacy, dict):
+                        data = legacy
+                        migrate_legacy = True
+            except Exception as e:
+                logger.error(f"AI-Hints: Failed to load blacklist: {e}")
+                return
 
-        if not isinstance(data, dict):
-            return
+            if isinstance(data, dict):
+                try:
+                    now = time.time()
+                    if data.get("version") == 3:
+                        expiries = data.get("combos_expiries", {})
+                        streaks = data.get("streaks", {})
 
-        try:
-            now = time.time()
-            with _blacklist_lock:
-                FAILED_COMBOS_CACHE.clear()
-                RATE_LIMIT_STREAK.clear()
+                        if isinstance(expiries, dict):
+                            for key, expiry in expiries.items():
+                                parts = key.split("|", 2)
+                                if len(parts) == 3 and isinstance(expiry, (int, float)) and expiry > now:
+                                    combo = (parts[0], parts[1], parts[2])
+                                    existing = FAILED_COMBOS_CACHE.get(combo, 0)
+                                    if expiry > existing:
+                                        FAILED_COMBOS_CACHE[combo] = expiry
 
-                if data.get("version") == 3:
-                    expiries = data.get("combos_expiries", {})
-                    streaks = data.get("streaks", {})
+                        if isinstance(streaks, dict):
+                            for key, streak in streaks.items():
+                                parts = key.split("|", 2)
+                                if len(parts) == 3 and isinstance(streak, int):
+                                    combo = (parts[0], parts[1], parts[2])
+                                    if streak > RATE_LIMIT_STREAK.get(combo, 0):
+                                        RATE_LIMIT_STREAK[combo] = streak
+                except Exception as e:
+                    logger.error(f"AI-Hints: Failed to parse blacklist: {e}")
+                    return
 
-                    for key, expiry in expiries.items():
-                        parts = key.split("|")
-                        if len(parts) == 3 and expiry > now:
-                            FAILED_COMBOS_CACHE[(parts[0], parts[1], parts[2])] = expiry
+            _BLACKLIST_LOADED = True
 
-                    for key, streak in streaks.items():
-                        parts = key.split("|")
-                        if len(parts) == 3:
-                            RATE_LIMIT_STREAK[(parts[0], parts[1], parts[2])] = streak
-        except Exception as e:
-            logger.error(f"AI-Hints: Failed to parse blacklist: {e}")
+        if migrate_legacy and isinstance(data, dict):
+            try:
+                _write_blacklist_file(data)
+            except Exception:
+                pass
 
     def _extract_retry_delay(self, provider: str, model: str, api_key: str, error: urllib.error.HTTPError, body: str) -> float:
         """
@@ -3390,11 +3410,15 @@ class AIClient:
                 if custom_url:
                     models_url = str(custom_cfg.get("models_url", "") or "").strip()
                     if not models_url:
-                        models_url = custom_url
-                        if models_url.endswith("/chat/completions"):
-                            models_url = models_url.replace("/chat/completions", "/models")
-                        elif not models_url.endswith("/models"):
-                            models_url = models_url.rstrip("/") + "/models"
+                        parts = urllib.parse.urlsplit(custom_url)
+                        clean_path = parts.path.rstrip("/")
+                        if clean_path.endswith("/chat/completions"):
+                            new_path = clean_path[: -len("/chat/completions")] + "/models"
+                        elif not clean_path.endswith("/models"):
+                            new_path = clean_path + "/models"
+                        else:
+                            new_path = parts.path
+                        models_url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, new_path, parts.query, parts.fragment))
                     if not models_url.startswith(("http://", "https://")):
                         continue
                     custom_headers = custom_cfg.get("headers", {})
@@ -3463,7 +3487,12 @@ class AIClient:
                         result = self._get_json(url, headers)
                         for m in result.get("models", []):
                             name = m.get("name", "")
-                            if "generateContent" in m.get("supportedGenerationMethods", []):
+                            methods = m.get("supportedGenerationMethods", []) or []
+                            supports_gen = (
+                                "generateContent" in methods
+                                or any(isinstance(mt, str) and "interaction" in mt.lower() for mt in methods)
+                            )
+                            if supports_gen:
                                 if name.startswith("models/"):
                                     name = name[7:]
                                 if name:

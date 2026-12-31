@@ -8,11 +8,20 @@ log_context = threading.local()
 LOG_FILENAME = "ai_hints.log"
 
 
+_handler_lock = threading.Lock()
+
+
 class ContextFilter(logging.Filter):
     def filter(self, record):
         source = getattr(log_context, "source", None)
-        if source:
-            record.msg = f"[{source.upper()}] {record.msg}"
+        if source and not getattr(record, "_ai_hints_ctx_applied", False):
+            prefix = f"[{source.upper()}] "
+            if isinstance(record.msg, str):
+                if not record.msg.startswith(prefix):
+                    record.msg = prefix + record.msg
+            else:
+                record.msg = f"{prefix}{record.msg}"
+            record._ai_hints_ctx_applied = True
         return True
 
 
@@ -93,35 +102,38 @@ def rebind_file_logging():
     exact same file. Rolls the previous session's content over so each
     session starts with a fresh ai_hints.log.
     """
-    # Detach existing file handlers first.
-    for h in list(logger.handlers):
-        if isinstance(h, RotatingFileHandler):
-            try:
-                h.close()
-            except Exception:
-                pass
-            logger.removeHandler(h)
-    _add_context_filter(logger)
+    with _handler_lock:
+        # Detach existing file handlers first.
+        for h in list(logger.handlers):
+            if isinstance(h, RotatingFileHandler):
+                try:
+                    h.close()
+                except Exception:
+                    pass
+                logger.removeHandler(h)
+        _add_context_filter(logger)
 
-    log_file = _log_path()
-    try:
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
-    except Exception:
-        pass
-    try:
-        handler = _build_file_handler(log_file)
-    except Exception as e:
-        logger.error(f"AI-Hints: could not attach file log handler at {log_file}: {e}")
+        log_file = _log_path()
+        try:
+            parent = os.path.dirname(log_file)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+        except Exception:
+            pass
+        try:
+            handler = _build_file_handler(log_file)
+        except Exception as e:
+            logger.error(f"AI-Hints: could not attach file log handler at {log_file}: {e}")
+            return log_file
+        logger.addHandler(handler)
+
+        # Force a rotation on startup so each Anki session starts with a fresh ai_hints.log
+        try:
+            if os.path.exists(log_file) and os.path.getsize(log_file) > 0:
+                handler.doRollover()
+        except Exception:
+            pass
         return log_file
-    logger.addHandler(handler)
-
-    # Force a rotation on startup so each Anki session starts with a fresh ai_hints.log
-    try:
-        if os.path.exists(log_file) and os.path.getsize(log_file) > 0:
-            handler.doRollover()
-    except Exception:
-        pass
-    return log_file
 
 
 logger = get_logger()
@@ -142,34 +154,37 @@ def clear_log_file():
     Keep ``.1`` through ``.3`` as the three session backups instead of
     deleting them when auto-clear is enabled.
     """
-    # Detach file handlers before deleting their files.
-    for h in list(logger.handlers):
-        if isinstance(h, RotatingFileHandler):
-            try:
-                h.close()
-            except Exception:
-                pass
-            logger.removeHandler(h)
+    with _handler_lock:
+        # Detach file handlers before deleting their files.
+        for h in list(logger.handlers):
+            if isinstance(h, RotatingFileHandler):
+                try:
+                    h.close()
+                except Exception:
+                    pass
+                logger.removeHandler(h)
 
-    base = _log_path()
-    removed = False
-    try:
-        if os.path.exists(base):
-            os.remove(base)
-            removed = True
-    except OSError:
-        pass
-
-    try:
-        logger.addHandler(_build_file_handler(base))
-    except Exception:
-        # Never leave the logger handler-less (all session logging lost):
-        # recreate the data dir and retry once before giving up.
+        base = _log_path()
+        removed = False
         try:
-            os.makedirs(os.path.dirname(base), exist_ok=True)
+            if os.path.exists(base):
+                os.remove(base)
+                removed = True
+        except OSError:
+            pass
+
+        try:
             logger.addHandler(_build_file_handler(base))
         except Exception:
-            pass
+            # Never leave the logger handler-less (all session logging lost):
+            # recreate the data dir and retry once before giving up.
+            try:
+                parent = os.path.dirname(base)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                logger.addHandler(_build_file_handler(base))
+            except Exception:
+                pass
     logger.info("New session started. Log cleared." if removed else "New session started. Log rotated.")
 
 

@@ -457,10 +457,12 @@ class CustomProviderDialog(QDialog):
                 _finish_accept()
                 return
 
+            snapped_provider_name = self.name_edit.text().strip() or "custom"
+
             def _runner():
                 models = None
                 try:
-                    models = client.fetch_models(self.name_edit.text().strip() or "custom")
+                    models = client.fetch_models(snapped_provider_name)
                 except Exception:
                     models = None
 
@@ -535,6 +537,7 @@ class ProviderRowWidget(QWidget):
         
         # Edit Provider button
         self.edit_provider_btn = QPushButton("✏️")
+        self.edit_provider_btn.setAccessibleName(f"Edit {provider.capitalize()} provider")
         self.edit_provider_btn.setToolTip(f"Edit {provider.capitalize()} provider settings (endpoint, key, model, headers, body params)")
         self.edit_provider_btn.setFixedWidth(30)
         self.edit_provider_btn.setStyleSheet("padding: 2px;")
@@ -543,6 +546,7 @@ class ProviderRowWidget(QWidget):
         
         # Remove Provider button
         self.remove_provider_btn = QPushButton("🗑️")
+        self.remove_provider_btn.setAccessibleName(f"Remove {provider.capitalize()} provider")
         self.remove_provider_btn.setToolTip(f"Remove {provider.capitalize()} provider")
         self.remove_provider_btn.setFixedWidth(30)
         self.remove_provider_btn.setStyleSheet("padding: 2px;")
@@ -579,6 +583,7 @@ class ProviderRowWidget(QWidget):
 
         # Keys Management Button
         self.manage_keys_btn = QPushButton("🔑")
+        self.manage_keys_btn.setAccessibleName(f"Manage {provider.capitalize()} API keys")
         self.manage_keys_btn.setToolTip("Manage Multiple API Keys...")
         self.manage_keys_btn.setFixedWidth(30)
         self.manage_keys_btn.setStyleSheet("padding: 2px;")
@@ -592,6 +597,7 @@ class ProviderRowWidget(QWidget):
 
         # Eye Button
         self.eye_btn = QPushButton("👁️")
+        self.eye_btn.setAccessibleName(f"Toggle {provider.capitalize()} API key visibility")
         self.eye_btn.setToolTip("Toggle API Key visibility")
         self.eye_btn.setFixedWidth(30)
         self.eye_btn.setStyleSheet("padding: 2px;")
@@ -602,6 +608,8 @@ class ProviderRowWidget(QWidget):
 
         # Up button
         self.up_btn = QPushButton("▲")
+        self.up_btn.setAccessibleName(f"Move {provider.capitalize()} up")
+        self.up_btn.setToolTip(f"Move {provider.capitalize()} higher in fallback priority")
         self.up_btn.setFixedWidth(30)
         self.up_btn.setStyleSheet("padding: 2px;")
         self.up_btn.clicked.connect(lambda: self.parent_dialog.move_provider_row(self, -1))
@@ -609,6 +617,8 @@ class ProviderRowWidget(QWidget):
 
         # Down button
         self.down_btn = QPushButton("▼")
+        self.down_btn.setAccessibleName(f"Move {provider.capitalize()} down")
+        self.down_btn.setToolTip(f"Move {provider.capitalize()} lower in fallback priority")
         self.down_btn.setFixedWidth(30)
         self.down_btn.setStyleSheet("padding: 2px;")
         self.down_btn.clicked.connect(lambda: self.parent_dialog.move_provider_row(self, 1))
@@ -825,7 +835,7 @@ class ProviderRowWidget(QWidget):
             custom_providers.pop(self.provider, None)
             if hasattr(self.parent_dialog, "custom_providers_data"):
                 self.parent_dialog.custom_providers_data = custom_providers
-            self.parent_dialog.config.get("api_keys", {}).pop(self.provider, None)
+            (self.parent_dialog.config.get("api_keys") or {}).pop(self.provider, None)
             if hasattr(self.parent_dialog, "api_key_edits") and self.provider in self.parent_dialog.api_key_edits:
                 del self.parent_dialog.api_key_edits[self.provider]
             self.setParent(None)
@@ -914,8 +924,17 @@ class ProviderRowWidget(QWidget):
                     self.parent_dialog.model_timeouts_data[self.provider] = new_timeouts
 
                 # Per-model parameters edited in the dialog's Model Parameters panel
+                # Merge only this provider's keys so concurrent edits to other providers are preserved.
                 if hasattr(self.parent_dialog, "model_variants_data"):
-                    self.parent_dialog.model_variants_data = self.fallback_dialog.get_variant_overrides()
+                    existing_variants = dict(self.parent_dialog.model_variants_data or {})
+                    updated_variants = self.fallback_dialog.get_variant_overrides() or {}
+                    prefix = f"{self.provider}:"
+                    for k in [k for k in existing_variants if str(k).startswith(prefix)]:
+                        existing_variants.pop(k, None)
+                    for k, v in updated_variants.items():
+                        if str(k).startswith(prefix):
+                            existing_variants[k] = v
+                    self.parent_dialog.model_variants_data = existing_variants
                 tooltip(f"Updated fallback priority for {self.provider.capitalize()}")
             except (RuntimeError, AttributeError):
                 pass

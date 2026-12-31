@@ -1305,5 +1305,75 @@ console.log("\n--- TEST 41: TAP SHIELD BLOCKS STATIONARY TAPS WHILE SWIPES PASS 
     }
 }
 
+
+// =========================================================================
+// TEST 42: FOREIGN-CARD aiHintsSetGenerating DOES NOT CLEAR is_lingering
+// =========================================================================
+{
+    console.log("\n--- TEST 42: FOREIGN-CARD aiHintsSetGenerating ISOLATION ---");
+    createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: false });
+    eval(scriptContent);
+    window.aiHintsCurrentCard = { id: "card-A", ord: 0 };
+    window.aiHintsUiConfig = {
+        is_generating: true,
+        is_lingering: true,
+        generation_enabled: true,
+        show_on_card: true
+    };
+    window.aiHintsSetGenerating(false, "card-B", true, "Done", "");
+    if (!window.aiHintsUiConfig.is_lingering) {
+        throw new Error("Foreign-card aiHintsSetGenerating(false) must not clear active card is_lingering");
+    }
+    if (!window.aiHintsUiConfig.is_generating) {
+        throw new Error("Foreign-card aiHintsSetGenerating(false) must not clear active card is_generating");
+    }
+}
+
+// =========================================================================
+// TEST 43: CURRENCY RANGES PRESERVED & INVALID hints_font_size REJECTED
+// =========================================================================
+{
+    console.log("\n--- TEST 43: CURRENCY RANGES & FONT-SIZE VALIDATION ---");
+    const env = createMockDOM({ isAddonActive: true, hasData: false, isAnswerSide: false });
+    eval(scriptContent);
+    window.aiHintsSetup(
+        { id: "card-curr", ord: 0 },
+        {
+            hints: ["Costs $5 to $10 per item, and energy is $E=mc^2$."],
+            options: []
+        },
+        {
+            show_on_card: true,
+            auto_show_hints: true,
+            hints_font_size: "14px; background: red"
+        },
+        true
+    );
+    const rendered = env.getRendered().map(el => {
+        const lis = el.querySelectorAll ? el.querySelectorAll('li') : [];
+        return lis.map(li => li.innerHTML || li.textContent || "").join("\n") + "\n" + (el.innerHTML || el.textContent || "");
+    }).join("\n");
+    if (!rendered.includes("$5 to $10")) {
+        throw new Error("Currency range '$5 to $10' must not be mangled into math delimiters, got: " + rendered);
+    }
+    if (!rendered.includes("\\(E=mc^2\\)")) {
+        throw new Error("Real inline math '$E=mc^2$' must still convert to \\(...\\), got: " + rendered);
+    }
+    const styleEl = document.getElementById('ai-hints-unified-styles');
+    if (styleEl && String(styleEl.textContent || "").includes("background: red")) {
+        throw new Error("Invalid hints_font_size CSS injection must be rejected");
+    }
+}
+
+// =========================================================================
+// TEST 44: ESCAPE IN INLINE EDITOR CANCELS INSTEAD OF SAVING (HIG)
+// =========================================================================
+{
+    console.log("\n--- TEST 44: ESCAPE CANCELS INLINE EDIT ---");
+    if (!scriptContent.includes("if (key === 'escape') {\n                e.preventDefault();\n                cancelEdit();")) {
+        throw new Error("Escape key handler in inline editor must call cancelEdit() instead of saveEdit()");
+    }
+}
+
 console.log("\nALL JS TESTS PASSED."); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

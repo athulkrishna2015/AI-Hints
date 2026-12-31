@@ -750,9 +750,12 @@
         // Do this first so all downstream logic only needs to handle \( and \[.
         // $$ ... $$ → \[ ... \]  (display math)
         processed = processed.replace(/\$\$([^$]+?)\$\$/g, '\\[$1\\]');
-        // $ ... $ → \( ... \)  (inline math), but only when not already inside \(
-        // Avoid matching lone $ signs (currency) by requiring at least one non-space char
-        processed = processed.replace(/\$([^$\n]+?)\$/g, '\\($1\\)');
+        // $ ... $ → \( ... \)  (inline math), avoiding currency ranges like "$5 to $10"
+        // by rejecting leading/trailing whitespace and currency-like phrases starting with digits + prose.
+        processed = processed.replace(/(?<!\\)\$(?!\s)([^$\n]*?\S)\$(?!\d)/g, (match, inner) => {
+            if (/^\d[\d,.]*\s+[A-Za-z]/.test(inner)) return match;
+            return '\\(' + inner + '\\)';
+        });
         
         // Strip existing delimiters ONLY if the entire string is wrapped in them
         let hasOuterDelimiters = false;
@@ -1433,8 +1436,9 @@
             const s = document.createElement('style');
             s.id = 'ai-hints-unified-styles';
             let finalStyles = STYLES;
-            if (uiCfg && uiCfg.hints_font_size) {
-                finalStyles += `\n.ai-hints-container { font-size: ${uiCfg.hints_font_size} !important; }`;
+            if (uiCfg && typeof uiCfg.hints_font_size === 'string' &&
+                /^\d+(?:\.\d+)?(?:px|em|rem|%|pt)$/i.test(uiCfg.hints_font_size.trim())) {
+                finalStyles += `\n.ai-hints-container { font-size: ${uiCfg.hints_font_size.trim()} !important; }`;
             }
             s.textContent = finalStyles;
             document.head.appendChild(s);
@@ -2098,8 +2102,12 @@
                         if (matches) {
                             if (uiCfg.rate_good_on_correct) {
                                 const delay = typeof uiCfg.rate_good_delay_ms !== 'undefined' ? uiCfg.rate_good_delay_ms : 0;
+                                const scheduledCardId = String(cardId);
                                 if (window.aiHintsAutoRateTimeout) clearTimeout(window.aiHintsAutoRateTimeout);
                                 window.aiHintsAutoRateTimeout = setTimeout(() => {
+                                    window.aiHintsAutoRateTimeout = null;
+                                    const activeId = window.aiHintsCurrentCard ? String(window.aiHintsCurrentCard.id) : 'temp';
+                                    if (activeId !== scheduledCardId || !isAnswerSide()) return;
                                     if (typeof pycmd === 'function') {
                                         pycmd('ai_hints_rate_good');
                                     }
@@ -2108,8 +2116,12 @@
                         } else {
                             if (uiCfg.rate_again_on_wrong) {
                                 const delay = typeof uiCfg.rate_again_delay_ms !== 'undefined' ? uiCfg.rate_again_delay_ms : 1000;
+                                const scheduledCardId = String(cardId);
                                 if (window.aiHintsAutoRateTimeout) clearTimeout(window.aiHintsAutoRateTimeout);
                                 window.aiHintsAutoRateTimeout = setTimeout(() => {
+                                    window.aiHintsAutoRateTimeout = null;
+                                    const activeId = window.aiHintsCurrentCard ? String(window.aiHintsCurrentCard.id) : 'temp';
+                                    if (activeId !== scheduledCardId || !isAnswerSide()) return;
                                     if (typeof pycmd === 'function') {
                                         pycmd('ai_hints_rate_again');
                                     }
@@ -2210,7 +2222,7 @@
             const key = e.key.toLowerCase();
             const isCtrl = e.ctrlKey || e.metaKey;
 
-            // Save & close on Enter (no Shift) or Escape
+            // Save & close on Enter (no Shift); cancel & revert on Escape (HIG standard)
             if (key === 'enter' && !e.shiftKey) {
                 e.preventDefault();
                 saveEdit();
@@ -2218,7 +2230,7 @@
             }
             if (key === 'escape') {
                 e.preventDefault();
-                saveEdit();
+                cancelEdit();
                 return;
             }
 
@@ -2409,7 +2421,7 @@
         // blocked on its extended-deadline retry (distinct amber animation).
         if (active && status === 'Lingering' && isThisCard) {
             if (window.aiHintsUiConfig) window.aiHintsUiConfig.is_lingering = true;
-        } else if (!active || status !== 'Lingering') {
+        } else if (isThisCard && (!active || status !== 'Lingering')) {
             if (window.aiHintsUiConfig) window.aiHintsUiConfig.is_lingering = false;
         }
 
@@ -2483,8 +2495,8 @@
                         btn.textContent = useEmojis ? "❌" : ("❌ " + (status || "Failed"));
                         if (errorMsg) btn.title = errorMsg;
                         setTimeout(() => { if (!btn.isConnected || btn.classList.contains('ai-hints-btn-generating') || btn.classList.contains('ai-hints-btn-lingering')) return; btn.textContent = oldTxt; btn.title = ""; }, 3000);
-                    } else if (!active) {
-                        // Just finished normally
+                    } else if (!active && isThisCard) {
+                        // Just finished normally for this card
                         init();
                     }
                 }

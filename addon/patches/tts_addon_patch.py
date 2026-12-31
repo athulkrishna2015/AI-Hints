@@ -12,15 +12,58 @@ _AI_HINTS_DIV_RE = re.compile(
 )
 
 
+def _iter_ai_hints_div_spans(html: str):
+    """Yield (start, end) spans for depth-balanced ai-hints-json/ai-hints-container divs."""
+    if not html or ("ai-hints-json" not in html and "ai-hints-container" not in html):
+        return
+    open_re = re.compile(
+        r'<div\b[^>]*class=["\'][^"\']*(?:ai-hints-json|ai-hints-container)[^"\']*["\'][^>]*>',
+        flags=re.IGNORECASE,
+    )
+    tag_re = re.compile(r'<(/?)div\b[^>]*>', flags=re.IGNORECASE)
+    pos = 0
+    while True:
+        m = open_re.search(html, pos)
+        if not m:
+            break
+        depth = 1
+        scan = m.end()
+        end = -1
+        for tm in tag_re.finditer(html, scan):
+            if tm.group(1) == '/':
+                depth -= 1
+                if depth == 0:
+                    end = tm.end()
+                    break
+            else:
+                depth += 1
+        if end == -1:
+            break
+        yield m.start(), end
+        pos = end
+
+
 def _extract_ai_hints_div(html: str) -> str:
     """Return the first ai-hints div found in html, or empty string."""
-    m = _AI_HINTS_DIV_RE.search(html)
-    return m.group(0) if m else ""
+    for start, end in _iter_ai_hints_div_spans(html or ""):
+        return html[start:end]
+    return ""
 
 
 def _strip_ai_hints_divs(html: str) -> str:
-    """Remove all ai-hints divs from html."""
-    return _AI_HINTS_DIV_RE.sub("", html)
+    """Remove all ai-hints divs from html using depth-balanced matching."""
+    if not html:
+        return html or ""
+    spans = list(_iter_ai_hints_div_spans(html))
+    if not spans:
+        return html
+    out = []
+    last = 0
+    for start, end in spans:
+        out.append(html[last:start])
+        last = end
+    out.append(html[last:])
+    return "".join(out)
 
 
 def setup_tts_addon_patch():
@@ -35,6 +78,8 @@ def setup_tts_addon_patch():
         try:
             remove_codes_mod = importlib.import_module("428593773.bulk_add_voices.remove_codes")
             original_remove_codes_from_text = remove_codes_mod.remove_codes_from_text
+            if getattr(original_remove_codes_from_text, "_ai_hints_patched", False):
+                raise StopIteration
 
             def patched_remove_codes_from_text(text):
                 if text and '<' in text:
@@ -49,6 +94,7 @@ def setup_tts_addon_patch():
                         text = _strip_ai_hints_divs(text)
                 return original_remove_codes_from_text(text)
 
+            patched_remove_codes_from_text._ai_hints_patched = True
             remove_codes_mod.remove_codes_from_text = patched_remove_codes_from_text
             logger.info("AI-Hints: Successfully patched PiperTTS remove_codes_from_text to strip AI data.")
 
@@ -59,6 +105,8 @@ def setup_tts_addon_patch():
                 logger.info("AI-Hints: Successfully patched PiperTTS subprocess_piper.remove_codes_from_text.")
             except ModuleNotFoundError:
                 pass
+        except StopIteration:
+            pass
         except ModuleNotFoundError:
             logger.debug("AI-Hints: PiperTTS (428593773) remove_codes module not found. Skipping patch.")
         except Exception as e:
@@ -68,6 +116,8 @@ def setup_tts_addon_patch():
     try:
         add_audio_mod = importlib.import_module("428593773.add_cards.add_audio_to_card")
         original_on_success = add_audio_mod.on_success
+        if getattr(original_on_success, "_ai_hints_patched", False):
+            raise StopIteration
 
         def patched_on_success(webview, start_time):
             original_on_success(webview, start_time)
@@ -79,8 +129,11 @@ def setup_tts_addon_patch():
             except Exception as ex:
                 logger.error(f"AI-Hints: Failed to reload editor in patched on_success: {ex}")
 
+        patched_on_success._ai_hints_patched = True
         add_audio_mod.on_success = patched_on_success
         logger.info("AI-Hints: Successfully patched PiperTTS on_success to reload editor note.")
+    except StopIteration:
+        pass
     except ModuleNotFoundError:
         logger.debug("AI-Hints: PiperTTS (428593773) add_audio_to_card module not found. Skipping patch.")
     except Exception as e:
@@ -101,6 +154,8 @@ def setup_tts_addon_patch():
     try:
         bulk_to_notes_mod = importlib.import_module("428593773.bulk_add_voices.bulk_to_notes")
         original_bulk_add_audio = bulk_to_notes_mod.add_audio_to_card
+        if getattr(original_bulk_add_audio, "_ai_hints_patched", False):
+            raise StopIteration
 
         def patched_bulk_add_audio_to_card(col, undo_entry_id, note, target_field, audio_path):
             """Wrapper that preserves the ai-hints div during bulk TTS note saves."""
@@ -156,8 +211,11 @@ def setup_tts_addon_patch():
 
             return result
 
+        patched_bulk_add_audio_to_card._ai_hints_patched = True
         bulk_to_notes_mod.add_audio_to_card = patched_bulk_add_audio_to_card
         logger.info("AI-Hints: Successfully patched PiperTTS bulk_to_notes.add_audio_to_card to preserve hints div.")
+    except StopIteration:
+        pass
     except ModuleNotFoundError:
         logger.debug("AI-Hints: PiperTTS (428593773) bulk_to_notes module not found. Skipping patch.")
     except Exception as e:

@@ -94,10 +94,11 @@ def _get_full_template_block(field_name: str, template_html: str, config_js: str
             # to bypass AnkiDroid's raw field cloze leakage protection.
             should_inject = True
         elif template_html:
+            escaped_field = re.escape(field_name)
             has_field_tag = (
-                f"{{{{{field_name}}}}}" in template_html or
-                f":{field_name}}}" in template_html or
-                f"cloze:{field_name}" in template_html
+                f"{{{{{field_name}}}}}" in template_html
+                or f":{field_name}}}" in template_html
+                or bool(re.search(rf"\{{\{{\s*(?:[^}}]*:)?cloze:{escaped_field}\s*\}}\}}", template_html))
             )
             if not has_field_tag:
                 should_inject = True
@@ -178,6 +179,7 @@ def build_mobile_config_js(config, use_emojis=None, show_extra=None):
     def flag(value):
         return "true" if value else "false"
 
+    shortcuts_json = json.dumps(config.get("shortcuts", {}) or {}).replace("</", "<\\/")
     return (
         "window.aiHintsMobileConfig = { "
         f"useEmojis: {flag(use_emojis)}, "
@@ -187,7 +189,7 @@ def build_mobile_config_js(config, use_emojis=None, show_extra=None):
         f"autoShowHintsAnswer: {flag(config.get('auto_show_hints_answer', True))}, "
         f"autoShowOptionsAnswer: {flag(config.get('auto_show_options_answer', True))}, "
         f"optionsBeforeHints: {flag(config.get('options_before_hints', True))}, "
-        f"shortcuts: {json.dumps(config.get('shortcuts', {}) or {})} "
+        f"shortcuts: {shortcuts_json} "
         "};"
     )
 
@@ -236,8 +238,8 @@ def auto_update_mobile_setup():
             for tmpl in model['tmpls']:
                 for side in ['qfmt', 'afmt']:
                     old_html = tmpl[side]
-                    # ONLY update if markers already exist
-                    if "<!-- AI-HINTS-BEGIN -->" in old_html:
+                    # ONLY update if both markers already exist (avoid duplicating block on truncated templates)
+                    if "<!-- AI-HINTS-BEGIN -->" in old_html and "<!-- AI-HINTS-END -->" in old_html:
                         clean_html = re.sub(pattern, "", old_html, flags=re.DOTALL)
                         new_block = _get_full_template_block(
                             field_name, clean_html, config_js, is_cloze=is_cloze, is_front=(side == 'qfmt')

@@ -262,6 +262,8 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
         # touched from a worker thread.
         write_done = threading.Event()
         write_ok = {"ok": False}
+        save_lock = threading.Lock()
+        save_timed_out = {"flag": False}
 
         def _save():
             try:
@@ -290,16 +292,20 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
                             ]
                 if "last_model_update" in config:
                     fresh["last_model_update"] = config["last_model_update"]
-                # write_pretty_config_preserve_keys swallows exceptions
-                # internally, so verify success by re-reading the persisted
-                # last_model_update timestamp afterwards.
-                write_pretty_config_preserve_keys(_addon_package(), fresh)
-                persisted = read_meta_config() or {}
-                if persisted.get("last_model_update") == config.get("last_model_update"):
-                    write_ok["ok"] = True
+                with save_lock:
+                    if save_timed_out["flag"]:
+                        return
+                saved = write_pretty_config_preserve_keys(_addon_package(), fresh)
+                if saved is False:
+                    logger.error("AI-Hints model updater: preserve-merge config write returned False.")
+                    summary["errors"].append("save: write returned False")
                 else:
-                    logger.error("AI-Hints model updater: save did not persist (last_model_update missing).")
-                    summary["errors"].append("save: did not persist")
+                    persisted = read_meta_config() or {}
+                    if persisted.get("last_model_update") == config.get("last_model_update"):
+                        write_ok["ok"] = True
+                    else:
+                        logger.error("AI-Hints model updater: save did not persist (last_model_update missing).")
+                        summary["errors"].append("save: did not persist")
             except Exception as e:
                 logger.error(f"AI-Hints model updater: failed to save config: {e}")
                 summary["errors"].append(f"save: {e}")
@@ -310,7 +316,10 @@ def run_auto_update(silent: bool = False) -> Dict[str, Any]:
             from aqt import mw
             if mw is not None and getattr(mw, "taskman", None) is not None:
                 mw.taskman.run_on_main(_save)
-                write_done.wait(timeout=30)
+                if not write_done.wait(timeout=30):
+                    with save_lock:
+                        save_timed_out["flag"] = True
+                    summary["errors"].append("save: timed out waiting for main thread")
             else:
                 _save()
         except Exception as e:
@@ -348,7 +357,10 @@ def maybe_auto_update():
         return
     if not config.get("auto_update_models", True):
         return
-    last = config.get("last_model_update", 0) or 0
+    try:
+        last = float(config.get("last_model_update", 0) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
     interval = 24 * 3600
     if time.time() - last < interval:
         logger.debug("AI-Hints model updater: last update recent, skipping.")

@@ -1460,6 +1460,26 @@ class FallbackOrderDialog(FallbackPriorityDialog):
         
         import threading
         from ..ai_client import AIClient
+
+        # Snapshot Qt widget values on the main thread before spawning worker.
+        base_config = dict(self.main_dialog.config or {})
+        snapped_api_key = (
+            self.main_dialog.api_key_edits[self.provider].text().strip()
+            if self.provider in getattr(self.main_dialog, "api_key_edits", {})
+            else ""
+        )
+        snapped_local_providers = (
+            dict(self.main_dialog.local_providers_data)
+            if hasattr(self.main_dialog, "local_providers_data") and isinstance(self.main_dialog.local_providers_data, dict)
+            else None
+        )
+        snapped_custom_providers = (
+            dict(self.main_dialog.custom_providers_data)
+            if hasattr(self.main_dialog, "custom_providers_data") and isinstance(self.main_dialog.custom_providers_data, dict)
+            else None
+        )
+        snapped_test_front = self.main_dialog.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
+        snapped_test_back = self.main_dialog.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
         
         def _runner():
             from ..logger import log_context
@@ -1482,29 +1502,26 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                 mw.taskman.run_on_main(_update_testing)
                 
                 status = "✅ Working"
+                test_front = DEFAULT_TEST_QUESTION
+                test_back = DEFAULT_TEST_ANSWER
                 try:
-                    # Prepare temporary config for this model
-                    temp_config = self.main_dialog.config.copy()
-                    api_key = self.main_dialog.api_key_edits[self.provider].text().strip() if self.provider in self.main_dialog.api_key_edits else ""
-                    # Only override the key when the edit field actually has a value;
-                    # otherwise keep the saved (correct) key from the config copy.
-                    if api_key:
-                        if "api_keys" not in temp_config: temp_config["api_keys"] = {}
-                        temp_config["api_keys"][self.provider] = api_key
-                    # Include in-memory (unsaved) custom/local providers so a freshly
-                    # added provider tests with the current URL/key before Save.
-                    if hasattr(self.main_dialog, "local_providers_data"):
-                        temp_config["local_providers"] = self.main_dialog.local_providers_data
-                    if hasattr(self.main_dialog, "custom_providers_data"):
-                        temp_config["custom_providers"] = self.main_dialog.custom_providers_data
-                    if "models" not in temp_config: temp_config["models"] = {}
+                    # Prepare temporary config for this model using main-thread snapshot
+                    temp_config = dict(base_config)
+                    if snapped_api_key:
+                        temp_config["api_keys"] = dict(temp_config.get("api_keys") or {})
+                        temp_config["api_keys"][self.provider] = snapped_api_key
+                    if snapped_local_providers is not None:
+                        temp_config["local_providers"] = snapped_local_providers
+                    if snapped_custom_providers is not None:
+                        temp_config["custom_providers"] = snapped_custom_providers
+                    temp_config["models"] = dict(temp_config.get("models") or {})
                     temp_config["models"][self.provider] = model
                     
                     if self.provider == "local":
                         temp_config["local_endpoint"] = self.main_dialog._local_endpoint_for(model)
                     client = AIClient(temp_config)
-                    test_front = self.main_dialog.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
-                    test_back = self.main_dialog.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
+                    test_front = snapped_test_front
+                    test_back = snapped_test_back
                     if TEST_CANCELLATIONS.get(test_key):
                         break
                     res = client.generate_options(test_front, test_back, override_provider=self.provider, only_this_provider=True, override_model=model)
@@ -1635,25 +1652,6 @@ class FallbackOrderDialog(FallbackPriorityDialog):
         self._update_counts()
         self.update_item_labels()
 
-    def _move_row_to_other_table(self, table, row, checked):
-        item = table.item(row, 0)
-        name = item.data(Qt.ItemDataRole.UserRole) if item else ""
-        if not name:
-            return
-        self._moving_rows = True
-        try:
-            self._harvest_widgets()
-            table.removeRow(row)
-            target = self.enabled_table if checked else self.disabled_table
-            self._add_model_row(target, name, checked)
-            target.setCurrentCell(target.rowCount() - 1, 0)
-            self._clear_sort_indicator(table)
-            self._clear_sort_indicator(target)
-            self.update_item_labels()
-            self._update_counts()
-        finally:
-            self._moving_rows = False
-
     def _on_item_changed(self, item):
         if self._moving_rows:
             return
@@ -1756,7 +1754,7 @@ class FallbackOrderDialog(FallbackPriorityDialog):
                         item.setText(f"{new_mark}{m}{status_suffix}{dep_mark}{missing_mark}")
                     self._apply_model_highlight(item, m)
         finally:
-            for table in (self.enabled_table, self.disabled_table):
+            for table in targets:
                 table.setUpdatesEnabled(True)
                 table.blockSignals(False)
 
@@ -3092,6 +3090,7 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
         providers_to_fetch = [p for p in providers_to_fetch if p not in disabled]
 
         if not providers_to_fetch:
+            FETCH_CANCELLATIONS.pop(fetch_key, None)
             tooltip("No providers configured to fetch.")
             self.list_fetch_btn.setText("Fetch All")
             self.list_test_btn.setEnabled(True)
@@ -3100,6 +3099,24 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
             
         import threading
         from ..ai_client import AIClient
+
+        # Snapshot Qt widget values on the main thread before spawning worker.
+        snapped_config = dict(self.main_dialog.config or {})
+        snapped_api_keys = {
+            p: self.main_dialog.api_key_edits[p].text().strip()
+            for p in providers_to_fetch
+            if p in getattr(self.main_dialog, "api_key_edits", {})
+        }
+        snapped_local_providers = (
+            dict(self.main_dialog.local_providers_data)
+            if isinstance(getattr(self.main_dialog, "local_providers_data", None), dict)
+            else {}
+        )
+        snapped_custom_providers = (
+            dict(self.main_dialog.custom_providers_data)
+            if isinstance(getattr(self.main_dialog, "custom_providers_data", None), dict)
+            else None
+        )
         
         tooltip("Fetching models from all configured providers...")
         
@@ -3110,13 +3127,13 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                         break
                     
                     try:
-                        api_key = self.main_dialog.api_key_edits[provider].text().strip() if provider in self.main_dialog.api_key_edits else ""
-                        temp_config = self.main_dialog.config.copy()
-                        temp_config["local_providers"] = self.main_dialog.local_providers_data
+                        api_key = snapped_api_keys.get(provider, "")
+                        temp_config = dict(snapped_config)
+                        temp_config["local_providers"] = snapped_local_providers
                         # Always include current custom_providers so fetch_models has URLs/keys
-                        if hasattr(self.main_dialog, "custom_providers_data"):
-                            temp_config["custom_providers"] = self.main_dialog.custom_providers_data
-                        if "api_keys" not in temp_config: temp_config["api_keys"] = {}
+                        if snapped_custom_providers is not None:
+                            temp_config["custom_providers"] = snapped_custom_providers
+                        temp_config["api_keys"] = dict(temp_config.get("api_keys") or {})
                         temp_config["api_keys"][provider] = api_key
                         if provider == "local":
                             temp_config["local_endpoint"] = self.main_dialog._local_endpoint_for()
@@ -3249,6 +3266,25 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
 
         import threading
         from ..ai_client import AIClient
+
+        # Snapshot Qt widget values on the main thread before spawning worker.
+        snapped_config = dict(self.main_dialog.config or {})
+        snapped_api_keys = {
+            p: edit.text().strip()
+            for p, edit in (getattr(self.main_dialog, "api_key_edits", {}) or {}).items()
+        }
+        snapped_local_providers = (
+            dict(self.main_dialog.local_providers_data)
+            if isinstance(getattr(self.main_dialog, "local_providers_data", None), dict)
+            else {}
+        )
+        snapped_custom_providers = (
+            dict(self.main_dialog.custom_providers_data)
+            if isinstance(getattr(self.main_dialog, "custom_providers_data", None), dict)
+            else None
+        )
+        snapped_test_front = self.main_dialog.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
+        snapped_test_back = self.main_dialog.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
         
         def _runner():
             from ..logger import log_context
@@ -3271,27 +3307,27 @@ class GlobalFallbackOrderDialog(FallbackPriorityDialog):
                 
                 status = "✅ Working"
                 tooltip_text = ""
+                test_front = snapped_test_front
+                test_back = snapped_test_back
                 try:
-                    temp_config = self.main_dialog.config.copy()
-                    temp_config["local_providers"] = self.main_dialog.local_providers_data
-                    api_key = self.main_dialog.api_key_edits[provider].text().strip() if provider in self.main_dialog.api_key_edits else ""
+                    temp_config = dict(snapped_config)
+                    temp_config["local_providers"] = snapped_local_providers
+                    api_key = snapped_api_keys.get(provider, "")
                     # Only override the key when the edit field actually has a value;
                     # otherwise keep the saved (correct) key from the config copy.
                     if api_key:
-                        if "api_keys" not in temp_config: temp_config["api_keys"] = {}
+                        temp_config["api_keys"] = dict(temp_config.get("api_keys") or {})
                         temp_config["api_keys"][provider] = api_key
                     # Include in-memory (unsaved) custom providers so a freshly added
                     # provider tests with the current URL/key before Save.
-                    if hasattr(self.main_dialog, "custom_providers_data"):
-                        temp_config["custom_providers"] = self.main_dialog.custom_providers_data
-                    if "models" not in temp_config: temp_config["models"] = {}
+                    if snapped_custom_providers is not None:
+                        temp_config["custom_providers"] = snapped_custom_providers
+                    temp_config["models"] = dict(temp_config.get("models") or {})
                     temp_config["models"][provider] = model
                     
                     if provider == "local":
                         temp_config["local_endpoint"] = self.main_dialog._local_endpoint_for(model)
                     client = AIClient(temp_config)
-                    test_front = self.main_dialog.test_question_edit.text().strip() or DEFAULT_TEST_QUESTION
-                    test_back = self.main_dialog.test_answer_edit.text().strip() or DEFAULT_TEST_ANSWER
                     if TEST_CANCELLATIONS.get(test_key):
                         break
                     res = client.generate_options(test_front, test_back, override_provider=provider, only_this_provider=True, override_model=model)
@@ -3620,7 +3656,7 @@ class ProvidersTabMixin:
                 PERSISTENT_TEST_STATUSES.pop(provider, None)
                 
         from ..ai_client import is_model_blacklisted
-        if model and is_model_blacklisted(provider, model, getattr(self.main_dialog, "config", None)):
+        if model and is_model_blacklisted(provider, model, getattr(self, "config", None)):
             status_label.setText("🚫 Blacklisted")
             status_label.setToolTip("This model is currently blacklisted on cooldown due to recent failures.")
             status_label.setStyleSheet("font-weight: bold; color: red; margin-left: 5px;")

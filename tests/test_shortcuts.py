@@ -53,6 +53,14 @@ class TestShortcuts(unittest.TestCase):
         import addon.reviewer_hooks
         addon.reviewer_hooks.mw.addonManager.getConfig.return_value = self.mock_config
         addon.reviewer_hooks.mw.reviewer.state = "question"
+        # _get_config reads through config_io's own mw binding, which may be
+        # a different mock when suites share an interpreter; patch it
+        # directly so this suite is order-independent.
+        patcher = patch.object(
+            addon.reviewer_hooks, "_get_config", return_value=self.mock_config
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
     def test_reviewer_shortcuts_registered_with_alt(self):

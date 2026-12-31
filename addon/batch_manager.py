@@ -310,7 +310,7 @@ class BatchManager:
                 stripped_config = self._strip_volatile_config(active_job.get("config", {}))
 
                 payload = {
-                    "native_jobs": self.jobs,
+                    "native_jobs": dict(self.jobs),
                     "local_cache": {
                         "jobs": serialized_jobs,
                         "active": self.local_queue_active,
@@ -357,7 +357,8 @@ class BatchManager:
                  html_parts.append(f"⚠️ <b>Failed Cards ({len(failed_cards)}):</b> ")
                  links = []
                  for fcid in failed_cards[:15]:
-                      links.append(f"<a href='browse:cid:{fcid}' style='color: #dc3545;'>[Card {fcid}]</a>")
+                      _fcid_esc = _html.escape(str(fcid), quote=True)
+                      links.append(f"<a href='browse:cid:{_fcid_esc}' style='color: #dc3545;'>[Card {_fcid_esc}]</a>")
                  html_parts.append(", ".join(links))
                  if len(failed_cards) > 15:
                       html_parts.append(f" <i>and {len(failed_cards) - 15} more</i>")
@@ -399,7 +400,8 @@ class BatchManager:
                  html_parts.append("<div style='margin-top:6px; font-size:11px;'>")
                  html_parts.append("<b>Active Concurrent Threads:</b><br/>")
                  for prov, info in active_threads.items():
-                      cid_link = f"<a href='browse:cid:{info['cid']}' style='color: #007bff;'>[Card {info['cid']}]</a>" if info['cid'] else ""
+                      _cid_esc = _html.escape(str(info['cid']), quote=True) if info.get('cid') else ""
+                      cid_link = f"<a href='browse:cid:{_cid_esc}' style='color: #007bff;'>[Card {_cid_esc}]</a>" if _cid_esc else ""
                       status_txt = str(info.get('status', '?'))
                       since = info.get("since")
                       if info.get("cid") is not None and since is not None:
@@ -423,7 +425,8 @@ class BatchManager:
                       
                  if self.current_local_cid:
                       # Explicitly provide HTML clickable navigation link
-                      html_parts.append(f"🔎 Currently Processing: <a href='browse:cid:{self.current_local_cid}' style='color: #007bff;'>[View Card {self.current_local_cid}]</a><br/>")
+                      _cur_cid_esc = _html.escape(str(self.current_local_cid), quote=True)
+                      html_parts.append(f"🔎 Currently Processing: <a href='browse:cid:{_cur_cid_esc}' style='color: #007bff;'>[View Card {_cur_cid_esc}]</a><br/>")
             
             if self.local_queue:
                  html_parts.append("<div style='margin-top:6px; font-size:11px;'>")
@@ -434,8 +437,9 @@ class BatchManager:
                      total_remaining = len(self.local_queue)
                  
                  for cid in queue_snapshot:
-                      html_parts.append(f"• <a href='browse:cid:{cid}' style='color: #007bff;'>[Card {cid}]</a>")
-                      html_parts.append(f" <a href='discard:cid:{cid}' style='color: #dc3545; text-decoration: none;'>[✖ Discard]</a><br/>")
+                      _cid_esc = _html.escape(str(cid), quote=True)
+                      html_parts.append(f"• <a href='browse:cid:{_cid_esc}' style='color: #007bff;'>[Card {_cid_esc}]</a>")
+                      html_parts.append(f" <a href='discard:cid:{_cid_esc}' style='color: #dc3545; text-decoration: none;'>[✖ Discard]</a><br/>")
                  
                  if total_remaining > 5:
                       html_parts.append(f"<i>... and {total_remaining - 5} more.</i>")
@@ -466,7 +470,8 @@ class BatchManager:
                  html_parts.append(f"⚠️ <b>Failed Cards ({len(failed_cards)}):</b> ")
                  links = []
                  for fcid in failed_cards[:15]:
-                      links.append(f"<a href='browse:cid:{fcid}' style='color: #dc3545;'>[Card {fcid}]</a>")
+                      _fcid_esc = _html.escape(str(fcid), quote=True)
+                      links.append(f"<a href='browse:cid:{_fcid_esc}' style='color: #dc3545;'>[Card {_fcid_esc}]</a>")
                  html_parts.append(", ".join(links))
                  if len(failed_cards) > 15:
                       html_parts.append(f" <i>and {len(failed_cards) - 15} more</i>")
@@ -479,8 +484,9 @@ class BatchManager:
                      queue_snapshot = list(self.local_queue[:5])
                  
                  for cid in queue_snapshot:
-                      html_parts.append(f"• <a href='browse:cid:{cid}' style='color: #007bff;'>[Card {cid}]</a>")
-                      html_parts.append(f" <a href='discard:cid:{cid}' style='color: #dc3545; text-decoration: none;'>[✖ Discard]</a><br/>")
+                      _cid_esc = _html.escape(str(cid), quote=True)
+                      html_parts.append(f"• <a href='browse:cid:{_cid_esc}' style='color: #007bff;'>[Card {_cid_esc}]</a>")
+                      html_parts.append(f" <a href='discard:cid:{_cid_esc}' style='color: #dc3545; text-decoration: none;'>[✖ Discard]</a><br/>")
                  
                  if remaining > 5:
                       html_parts.append(f"<i>... and {remaining - 5} more.</i>")
@@ -506,7 +512,8 @@ class BatchManager:
                      html_parts.append("<b>Failed Card IDs:</b> ")
                      links = []
                      for fcid in failed_cards[:15]:
-                          links.append(f"<a href='browse:cid:{fcid}' style='color: #dc3545;'>[Card {fcid}]</a>")
+                          _fcid_esc = _html.escape(str(fcid), quote=True)
+                          links.append(f"<a href='browse:cid:{_fcid_esc}' style='color: #dc3545;'>[Card {_fcid_esc}]</a>")
                      html_parts.append(", ".join(links))
                      if len(failed_cards) > 15:
                           html_parts.append(f" <i>and {len(failed_cards) - 15} more</i>")
@@ -540,7 +547,7 @@ class BatchManager:
         html_parts.append("<div style='font-weight:bold; margin-bottom:6px; color:#495057;'>📋 Queued Jobs List:</div>")
         
         for idx, job in enumerate(self.local_queue_jobs[1:], 1):
-            job_id = job.get("id")
+            job_id = _html.escape(str(job.get("id", "")), quote=True)
             desc = _html.escape(str(job.get("description", f"{job['total']} cards")))
             prov_str = f" ({_html.escape(str(job.get('provider') or 'Default'))})"
             
@@ -621,10 +628,11 @@ class BatchManager:
         return True
 
     def register_job(self, job_name: str, card_ids: List[int]):
-        self.jobs[job_name] = {
-            "created_at": int(time.time()),
-            "card_ids": [int(cid) for cid in card_ids]
-        }
+        with self._db_lock:
+            self.jobs[job_name] = {
+                "created_at": int(time.time()),
+                "card_ids": [int(cid) for cid in card_ids]
+            }
         self.save_state()
         logger.info(f"AI-Hints: Registered batch job {job_name} for {len(card_ids)} cards.")
         self.start_timer_if_needed()
@@ -662,8 +670,10 @@ class BatchManager:
             config = get_cached_config(os.path.basename(ADDON_PATH)) or {}
             client = AIClient(config)
             
-            # Iterate copy of jobs keys to safe deletion
-            for job_name in list(self.jobs.keys()):
+            # Iterate copy of jobs keys under lock for safe concurrent deletion
+            with self._db_lock:
+                job_names = list(self.jobs.keys())
+            for job_name in job_names:
                 try:
                     status = client.get_gemini_batch_status(job_name)
                     if not isinstance(status, dict):
@@ -686,9 +696,11 @@ class BatchManager:
                             err = str(err_obj) if err_obj else "Unknown error"
                         logger.error(f"AI-Hints Batch {job_name} ended with failure: {state}. Detail: {err}")
                         mw.taskman.run_on_main(lambda j=job_name, st=state: tooltip(f"AI-Hints Batch Job {j} {st.replace('JOB_STATE_', '')}"))
-                        del self.jobs[job_name]
-                        if not self.jobs and self.timer:
-                            self.timer.stop()
+                        with self._db_lock:
+                            self.jobs.pop(job_name, None)
+                            no_jobs_left = not self.jobs
+                        if no_jobs_left and self.timer:
+                            mw.taskman.run_on_main(lambda t=self.timer: t.stop() if t else None)
                         mw.taskman.run_on_main(self.save_state)
                 except Exception as e:
                     if "404" in str(e):
@@ -696,7 +708,8 @@ class BatchManager:
                         # beyond retention): unregister instead of failing
                         # every poll forever.
                         logger.error(f"AI-Hints Batch {job_name} not found on server (404); removing from tracking.")
-                        self.jobs.pop(job_name, None)
+                        with self._db_lock:
+                            self.jobs.pop(job_name, None)
                         mw.taskman.run_on_main(self.save_state)
                     else:
                         logger.error(f"AI-Hints Error during polling batch {job_name}: {e}")
@@ -1105,13 +1118,14 @@ class BatchManager:
                     has_hints = False
                     if block:
                         try:
-                            import re, html, json
-                            m = re.search(
-                                r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>',
-                                block, re.DOTALL | re.IGNORECASE,
-                            )
-                            if m:
-                                parsed = _parser._parse_json_payload(html.unescape(m.group(1) or ""))
+                            import html
+                            from .card_parser import _iter_hint_blocks
+                            inner_payload = None
+                            for _bm in _iter_hint_blocks(block):
+                                inner_payload = _bm.group(1)
+                                break
+                            if inner_payload is not None:
+                                parsed = _parser._parse_json_payload(html.unescape(inner_payload or ""))
                                 if isinstance(parsed, dict):
                                     # Keyed payload (c1, c2, ...): check the
                                     # active cloze's entry; otherwise the flat
@@ -1453,37 +1467,47 @@ class BatchManager:
                     logger.warning(f"Batch Sequential Queue reached maximum pass limit (10).")
                     break
 
-            # Check if this job finished or was aborted/skipped
+            # Check if this job finished or was aborted/skipped.
+            # Release _db_lock BEFORE calling _missing_hint_cids_on_main() so we
+            # cannot ABBA-deadlock with the main thread acquiring _db_lock.
             with self._db_lock:
-                if any(j.get("id") == current_job_id for j in self.local_queue_jobs):
-                    # Calculate final error count for stats (main-thread hop)
-                    final_missing = self._missing_hint_cids_on_main(original_request)
-                    if final_missing is None:
-                        final_missing = []
-                    
-                    self.last_run_stats = {
-                        "total": self.local_queue_total,
-                        "errors": len(final_missing),
-                        "failed_cards": list(final_missing),
-                        "time": time.time()
-                    }
-                    
-                    if len(final_missing) == 0:
-                        logger.info(f"FINISHED local sequential queue job {current_job_id}. Successfully processed all {self.local_queue_total} cards.")
-                        mw.taskman.run_on_main(lambda cid_count=self.local_queue_total: tooltip(f"✨ Batch Sequential Queue Finished! {cid_count} cards processed."))
-                    else:
-                        logger.info(f"FINISHED local sequential queue job {current_job_id}. Processed {self.local_queue_total - len(final_missing)} cards. {len(final_missing)} cards failed.")
-                        mw.taskman.run_on_main(lambda m=len(final_missing): tooltip(f"✨ Batch Finished. {m} cards failed all retry attempts."))
-                    
-                    # Remove the finished job from the list by ID
-                    with self._db_lock:
+                job_still_present = any(j.get("id") == current_job_id for j in self.local_queue_jobs)
+                finished_job_cfg = dict(
+                    next((j.get("config") or {} for j in self.local_queue_jobs if j.get("id") == current_job_id), {})
+                )
+                finished_job_total = self.local_queue_total if job_still_present else 0
+
+            if job_still_present:
+                final_missing = self._missing_hint_cids_on_main(original_request)
+                if final_missing is None:
+                    final_missing = []
+
+                with self._db_lock:
+                    still_present_now = any(j.get("id") == current_job_id for j in self.local_queue_jobs)
+                    if still_present_now:
+                        self.last_run_stats = {
+                            "total": finished_job_total,
+                            "errors": len(final_missing),
+                            "failed_cards": list(final_missing),
+                            "time": time.time()
+                        }
                         for i, j in enumerate(self.local_queue_jobs):
                             if j.get("id") == current_job_id:
                                 self.local_queue_jobs.pop(i)
                                 break
-                    self.save_state()
+                        self.save_state()
+
+                if still_present_now:
+                    if len(final_missing) == 0:
+                        logger.info(f"FINISHED local sequential queue job {current_job_id}. Successfully processed all {finished_job_total} cards.")
+                        mw.taskman.run_on_main(lambda cid_count=finished_job_total: tooltip(f"✨ Batch Sequential Queue Finished! {cid_count} cards processed."))
+                    else:
+                        logger.info(f"FINISHED local sequential queue job {current_job_id}. Processed {finished_job_total - len(final_missing)} cards. {len(final_missing)} cards failed.")
+                        mw.taskman.run_on_main(lambda m=len(final_missing): tooltip(f"✨ Batch Finished. {m} cards failed all retry attempts."))
                 else:
-                    logger.info(f"Job {current_job_id} was removed/discarded from queue.")
+                    logger.info(f"Job {current_job_id} was removed/discarded from queue during finalization.")
+            else:
+                logger.info(f"Job {current_job_id} was removed/discarded from queue.")
 
             # If there are more jobs, loop again
             if self.local_queue_active and getattr(self, "local_queue_jobs", []):
@@ -1506,16 +1530,20 @@ class BatchManager:
                 self.save_state()
                 self._stop_sleep_inhibitor()
                 try:
-                    cfg = self.saved_config or {}
+                    cfg = locals().get("finished_job_cfg") or get_cached_config(os.path.basename(ADDON_PATH)) or {}
                     if cfg.get("batch_sync_after", True):
                         import aqt as _aqt
                         _mw = _aqt.mw
                         def _do_sync():
+                            if not _mw or not _mw.col or not getattr(_mw, "pm", None):
+                                return
                             auth = _mw.pm.sync_auth()
                             if not auth:
                                 return
                             def _on_sync_done(fut):
                                 try:
+                                    if not _mw or not _mw.col or not getattr(_mw, "pm", None):
+                                        return
                                     out = fut.result()
                                     _mw.col._load_scheduler()
                                     _mw.pm.set_host_number(out.host_number)
@@ -1527,7 +1555,8 @@ class BatchManager:
                                 lambda: _mw.col.sync_collection(auth, _mw.pm.media_syncing_enabled()),
                                 _on_sync_done
                             )
-                        _mw.taskman.run_on_main(_do_sync)
+                        if _mw and getattr(_mw, "taskman", None):
+                            _mw.taskman.run_on_main(_do_sync)
                 except Exception as e:
                     logger.debug(f"Post-batch sync failed: {e}")
             return
@@ -1544,16 +1573,20 @@ class BatchManager:
         self.save_state()
         self._stop_sleep_inhibitor()
         try:
-            cfg = self.saved_config or {}
+            cfg = locals().get("finished_job_cfg") or get_cached_config(os.path.basename(ADDON_PATH)) or {}
             if cfg.get("batch_sync_after", True):
                 import aqt as _aqt
                 _mw = _aqt.mw
                 def _do_sync():
+                    if not _mw or not _mw.col or not getattr(_mw, "pm", None):
+                        return
                     auth = _mw.pm.sync_auth()
                     if not auth:
                         return
                     def _on_sync_done(fut):
                         try:
+                            if not _mw or not _mw.col or not getattr(_mw, "pm", None):
+                                return
                             out = fut.result()
                             _mw.col._load_scheduler()
                             _mw.pm.set_host_number(out.host_number)
@@ -1565,7 +1598,8 @@ class BatchManager:
                         lambda: _mw.col.sync_collection(auth, _mw.pm.media_syncing_enabled()),
                         _on_sync_done
                     )
-                _mw.taskman.run_on_main(_do_sync)
+                if _mw and getattr(_mw, "taskman", None):
+                    _mw.taskman.run_on_main(_do_sync)
         except Exception as e:
             logger.debug(f"Post-batch sync failed: {e}")
 
@@ -1921,8 +1955,13 @@ class BatchManager:
                     finally:
                         evt.set()
 
-                mw.taskman.run_on_main(_fetch)
-                evt.wait()
+                try:
+                    mw.taskman.run_on_main(_fetch)
+                except Exception as e:
+                    payload["error"] = f"Main-thread dispatch failed: {e}"
+                    evt.set()
+                if not evt.wait(timeout=60):
+                    payload["error"] = "Timed out waiting for main thread to fetch card content"
 
                 if payload["error"]:
                     logger.error(f"Error fetching card {cid} content: {payload['error']}")

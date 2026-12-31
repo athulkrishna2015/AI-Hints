@@ -187,12 +187,24 @@ if mw is not None and getattr(mw, "addonManager", None) is not None:
         QTimer.singleShot(2000, _delayed_startup)
 
     def on_profile_will_close():
-        # Stop and release any active batch/polling timers to avoid exit-time Qt SEGV
+        # Stop and release any active batch/polling timers, workers, and sleep
+        # inhibitors to avoid exit-time Qt SEGV or leaked OS wake locks.
         try:
             from .batch_manager import batch_manager
+            batch_manager.local_queue_active = False
+            with batch_manager._db_lock:
+                for job in list(getattr(batch_manager, "local_queue_jobs", []) or []):
+                    try:
+                        batch_manager._signal_job_abort(job)
+                    except Exception:
+                        pass
             if batch_manager.timer:
                 batch_manager.timer.stop()
                 batch_manager.timer = None
+            try:
+                batch_manager._stop_sleep_inhibitor()
+            except Exception:
+                pass
         except Exception:
             pass
 

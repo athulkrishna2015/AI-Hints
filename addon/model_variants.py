@@ -10,6 +10,8 @@ def known_model_pairs(config: Dict) -> List[Tuple[str, str]]:
     the global priority lists (enabled and disabled), so this is the full set
     of models the user has ever fetched — not just the ones with overrides.
     """
+    if not isinstance(config, dict):
+        return []
     pairs = set()
 
     models_cfg = config.get("models") or {}
@@ -30,6 +32,6 @@ def known_model_pairs(config: Dict) -> List[Tuple[str, str]]:
         group = config.get(key) or []
         if isinstance(group, list):
             for entry in group:
-                if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2 and entry[0] and entry[1]:
                     pairs.add((str(entry[0]), str(entry[1])))
     return sorted(pairs)

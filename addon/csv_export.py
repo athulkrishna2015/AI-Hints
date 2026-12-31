@@ -11,6 +11,7 @@ Everything here works against duck-typed collection/card/note objects
 the logic is unit-testable without a running Anki.
 """
 import csv
+import os
 import html as _html
 import re
 from html.parser import HTMLParser
@@ -278,7 +279,7 @@ def scope_label(scope, value=None, selected_ids=None):
 
 
 _DECK_SEARCH_RE = re.compile(r'^deck:"((?:\\.|[^"])*)"$')
-_TAG_SEARCH_RE = re.compile(r'^tag:"?([^"]*?)"?$')
+_TAG_SEARCH_RE = re.compile(r'^tag:(?:"([^"]+)"|([^\s"]+))$')
 
 
 def parse_sidebar_search(search_string):
@@ -292,8 +293,10 @@ def parse_sidebar_search(search_string):
     if m:
         return SCOPE_DECK, re.sub(r"\\(.)", r"\1", m.group(1))
     m = _TAG_SEARCH_RE.match(text)
-    if m and m.group(1):
-        return SCOPE_TAG, m.group(1)
+    if m:
+        val = m.group(1) or m.group(2)
+        if val:
+            return SCOPE_TAG, val
     return None, None
 
 
@@ -302,32 +305,50 @@ def parse_sidebar_search(search_string):
 # ---------------------------------------------------------------------------
 
 _BLOCK_TAGS_END_NEWLINE = {
-    "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
+    "p", "div", "li", "tr", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
     "blockquote", "section", "article",
 }
+_SKIP_CONTENT_TAGS = {"script", "style"}
 
 
 class _TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self._skip_depth = 0
 
     def handle_starttag(self, tag, attrs):
+        if tag in _SKIP_CONTENT_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
         if tag == "br":
             self.parts.append("\n")
         elif tag in _BLOCK_TAGS_END_NEWLINE:
             self.parts.append("\n")
 
     def handle_startendtag(self, tag, attrs):
-        if tag == "br":
+        if self._skip_depth:
+            return
+        if tag in ("br", "hr"):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in _BLOCK_TAGS_END_NEWLINE:
+        if tag in _SKIP_CONTENT_TAGS:
+            if self._skip_depth > 0:
+                self._skip_depth -= 1
+            return
+        if self._skip_depth:
+            return
+        if tag in ("td", "th"):
+            self.parts.append(" ")
+        elif tag in _BLOCK_TAGS_END_NEWLINE:
             self.parts.append("\n")
 
     def handle_data(self, data):
-        self.parts.append(data)
+        if not self._skip_depth:
+            self.parts.append(data)
 
 
 def html_to_text(value):
@@ -342,8 +363,7 @@ def html_to_text(value):
         parser.close()
         out = "".join(parser.parts)
     except Exception:
-        out = re.sub(r"<[^>]+>", "", text)
-    out = _html.unescape(out)
+        out = _html.unescape(re.sub(r"<[^>]+>", "", text))
     out = re.sub(r"\n{3,}", "\n\n", out)
     lines = [line.rstrip() for line in out.split("\n")]
     while lines and not lines[0].strip():
@@ -503,24 +523,36 @@ def build_rows(col, card_ids, options):
 
 def write_csv(col, card_ids, path, options=None, progress_cb=None):
     """Export *card_ids* to *path*; returns a stats dict."""
+    import tempfile
     options = options or ExportOptions()
+    card_ids = list(card_ids or [])
     headers, rows, skipped = build_rows(col, card_ids, options)
     if not headers:
         raise ValueError("No fields selected for export.")
     # Plain UTF-8 with NO BOM: importers that try UTF-8 before UTF-8-SIG
     # (e.g. CSV Import+) would otherwise see the first header cell as
     # "\ufeffFront" and fail to map the first column to its field.
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.writer(fh, delimiter=options.delimiter)
-        if options.include_header:
-            writer.writerow(headers)
-        for idx, row in enumerate(rows, 1):
-            writer.writerow(row)
-            if progress_cb is not None:
-                try:
-                    progress_cb(idx, len(rows))
-                except Exception:
-                    pass
+    tmp_dir = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=tmp_dir, prefix=".tmp-export-", suffix=".csv")
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh, delimiter=options.delimiter)
+            if options.include_header:
+                writer.writerow(headers)
+            for idx, row in enumerate(rows, 1):
+                writer.writerow(row)
+                if progress_cb is not None:
+                    try:
+                        progress_cb(idx, len(rows))
+                    except Exception:
+                        pass
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     try:
         logger.info(
             f"AI-Hints: Exported {len(rows)} row(s) ({options.fields or 'all fields'}) "

@@ -159,7 +159,7 @@ class PregenCache(UserDict):
         with self._save_lock:
             self._save_gen += 1
             my_gen = self._save_gen
-        snapshot = {str(k): v for k, v in self.data.items()}
+            snapshot = {str(k): v for k, v in list(self.data.items())}
         path = self.filepath
         def _write():
             # Serialize writers and skip superseded snapshots: without the
@@ -427,19 +427,26 @@ def _apply_results_to_card(card, data, is_manual=True, web=None, skip_redraw=Fal
     # redoable when the user later reviews B. Anki's native undo is never
     # touched either way. `skip_undo_snapshot` is kept as a deprecated no-op
     # for backward compatibility and is intentionally ignored.
+    _pre_snap = None
+    _pre_snap_ok = False
     try:
         _pre_snap = _capture_ai_snapshot(fresh_card)
-        _clear_redo_for_card(fresh_card.id)  # fresh write diverges history
-        _push_ai_undo({
-            "card_id": fresh_card.id,
-            "note_id": note.id,
-            "field_idx": (_pre_snap or {}).get("field_idx", 0),
-            "block_html": (_pre_snap or {}).get("block_html"),
-        })
+        _pre_snap_ok = True
     except Exception as snap_err:
         logger.debug(f"AI-Hints: pre-write snapshot skipped: {snap_err}")
 
     if parser.update_note_with_hints(note, data, toggles, fresh_card):
+        if _pre_snap_ok:
+            try:
+                _clear_redo_for_card(fresh_card.id)  # fresh write diverges history
+                _push_ai_undo({
+                    "card_id": fresh_card.id,
+                    "note_id": note.id,
+                    "field_idx": (_pre_snap or {}).get("field_idx", 0),
+                    "block_html": (_pre_snap or {}).get("block_html"),
+                })
+            except Exception as snap_err:
+                logger.debug(f"AI-Hints: undo push skipped: {snap_err}")
         logger.info(f"AI-Hints: Updating database for card {fresh_card.id} (Note {note.id}, Ord {fresh_card.ord}) with new hints.")
         # Apply note tags based on config
         _config = config  # already loaded above
@@ -632,11 +639,15 @@ def _trigger_next_pregeneration(current_card_id=None):
 
 def _on_network_state_changed(is_online):
     if is_online:
-        # Network callbacks run on the monitor thread; move work to Anki's UI loop.
-        # Retrying the paused card first (and only pre-generation when nothing was
-        # paused) gets the visible card generating again immediately on reconnect,
-        # instead of leaving it stuck until the next manual click.
-        QTimer.singleShot(0, _resume_generation_after_network_return)
+        # Network callbacks run on the monitor thread; use taskman.run_on_main
+        # instead of QTimer.singleShot(0, ...) which is unsafe off the GUI thread.
+        try:
+            if mw and getattr(mw, "taskman", None):
+                mw.taskman.run_on_main(_resume_generation_after_network_return)
+            else:
+                QTimer.singleShot(0, _resume_generation_after_network_return)
+        except Exception:
+            pass
 
 
 def _resume_generation_after_network_return():
@@ -1423,6 +1434,7 @@ def on_webview_will_set_content(web_content, context):
                 try:
                     if _format_blocks_once(parser, note, card):
                         mw.col.update_note(note)
+                        _invalidate_hints_block_cache(note)
                 except Exception as format_err:
                     logger.error(f"Error auto-formatting note on review: {format_err}")
 
@@ -1491,8 +1503,12 @@ def on_webview_will_set_content(web_content, context):
     state_js = f"""
 <script>
 (function() {{
-    // Instantly wipe ALL stale AI-Hints elements from previous card reviews to prevent bleed.
-    // We do this before the main script runs init().
+    // Instantly wipe ALL stale AI-Hints elements and pending auto-rate timers
+    // from previous card reviews to prevent bleed.
+    if (window.aiHintsAutoRateTimeout) {{
+        clearTimeout(window.aiHintsAutoRateTimeout);
+        window.aiHintsAutoRateTimeout = null;
+    }}
     document.querySelectorAll('.ai-hints-container, .ai-hints-container-rendered').forEach(e => e.remove());
     // A model-picker popup must never survive a card transition: remove it so
     // its paired Hotmouse suspension cannot outlive the review context.
@@ -1587,14 +1603,14 @@ def _trigger_frontend_setup(card=None, web=None):
                     pass
                 block_html = _cached_find_hints_block(parser, note, card)
                 if block_html:
-                    import re, html as _html
-                    m = re.search(
-                        r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>',
-                        block_html, re.DOTALL | re.IGNORECASE
-                    )
-                    if m:
-                        import json as _json
-                        raw = _html.unescape(m.group(1) or "")
+                    import html as _html
+                    from .card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
+                    _inner_raw = None
+                    for _bm in _cp_iter_hint_blocks(block_html):
+                        _inner_raw = _bm.group(1)
+                        break
+                    if _inner_raw is not None:
+                        raw = _html.unescape(_inner_raw or "")
                         parsed = _safe_loads(raw)
                         # Unwrap keyed payload for this card
                         card_ord = getattr(card, "ord", None)
@@ -1621,7 +1637,7 @@ def _trigger_frontend_setup(card=None, web=None):
                 var data = {json.dumps(card_data)};
                 var hintData = {hint_data_json};
                 var uiConfig = {ui_config_json};
-                var token = String(data.id) + ':' + String(data.ord) + ':' + {json.dumps(_review_token)};
+                var token = String(data.id) + ':' + String(data.ord) + ':' + {json.dumps("a" if is_answer else "q")} + ':' + {json.dumps(_review_token)};
                 window.aiHintsSetupToken = token;
                 function applySetup() {{
                     if (window.aiHintsSetupToken !== token) return;
@@ -1920,26 +1936,45 @@ def edit_item(card, web, item_type: str, index: int, new_value: str):
     # back through inline edits the same way they step through AI writes. This
     # covers append, delete and modify (add_item routes through here too), and
     # the both-lists-empty branch below, which clears the block outright.
+    _pre_snap = None
+    _pre_snap_ok = False
     try:
         _pre_snap = _capture_ai_snapshot(card)
-        _clear_redo_for_card(card.id)  # a new edit diverges the redo branch
-        _push_ai_undo({
-            "card_id": card.id,
-            "note_id": getattr(note, "id", None),
-            "field_idx": (_pre_snap or {}).get("field_idx", 0),
-            "block_html": (_pre_snap or {}).get("block_html"),
-        })
+        _pre_snap_ok = True
     except Exception as snap_err:
         logger.debug(f"AI-Hints: inline-edit undo snapshot skipped: {snap_err}")
 
     # 6. Save back to note and update Anki database
     # If both hints and options are empty, clear it entirely
     if not data.get("hints") and not data.get("options"):
+        if _pre_snap_ok:
+            try:
+                _clear_redo_for_card(card.id)
+                _push_ai_undo({
+                    "card_id": card.id,
+                    "note_id": getattr(note, "id", None),
+                    "field_idx": (_pre_snap or {}).get("field_idx", 0),
+                    "block_html": (_pre_snap or {}).get("block_html"),
+                })
+            except Exception as snap_err:
+                logger.debug(f"AI-Hints: inline-edit undo push skipped: {snap_err}")
         clear_hints(card, web)
         return
 
     if parser.update_note_with_hints(note, data, toggles, card):
+        if _pre_snap_ok:
+            try:
+                _clear_redo_for_card(card.id)
+                _push_ai_undo({
+                    "card_id": card.id,
+                    "note_id": getattr(note, "id", None),
+                    "field_idx": (_pre_snap or {}).get("field_idx", 0),
+                    "block_html": (_pre_snap or {}).get("block_html"),
+                })
+            except Exception as snap_err:
+                logger.debug(f"AI-Hints: inline-edit undo push skipped: {snap_err}")
         mw.col.update_note(note)
+        _invalidate_hints_block_cache(note)
         # Update cache with the modified dict
         _remember_generated_hints(card, data, toggles)
         # Push updated data to frontend (without refresh/flicker)
@@ -2066,8 +2101,8 @@ def cancel_hints(card=None, web=None):
     card_id = getattr(card, "id", None)
     logger.info(f"AI-Hints: User requested cancel for card {card_id}")
     
-    state.GLOBAL_STOP = True
-    
+    # Per-card cancel invalidates this card's generation token without setting
+    # GLOBAL_STOP, so unrelated concurrent pre-generations are not aborted.
     if card_id:
         _generation_tokens.pop(card_id, None)
         _generating_card_ids.discard(card_id)
@@ -2887,7 +2922,8 @@ def on_deck_browser_context_menu(menu, did) -> None:
         def on_success(deck_name: str) -> None:
             if deck_name:
                 from .config_ui.main_dialog import on_clean_orphaned_hints
-                query = f'\"deck:{deck_name}\"'
+                from .csv_export import escape_search_quoted
+                query = f'deck:"{escape_search_quoted(deck_name)}"'
                 on_clean_orphaned_hints(query, f"deck '{deck_name}'")
         QueryOp(
             parent=mw,
@@ -3432,6 +3468,7 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
         # (which may reset the legacy global emergency-stop flag).
         if state.GLOBAL_STOP:
             logger.info(f"AI-Hints: Discarding generation result for card {card_id} after cancellation/stop.")
+            _generation_tokens.pop(card_id, None)
             _generating_card_ids.discard(card_id)
             _set_frontend_generating(web, False, card_id, is_pregen)
             return
@@ -3498,15 +3535,12 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
             # --- Foreground / Standard Generation Path ---
             # Identity Verification: verify the card is still the one on screen
             current_reviewer_card = getattr(mw.reviewer, "card", None)
-            if current_reviewer_card and current_reviewer_card.id != card.id:
-                # The user moved to another card while generation was in flight.
-                # The payload belongs to THIS card's note, so it is safe to save
-                # it silently — we only suppress the UI update (that is what
-                # would bleed). Previously the whole result was discarded here,
-                # wasting a completed API call.
+            if not current_reviewer_card or current_reviewer_card.id != card.id:
+                # The user moved to another card or left the reviewer while
+                # generation was in flight. Save silently without touching UI.
                 logger.info(
                     f"AI-Hints: Generation finished for {card_id}, but user is now on "
-                    f"{current_reviewer_card.id}. Saving to note without UI update."
+                    f"{current_reviewer_card.id if current_reviewer_card else 'none'}. Saving to note without UI update."
                 )
                 if data and (data.get("hints") or data.get("options")):
                     if is_manual:
@@ -3766,12 +3800,9 @@ def _card_saved_version(card) -> str:
         for field_val in fields:
             if not isinstance(field_val, str):
                 continue
-            m = re.search(
-                r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>',
-                field_val, re.DOTALL | re.IGNORECASE
-            )
-            if m:
-                raw = _html.unescape(m.group(1) or "")
+            from .card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
+            for _bm in _cp_iter_hint_blocks(field_val):
+                raw = _html.unescape(_bm.group(1) or "")
                 try:
                     parsed = _safe_loads(raw)
                     # Handle keyed payload (cloze)
@@ -3780,7 +3811,8 @@ def _card_saved_version(card) -> str:
                         card_key = f"c{card_ord + 1}"
                         if isinstance(parsed, dict) and card_key in parsed:
                             parsed = parsed[card_key]
-                    return str(parsed.get("_version", ""))
+                    if isinstance(parsed, dict):
+                        return str(parsed.get("_version", ""))
                 except Exception:
                     pass
     except Exception:
@@ -3834,12 +3866,9 @@ def _card_saved_generation_time(card) -> str:
         for field_val in fields:
             if not isinstance(field_val, str):
                 continue
-            m = re.search(
-                r'<div\b[^>]*class=["\'][^"\']*ai-hints-json[^"\']*["\'][^>]*>(.*?)</div>',
-                field_val, re.DOTALL | re.IGNORECASE
-            )
-            if m:
-                raw = _html.unescape(m.group(1) or "")
+            from .card_parser import _iter_hint_blocks as _cp_iter_hint_blocks
+            for _bm in _cp_iter_hint_blocks(field_val):
+                raw = _html.unescape(_bm.group(1) or "")
                 try:
                     parsed = _safe_loads(raw)
                     card_ord = getattr(card, "ord", None)
@@ -3847,7 +3876,8 @@ def _card_saved_generation_time(card) -> str:
                         card_key = f"c{card_ord + 1}"
                         if isinstance(parsed, dict) and card_key in parsed:
                             parsed = parsed[card_key]
-                    return str(parsed.get("_generated_at", ""))
+                    if isinstance(parsed, dict):
+                        return str(parsed.get("_generated_at", ""))
                 except Exception:
                     pass
     except Exception:
@@ -4286,6 +4316,11 @@ def init_hooks():
         _just_cleared_card_ids.clear()
         _generated_hint_cache.clear()
         _HINTS_BLOCK_CACHE.clear()
+        _generation_tokens.clear()
+        try:
+            _get_pregenerated_data().clear()
+        except Exception:
+            pass
 
         if mw.reviewer and mw.reviewer.card:
             # Force UI setup for the restored card

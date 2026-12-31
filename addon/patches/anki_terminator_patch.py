@@ -185,10 +185,13 @@ def patch_anki_terminator():
     original_load_and_interact = resizable_web_view_class.load_and_interact
 
     def patched_get_field_text(self, card=None):
-        if card is None and mw.state == "review":
-            card = mw.reviewer.card
+        reviewer = getattr(mw, "reviewer", None)
+        if card is None and getattr(mw, "state", None) == "review" and reviewer is not None:
+            card = getattr(reviewer, "card", None)
         if card is not None:
             card = CleanCardProxy(card)
+        if reviewer is None:
+            return original_get_field_text(self, card)
         
         # In original get_field_text:
         #   if card is None and mw.state == "review":
@@ -196,18 +199,19 @@ def patch_anki_terminator():
         #   else:
         #       return
         # Since we resolved card, we pass None to original and mock mw.reviewer.card
-        original_reviewer_card = mw.reviewer.card
+        original_reviewer_card = getattr(reviewer, "card", None)
         try:
-            mw.reviewer.card = card
+            reviewer.card = card
             return original_get_field_text(self, None)
         finally:
-            mw.reviewer.card = original_reviewer_card
+            reviewer.card = original_reviewer_card
 
     def patched_load_and_interact(self, card=None, *args, **kwargs):
         if card is None and hasattr(self, "last_card") and self.last_card is not None:
             card = self.last_card
-        if card is None and mw.state == "review":
-            card = mw.reviewer.card
+        reviewer = getattr(mw, "reviewer", None)
+        if card is None and getattr(mw, "state", None) == "review" and reviewer is not None:
+            card = getattr(reviewer, "card", None)
 
         if card is not None:
             card = CleanCardProxy(card)

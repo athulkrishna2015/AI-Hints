@@ -335,18 +335,32 @@ class LogTabMixin:
             if gen != getattr(self, "_log_gen", 0):
                 return  # stale result; filters or file changed meanwhile
             try:
+                from aqt.qt import sip as _sip
+                if _sip.isdeleted(self) or _sip.isdeleted(self.log_view):
+                    return
+            except Exception:
+                pass
+            try:
                 # Anki's taskman hands the callback a concurrent.futures.Future;
                 # older paths / headless fallback deliver the raw value.
                 result = fut_or_result.result() if hasattr(fut_or_result, "result") else fut_or_result
             except Exception as e:
-                if not self.log_view.textCursor().hasSelection():
-                    self.log_view.setPlainText(f"Error reading log: {e}")
+                try:
+                    if not self.log_view.textCursor().hasSelection():
+                        self.log_view.setPlainText(f"Error reading log: {e}")
+                except RuntimeError:
+                    pass
                 return
             try:
                 self._apply_log_result(result, search_filter)
+            except RuntimeError:
+                pass
             except Exception as e:
-                if not self.log_view.textCursor().hasSelection():
-                    self.log_view.setPlainText(f"Error rendering log: {e}")
+                try:
+                    if not self.log_view.textCursor().hasSelection():
+                        self.log_view.setPlainText(f"Error rendering log: {e}")
+                except RuntimeError:
+                    pass
 
         try:
             from aqt import mw
@@ -454,9 +468,12 @@ class LogTabMixin:
 
         # Loop through all matches
         count = 0
+        hit_limit = False
         while not cursor.isNull():
+            if count >= 2000:
+                hit_limit = True
+                break # Higher safety limit for log files
             count += 1
-            if count > 2000: break # Higher safety limit for log files
             
             selection = QTextEdit.ExtraSelection()
             selection.format = fmt
@@ -469,7 +486,7 @@ class LogTabMixin:
         
         # Append to the existing line-count label instead of destroying it.
         if pattern:
-            limit_hit = " (limit hit)" if count > 2000 else ""
+            limit_hit = " (limit hit)" if hit_limit else ""
             existing = self.match_count_label.text()
             suffix = f"{count} highlighted{limit_hit}"
             self.match_count_label.setText(f"{existing}  ·  {suffix}" if existing else suffix)
