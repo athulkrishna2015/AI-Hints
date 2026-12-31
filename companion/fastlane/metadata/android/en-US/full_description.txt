@@ -1,0 +1,18 @@
+AI-Hints Companion brings the AI-Hints Anki add-on to Android. It runs
+alongside unmodified AnkiDroid and generates progressive study hints,
+mnemonics and shuffled multiple-choice options for your flashcards,
+right inside the reviewer.
+
+Features:
+* Three progressive hints, an optional fourth mnemonic, and MCQs
+* Works with Basic, Cloze, Image Occlusion and custom note types
+* Bring your own API key: Gemini, OpenAI, Anthropic, OpenRouter, Groq
+  and other providers, or a local Ollama-compatible endpoint
+* Automatic model/provider fallback
+* Batch pre-generation of hints for whole decks
+* Card browser, settings import from the desktop add-on, and logs
+
+Requirements: AnkiDroid with its external API and JavaScript API enabled
+(Settings, Advanced), and an AI provider key or local endpoint. Card
+content is sent only to the AI provider you configure; the app has no
+account, ads or tracking of its own.

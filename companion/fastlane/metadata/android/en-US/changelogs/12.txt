@@ -1,0 +1,1 @@
+Code-review hardening: bridge security and request limits, service lifecycle fixes, engine cancellation guards, confirm dialogs.
