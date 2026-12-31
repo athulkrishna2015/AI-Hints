@@ -466,18 +466,10 @@ fun ConfigField(
         "secret_map" -> MapEditor(schema, value, secret = true, onChange = onChange)
         "list_map" -> ListMapEditor(schema, value, onChange = onChange)
 
-        "json" -> CommittedField(
+        "json" -> JsonConfigField(
             schema = schema,
             value = (value as? Map<*, *>)?.let { JSONObject(it.toJsonStringMap()).toString(2) } ?: "{}",
-            multiline = true,
-            onChange = { text ->
-                try {
-                    val parsed = JSONObject(text).toDeepMapPublic()
-                    onChange(parsed)
-                } catch (_: Exception) {
-                    // Keep the invalid text in the field; do not commit.
-                }
-            },
+            onChange = onChange,
         )
 
         "multiline" -> CommittedField(
@@ -496,8 +488,43 @@ fun ConfigField(
 }
 
 @Composable
+private fun JsonConfigField(schema: SchemaKey, value: String, onChange: (Any?) -> Unit) {
+    var text by remember(schema.key) { mutableStateOf(value) }
+    var errorText by remember(schema.key) { mutableStateOf<String?>(null) }
+    LaunchedEffect(value) {
+        if (value != text && errorText == null) text = value
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { newText ->
+            text = newText
+            try {
+                val parsed = JSONObject(newText).toDeepMapPublic()
+                errorText = null
+                onChange(parsed)
+            } catch (e: Exception) {
+                errorText = e.message ?: "Invalid JSON"
+            }
+        },
+        label = { Text(schema.key) },
+        isError = errorText != null,
+        supportingText = when {
+            errorText != null -> { { Text(errorText!!, style = MaterialTheme.typography.bodySmall) } }
+            schema.description.isNotBlank() -> { { Text(schema.description, style = MaterialTheme.typography.bodySmall) } }
+            else -> null
+        },
+        singleLine = false,
+        minLines = 3,
+        maxLines = 8,
+        shape = ExpressiveFieldShape,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 private fun NumberField(schema: SchemaKey, value: Any?, integer: Boolean, onChange: (Any?) -> Unit) {
     var text by remember(schema.key) { mutableStateOf(value?.toString() ?: "") }
+    val invalid = if (integer) text.toIntOrNull() == null else text.toDoubleOrNull()?.isFinite() != true
     LaunchedEffect(value) {
         val external = value?.toString() ?: ""
         if (external != text) text = external
@@ -507,12 +534,15 @@ private fun NumberField(schema: SchemaKey, value: Any?, integer: Boolean, onChan
         onValueChange = { newText ->
             text = newText
             if (integer) newText.toIntOrNull()?.let(onChange)
-            else newText.toDoubleOrNull()?.let(onChange)
+            else newText.toDoubleOrNull()?.takeIf { it.isFinite() }?.let(onChange)
         },
         label = { Text(schema.key) },
-        supportingText = if (schema.description.isNotBlank()) {
-            { Text(schema.description, style = MaterialTheme.typography.bodySmall) }
-        } else null,
+        isError = invalid,
+        supportingText = when {
+            invalid -> { { Text(if (integer) "Enter a whole number" else "Enter a valid number", style = MaterialTheme.typography.bodySmall) } }
+            schema.description.isNotBlank() -> { { Text(schema.description, style = MaterialTheme.typography.bodySmall) } }
+            else -> null
+        },
         keyboardOptions = KeyboardOptions(keyboardType = if (integer) KeyboardType.Number else KeyboardType.Decimal),
         singleLine = true,
         shape = ExpressiveFieldShape,
@@ -555,7 +585,8 @@ private fun MapEditor(schema: SchemaKey, value: Any?, secret: Boolean, onChange:
     val entries = map.entries.mapNotNull { entry ->
         entry.key?.toString()?.let { it to entry.value }
     }
-    val filled = entries.filter { (_, v) -> v?.toString()?.isNotBlank() == true }
+    var touchedKeys by remember(schema.key) { mutableStateOf(setOf<String>()) }
+    val filled = entries.filter { (k, v) -> v?.toString()?.isNotBlank() == true || k in touchedKeys }
     val visible = if (showAll) entries else filled.take(PREVIEW_LIMIT)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,13 +629,14 @@ private fun MapEditor(schema: SchemaKey, value: Any?, secret: Boolean, onChange:
                 value = text,
                 onValueChange = { newText ->
                     text = newText
+                    touchedKeys = touchedKeys + key
                     val copy = LinkedHashMap<String, Any?>()
                     map.forEach { (k, v) -> if (k != null) copy[k.toString()] = v }
                     copy[key] = newText
                     onChange(copy)
                 },
                 label = { Text(key) },
-                singleLine = !secret,
+                singleLine = true,
                 shape = ExpressiveFieldShape,
                 visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
                 modifier = Modifier.fillMaxWidth(),

@@ -52,7 +52,7 @@ class Engine:
         self._generation_errors: Dict[Tuple[int, int], str] = {}
         self._generation_tokens: Dict[Tuple[int, int], int] = {}
         self._generation_serial: int = 0
-        self._last_undo_time: float = 0.0
+        self._last_undo_times: Dict[int, float] = {}
         self._active_card: Optional[Tuple[int, int]] = None
         self._active_deck: str = ""
         self._just_cleared: set[Tuple[int, int]] = set()
@@ -202,7 +202,9 @@ class Engine:
                     (e.get("nid"), e.get("ord"))
                     for e in merged if isinstance(e, dict)
                 }
-                for extra in json.loads(self.port.findCards(" ".join(tokens), 50) or "[]"):
+                token_query = " ".join(f'"{self._anki_escape(t)}"' for t in tokens)
+                extra_cards = json.loads(self.port.findCards(token_query, 50) or "[]")
+                for extra in (extra_cards if isinstance(extra_cards, list) else []):
                     if isinstance(extra, dict):
                         key = (extra.get("nid"), extra.get("ord"))
                         if key not in seen_keys:
@@ -243,7 +245,18 @@ class Engine:
             except Exception:
                 _model = {}
             _is_cloze = _model.get("type") == 1 or "cloze" in str(_model.get("name") or "").lower()
-            _ord_tries = [int(ord_), 0, 1, 2, 3, 4, 5, 6, 7] if _is_cloze else [int(ord_), 0, 1]
+            if _is_cloze:
+                _cloze_ords = [int(ord_), 0, 1, 2, 3, 4, 5, 6, 7]
+                for _, _fval in note.items():
+                    if isinstance(_fval, str) and "{{c" in _fval:
+                        for _cm in re.finditer(r"\{\{c(\d+)::", _fval):
+                            _c_idx = int(_cm.group(1)) - 1
+                            if _c_idx >= 0:
+                                _cloze_ords.append(_c_idx)
+                _ord_tries = _cloze_ords
+            else:
+                _tmpl_count = len(_model.get("tmpls") or [])
+                _ord_tries = [int(ord_), *range(max(2, _tmpl_count))]
             for try_ord in dict.fromkeys(_ord_tries):
                 card = CardProxy(nid, try_ord)
                 try:
@@ -613,7 +626,7 @@ class Engine:
                 )
                 return None
             config = self.config()
-            snapshot = note.snapshot()
+            snapshot = self._capture_ai_snapshot(note, parser, card, config)
             toggles = {
                 "show_hints_button": config.get("show_hints_button", True),
                 "show_options_button": config.get("show_options_button", True),
@@ -688,6 +701,8 @@ class Engine:
         prepared = 0
         next_target: Optional[Tuple[int, int]] = None
         for entry in candidates:
+            if vendor_state.GLOBAL_STOP:
+                return
             try:
                 cid_nid = int(entry.get("nid") or 0)
                 cid_ord = int(entry.get("ord") or 0)
@@ -698,8 +713,9 @@ class Engine:
             cand_key = (cid_nid, cid_ord)
             if current_key and cand_key == current_key:
                 continue
-            if self._pregen_contentless_until.get(cand_key, 0.0) > now:
-                continue
+            with self._lock:
+                if self._pregen_contentless_until.get(cand_key, 0.0) > now:
+                    continue
             if self.has_valid_hints(cid_nid, cid_ord):
                 continue
             with self._lock:
@@ -797,11 +813,19 @@ class Engine:
                 self._generating_is_pregen[key] = False
 
         config = self.config()
-        if not is_answer and key in self.pregen_cache:
-            if time.time() - self._last_undo_time >= 0.5:
+        with self._lock:
+            last_undo = self._last_undo_times.get(int(nid), 0.0)
+            was_just_cleared = key in self._just_cleared
+        if not is_answer and not was_just_cleared and key in self.pregen_cache:
+            if time.time() - last_undo >= 0.5:
                 cached = self.pregen_cache.pop(nid, ord_)
                 if cached is not None:
-                    applied = self._apply_cached_pregen(nid, ord_, cached)
+                    try:
+                        applied = self._apply_cached_pregen(nid, ord_, cached)
+                    except Exception as exc:
+                        logger.warning(f"AI-Hints: transient pregen apply failure for note {nid} ord {ord_}: {exc}")
+                        self.pregen_cache.put(nid, ord_, cached)
+                        applied = None
                     if applied is not None:
                         self._schedule_pregen(key, deck)
 
@@ -814,9 +838,12 @@ class Engine:
         model = note.model() or {}
 
         if is_new_question and config.get("auto_generate_new", False):
+            with self._lock:
+                last_undo = self._last_undo_times.get(int(nid), 0.0)
+                was_just_cleared = key in self._just_cleared
             if (
-                time.time() - self._last_undo_time >= 0.5
-                and key not in self._just_cleared
+                time.time() - last_undo >= 0.5
+                and not was_just_cleared
                 and not (data and data.get("_skipped"))
             ):
                 needs_gen = data is None or self._needs_auto_regen(data, config)
@@ -876,7 +903,22 @@ class Engine:
                 note.nid, json.dumps(changed, ensure_ascii=False)
             )
         if tags_changed:
-            self.port.updateTags(note.nid, json.dumps(note.tags, ensure_ascii=False))
+            try:
+                self.port.updateTags(note.nid, json.dumps(note.tags, ensure_ascii=False))
+            except Exception as exc:
+                if changed:
+                    # Best-effort rollback of fields so the note isn't left partially mutated.
+                    orig_changed = {
+                        k: note._original[k] for k in changed if k in note._original
+                    }
+                    if orig_changed:
+                        try:
+                            self.port.updateFields(
+                                note.nid, json.dumps(orig_changed, ensure_ascii=False)
+                            )
+                        except Exception as rb_exc:
+                            logger.error(f"AI-Hints: field rollback failed after tag write error: {rb_exc}")
+                raise exc
         if snapshot is not None:
             self.undo.push(note.nid, snapshot, label)
         return True
@@ -1041,7 +1083,9 @@ class Engine:
 
             if cancel.is_set() or vendor_state.GLOBAL_STOP or not self._is_generation_current(key, gen_token):
                 raise GenerationCancelled()
-            if time.time() - self._last_undo_time < 1.0:
+            with self._lock:
+                last_undo = self._last_undo_times.get(int(nid), 0.0)
+            if time.time() - last_undo < 1.0:
                 logger.info(f"AI-Hints: discarding generation for note {nid} ord {ord_} due to recent undo")
                 raise GenerationCancelled()
 
@@ -1062,7 +1106,7 @@ class Engine:
                 still_pregen = bool(self._generating_is_pregen.get(key, is_pregen))
                 is_on_screen = (
                     (self._active_card == key)
-                    if is_batch
+                    if (is_batch or still_pregen)
                     else (self._active_card is None or self._active_card == key)
                 )
 
@@ -1073,7 +1117,15 @@ class Engine:
                 cached_payload["_generated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 cached_payload["_pregen_front"] = front
                 cached_payload["_pregen_back"] = back
-                self.pregen_cache.put(nid, ord_, cached_payload)
+                with self._lock:
+                    if (
+                        cancel.is_set()
+                        or vendor_state.GLOBAL_STOP
+                        or not self._is_generation_current(key, gen_token)
+                        or key in self._just_cleared
+                    ):
+                        raise GenerationCancelled()
+                    self.pregen_cache.put(nid, ord_, cached_payload)
                 logger.info(f"AI-Hints: pre-generated note {nid} ord {ord_} (saved to pregen cache)")
                 self._emit(
                     nid,
@@ -1132,33 +1184,33 @@ class Engine:
                 self._write_note(fresh, snapshot, "generate")
 
                 written = self.payload_for_card(parser, fresh, card) or data
-                if is_on_screen:
-                    self._emit(
-                        nid,
-                        {
-                            "type": "data",
-                            "data": written,
-                            "isManual": is_manual,
-                            "elapsedMs": int((time.time() - started) * 1000),
-                        },
-                        ord_=ord_,
-                    )
-                logger.info(
-                    f"AI-Hints: generated for note {nid} ord {ord_} "
-                    f"in {time.time() - started:.1f}s"
-                )
+            if is_on_screen:
                 self._emit(
                     nid,
                     {
-                        "type": "generating",
-                        "active": False,
-                        "status": None,
-                        "error": None,
-                        "cardId": str(nid),
-                        "isPregen": is_pregen,
+                        "type": "data",
+                        "data": written,
+                        "isManual": is_manual,
+                        "elapsedMs": int((time.time() - started) * 1000),
                     },
                     ord_=ord_,
                 )
+            logger.info(
+                f"AI-Hints: generated for note {nid} ord {ord_} "
+                f"in {time.time() - started:.1f}s"
+            )
+            self._emit(
+                nid,
+                {
+                    "type": "generating",
+                    "active": False,
+                    "status": None,
+                    "error": None,
+                    "cardId": str(nid),
+                    "isPregen": is_pregen,
+                },
+                ord_=ord_,
+            )
             if not is_batch:
                 self._schedule_pregen(key)
             return {"ok": True, "data": written}
@@ -1415,7 +1467,7 @@ class Engine:
             tag = config.get("hint_tag", "ai-hints") or "ai-hints"
             if any(t.lower() == tag.lower() for t in note.tags):
                 return {"ok": True, "changed": False}
-            snapshot = note.snapshot()
+            snapshot = self._capture_ai_snapshot(note, parser, card, config)
             self._set_tag(note, tag, True)
             self._write_note(note, snapshot, "tag-hinted")
             return {"ok": True, "changed": True}
@@ -1457,14 +1509,12 @@ class Engine:
         }
         field_name = None
         block_html = None
+        from ai_hints_core.card_parser import _iter_hint_blocks
+
         for name, val in note.items():
             if not isinstance(val, str) or "ai-hints-json" not in val:
                 continue
-            for m in re.finditer(
-                r"""<div[^>]*class=["'][^"']*ai-hints-json[^"']*["'][^>]*>.*?</div>""",
-                val,
-                flags=re.DOTALL | re.IGNORECASE,
-            ):
+            for m in _iter_hint_blocks(val):
                 blk = m.group(0)
                 if not hasattr(parser, "_block_matches_card") or parser._block_matches_card(blk, card):
                     field_name = name
@@ -1541,8 +1591,15 @@ class Engine:
             data[key] = items
             data.pop("_skipped", None)
             if not (data.get("hints") or []) and not (data.get("options") or []):
+                # Perform the clear atomically inside the same note lock.
                 should_clear[0] = True
-                return False
+                before_tags = list(note.tags)
+                cleared = parser.clear_hints_from_note(note, card)
+                if config.get("tag_hinted_notes", True):
+                    self._set_tag(note, config.get("hint_tag", "ai-hints"), False)
+                if config.get("tag_skipped_notes", True):
+                    self._set_tag(note, config.get("skip_tag", "ai-hints::skipped"), False)
+                return bool(cleared or note.tags != before_tags)
             toggles = {
                 "show_hints_button": config.get("show_hints_button", True),
                 "show_options_button": config.get("show_options_button", True),
@@ -1555,8 +1612,12 @@ class Engine:
         res = self._mutate(nid, ord_, "edit-item", run)
         if range_err[0]:
             return {"ok": False, "error": range_err[0]}
-        if should_clear[0]:
-            return self.clear(nid, ord_)
+        if should_clear[0] and res.get("ok"):
+            self.pregen_cache.pop(nid, ord_)
+            self.cancel(nid, ord_, set_global_stop=False)
+            with self._lock:
+                self._just_cleared.add((int(nid), int(ord_)))
+            self._emit(nid, {"type": "clear"}, ord_=ord_)
         return res
 
     def add_item(self, nid: int, ord_: int, item_type: str, value: str) -> Dict[str, Any]:
@@ -1590,7 +1651,8 @@ class Engine:
             if not changed:
                 return {"ok": True, "changed": False, "label": entry.get("label")}
             self.undo.commit_undo(nid, current_before)
-            self._last_undo_time = time.time()
+            with self._lock:
+                self._last_undo_times[int(nid)] = time.time()
             data = self.payload_for_card(parser, note, card)
             if data is None:
                 self._emit(nid, {"type": "clear"})
@@ -1705,7 +1767,10 @@ class Engine:
                     "name": model.get("name"),
                     "isCloze": int(model.get("type") or 0) == 1,
                     "installed": any(s["installed"] for s in states),
-                    "bridge": all(s["bridge"] for s in states if s["installed"]),
+                    "bridge": (
+                        any(s["installed"] for s in states)
+                        and all(s["bridge"] for s in states if s["installed"])
+                    ),
                     "templates": states,
                 }
             )

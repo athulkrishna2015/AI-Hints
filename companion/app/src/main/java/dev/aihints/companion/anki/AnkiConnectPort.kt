@@ -25,7 +25,9 @@ class AnkiConnectPort(
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -37,8 +39,12 @@ class AnkiConnectPort(
             .put("params", params)
             .toString()
             .toRequestBody(jsonType)
+        val url = urlProvider().trim()
+        require(url.startsWith("http://") || url.startsWith("https://")) {
+            "Invalid AnkiConnect URL: $url"
+        }
         val request = Request.Builder()
-            .url(urlProvider())
+            .url(url)
             .post(body)
             .build()
         val effectiveClient = if (timeoutMs == 30_000L) {
@@ -126,7 +132,9 @@ class AnkiConnectPort(
     override fun updateFields(nid: Long, fieldsJson: String) {
         val changed = JSONObject(fieldsJson)
         val fields = JSONObject()
-        changed.keys().forEach { key -> fields.put(key, changed.optString(key)) }
+        changed.keys().forEach { key ->
+            fields.put(key, if (changed.isNull(key)) "" else changed.optString(key))
+        }
         val note = JSONObject().put("id", nid).put("fields", fields)
         call("updateNoteFields", JSONObject().put("note", note))
     }
@@ -173,11 +181,15 @@ class AnkiConnectPort(
         for (i in 0 until wanted) noteIds.put(ids.getLong(i))
         val info = call("notesInfo", JSONObject().put("notes", noteIds)) as? JSONArray ?: return "[]"
         for (i in 0 until info.length()) {
+            if (limit > 0 && cards.length() >= limit) break
             val note = info.getJSONObject(i)
             val nid = note.optLong("noteId", note.optLong("id", -1))
             if (nid < 0) continue
             val count = note.optJSONArray("cards")?.length() ?: 1
-            for (ord in 0 until count) cards.put(JSONObject().put("nid", nid).put("ord", ord))
+            for (ord in 0 until count) {
+                if (limit > 0 && cards.length() >= limit) break
+                cards.put(JSONObject().put("nid", nid).put("ord", ord))
+            }
         }
         return cards.toString()
     }

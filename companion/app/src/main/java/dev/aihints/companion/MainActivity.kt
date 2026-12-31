@@ -81,7 +81,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleViewIntent(intent)
+        if (savedInstanceState == null) {
+            handleViewIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -103,23 +105,7 @@ class MainActivity : ComponentActivity() {
     private fun handleViewIntent(intent: Intent?) {
         if (intent == null || intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
-        val importUri = if (uri.scheme == "file") {
-            runCatching {
-                val file = java.io.File(requireNotNull(uri.path))
-                FileProvider.getUriForFile(
-                    this,
-                    "${BuildConfig.APPLICATION_ID}.fileprovider",
-                    file,
-                )
-            }.getOrElse {
-                AppLog.e("Could not grant access to JSON import", it)
-                Toast.makeText(this, "Could not access that JSON file", Toast.LENGTH_LONG).show()
-                return
-            }
-        } else {
-            uri
-        }
-        importFrom(importUri)
+        importFrom(uri)
     }
 
     private fun importFrom(uri: android.net.Uri) {
@@ -148,7 +134,11 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "AnkiDroid is not installed", Toast.LENGTH_LONG).show()
             return
         }
-        startActivity(intent)
+        runCatching { startActivity(intent) }
+            .onFailure {
+                AppLog.w("Could not launch AnkiDroid: ${it.message}")
+                Toast.makeText(this, "Could not open AnkiDroid", Toast.LENGTH_LONG).show()
+            }
     }
 
     companion object {

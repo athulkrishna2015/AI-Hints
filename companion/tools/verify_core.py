@@ -97,7 +97,10 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="aihints-verify-") as tmp:
         root = Path(tmp)
-        (root / "addon").symlink_to(CORE, target_is_directory=True)
+        try:
+            (root / "addon").symlink_to(CORE, target_is_directory=True)
+        except OSError:
+            shutil.copytree(CORE, root / "addon", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         fixer = addon / "latex_fixer"
         if not fixer.is_dir() and addon.name == "addon":
             fixer = addon / "addon" / "latex_fixer"
@@ -115,13 +118,17 @@ def main() -> int:
                     root / "latex_fixer",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
                 )
-        (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
+        try:
+            (root / "aqt").symlink_to(PY_ROOT / "aqt", target_is_directory=True)
+        except OSError:
+            shutil.copytree(PY_ROOT / "aqt", root / "aqt", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (root / "tests").mkdir()
+        missing_tests = [name for name in TESTS if not (tests_dir / f"{name}.py").is_file()]
+        if missing_tests:
+            print(f"error: expected upstream tests missing: {', '.join(missing_tests)}", file=sys.stderr)
+            return 1
         for name in TESTS:
             src = tests_dir / f"{name}.py"
-            if not src.is_file():
-                print(f"  ! missing upstream test {name}.py")
-                continue
             shutil.copy2(src, root / "tests" / src.name)
         helper = tests_dir / "blacklist_helpers.py"
         if helper.is_file():

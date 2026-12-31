@@ -52,9 +52,12 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
         return try {
             resolver.query(uri, arrayOf("_id", "mid", "tags", "flds"), null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) return null
-                val mid = cursor.getLong(1)
-                val tags = (cursor.getString(2) ?: "").split(' ').filter { it.isNotBlank() }
-                val rawFields = (cursor.getString(3) ?: "").split(FIELD_SEP)
+                val midIdx = cursor.getColumnIndex("mid").takeIf { it >= 0 } ?: 1
+                val tagsIdx = cursor.getColumnIndex("tags").takeIf { it >= 0 } ?: 2
+                val fldsIdx = cursor.getColumnIndex("flds").takeIf { it >= 0 } ?: 3
+                val mid = cursor.getLong(midIdx)
+                val tags = (cursor.getString(tagsIdx) ?: "").split(' ').filter { it.isNotBlank() }
+                val rawFields = (cursor.getString(fldsIdx) ?: "").split(FIELD_SEP)
                 val model = readModel(mid) ?: return null
                 val names = model.optJSONArray("flds") ?: JSONArray()
                 val fields = JSONArray()
@@ -89,14 +92,20 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
         val uri = ContentUris.withAppendedId(NOTE_URI, nid)
         resolver.query(uri, arrayOf("mid", "flds"), null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return
-            val mid = cursor.getLong(0)
-            val values = (cursor.getString(1) ?: "").split(FIELD_SEP).toMutableList()
+            val midIdx = cursor.getColumnIndex("mid").takeIf { it >= 0 } ?: 0
+            val fldsIdx = cursor.getColumnIndex("flds").takeIf { it >= 0 } ?: 1
+            val mid = cursor.getLong(midIdx)
+            val values = (cursor.getString(fldsIdx) ?: "").split(FIELD_SEP).toMutableList()
             val model = readModel(mid) ?: return
             val names = model.optJSONArray("flds") ?: JSONArray()
             while (values.size < names.length()) values.add("")
             for (i in 0 until names.length()) {
                 val name = names.getJSONObject(i).optString("name")
-                if (changed.has(name)) values[i] = changed.optString(name)
+                if (changed.has(name)) {
+                    val rawVal = if (changed.isNull(name)) "" else changed.optString(name)
+                    // Strip Anki's ASCII unit-separator () so field boundaries cannot shift.
+                    values[i] = rawVal.replace(FIELD_SEP, " ")
+                }
             }
             val cv = ContentValues().apply { put("flds", values.joinToString(FIELD_SEP)) }
             resolver.update(uri, cv, null, null)
@@ -105,7 +114,9 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
 
     override fun updateTags(nid: Long, tagsJson: String) {
         val tags = JSONArray(tagsJson)
-        val list = (0 until tags.length()).map { tags.optString(it) }.filter { it.isNotBlank() }
+        val list = (0 until tags.length())
+            .map { tags.optString(it).trim().replace(Regex("\\s+"), "_") }
+            .filter { it.isNotBlank() }
         val cv = ContentValues().apply { put("tags", list.joinToString(" ")) }
         resolver.update(ContentUris.withAppendedId(NOTE_URI, nid), cv, null, null)
     }
@@ -113,15 +124,35 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
     // ----------------------------------------------------------------- models
     override fun listModels(): String {
         val models = JSONArray()
-        resolver.query(
-            MODEL_URI,
-            arrayOf("_id", "name", "field_names", "type", "num_cards"),
-            null, null, null,
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val model = readModel(cursor.getLong(0)) ?: continue
-                models.put(model)
+        try {
+            resolver.query(
+                MODEL_URI,
+                arrayOf("_id", "name", "field_names", "type", "num_cards"),
+                null, null, null,
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex("_id").takeIf { it >= 0 } ?: 0
+                val nameIdx = cursor.getColumnIndex("name").takeIf { it >= 0 } ?: 1
+                val fieldsIdx = cursor.getColumnIndex("field_names").takeIf { it >= 0 } ?: 2
+                val typeIdx = cursor.getColumnIndex("type").takeIf { it >= 0 } ?: 3
+                while (cursor.moveToNext()) {
+                    val mid = cursor.getLong(idIdx)
+                    val name = cursor.getString(nameIdx) ?: "Note type $mid"
+                    val fieldNames = (cursor.getString(fieldsIdx) ?: "").split(FIELD_SEP)
+                    val type = cursor.getInt(typeIdx)
+                    val flds = JSONArray()
+                    fieldNames.forEach { flds.put(JSONObject().put("name", it)) }
+                    models.put(
+                        JSONObject()
+                            .put("id", mid)
+                            .put("name", name)
+                            .put("type", type)
+                            .put("flds", flds)
+                            .put("tmpls", readTemplates(mid))
+                    )
+                }
             }
+        } catch (e: Exception) {
+            AppLog.e("listModels failed", e)
         }
         return models.toString()
     }
@@ -210,46 +241,58 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
     override fun findCards(query: String, limit: Int): String {
         val cards = JSONArray()
         val selection = query.ifBlank { "deck:*" }
-        resolver.query(
-            CARD_URI,
-            arrayOf("note_id", "ord"),
-            selection, null, null,
-        )?.use { cursor ->
-            var count = 0
-            while (cursor.moveToNext() && (limit <= 0 || count < limit)) {
-                cards.put(
-                    JSONObject()
-                        .put("nid", cursor.getLong(0))
-                        .put("ord", cursor.getInt(1))
-                )
-                count++
+        try {
+            resolver.query(
+                CARD_URI,
+                arrayOf("note_id", "ord"),
+                selection, null, null,
+            )?.use { cursor ->
+                val nidIdx = cursor.getColumnIndex("note_id").takeIf { it >= 0 } ?: 0
+                val ordIdx = cursor.getColumnIndex("ord").takeIf { it >= 0 } ?: 1
+                var count = 0
+                while (cursor.moveToNext() && (limit <= 0 || count < limit)) {
+                    cards.put(
+                        JSONObject()
+                            .put("nid", cursor.getLong(nidIdx))
+                            .put("ord", cursor.getInt(ordIdx))
+                    )
+                    count++
+                }
             }
+        } catch (e: Exception) {
+            AppLog.e("findCards failed", e)
         }
-        AppLog.d("findCards count=${cards.length()} query=$selection")
+        AppLog.d("findCards count=${cards.length()} limit=$limit")
         return cards.toString()
     }
 
     override fun readCardIdentity(cid: Long): String {
         val result = JSONObject()
-        resolver.query(
-            CARD_URI,
-            arrayOf("note_id", "ord"),
-            "_id=?",
-            arrayOf(cid.toString()),
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                result.put("nid", cursor.getLong(0)).put("ord", cursor.getInt(1))
+        try {
+            resolver.query(
+                CARD_URI,
+                arrayOf("note_id", "ord"),
+                "_id=?",
+                arrayOf(cid.toString()),
+                null,
+            )?.use { cursor ->
+                val nidIdx = cursor.getColumnIndex("note_id").takeIf { it >= 0 } ?: 0
+                val ordIdx = cursor.getColumnIndex("ord").takeIf { it >= 0 } ?: 1
+                if (cursor.moveToFirst()) {
+                    result.put("nid", cursor.getLong(nidIdx)).put("ord", cursor.getInt(ordIdx))
+                }
             }
+        } catch (e: Exception) {
+            AppLog.e("readCardIdentity($cid) failed", e)
         }
         return result.toString()
     }
 
     override fun peekScheduledCards(deckName: String, limit: Int): String {
         val safeLimit = limit.coerceIn(1, 50)
-        // Primary: read-only query against AnkiDroid's FlashCardsContract.ReviewInfo
-        // (/schedule) URI, which returns due cards without popping the queue.
-        try {
+        // Primary: when no specific deck filter is requested, use AnkiDroid's
+        // FlashCardsContract.ReviewInfo (/schedule) URI (which queries the active deck).
+        if (deckName.isBlank()) try {
             val cards = JSONArray()
             resolver.query(
                 SCHEDULE_URI,
@@ -286,7 +329,10 @@ class ContentProviderPort(private val context: Context) : AnkiPort {
             put("answer_ease", ease.coerceIn(1, 4))
             put("time_taken", 0)
         }
-        resolver.update(SCHEDULE_URI, cv, null, null)
+        val updated = resolver.update(SCHEDULE_URI, cv, null, null)
+        if (updated <= 0) {
+            AppLog.w("answerCard($nid, ord=$ord) updated 0 rows")
+        }
     }
 
     companion object {

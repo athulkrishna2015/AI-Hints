@@ -74,10 +74,23 @@ def build_block(
     # mode) before the renderer parses. When the companion app is stopped, both
     # loopback script tags fail to load, so fall back to AnkiDroid's synced
     # _ai_hints_template.js in collection.media for standalone controls.
-    block = block.replace(
-        MEDIA_SCRIPT,
-        f"{bridge_tag(port)}\n{renderer_tag(port)}\n{fallback_renderer_tag()}",
-    )
+    replacement = f"{bridge_tag(port)}\n{renderer_tag(port)}\n{fallback_renderer_tag()}"
+    if MEDIA_SCRIPT in block:
+        block = block.replace(MEDIA_SCRIPT, replacement)
+    else:
+        block, count = re.subn(
+            r"""<script\b[^>]*\bsrc=["']_ai_hints_template\.js["'][^>]*>\s*</script>""",
+            replacement,
+            block,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        if count == 0:
+            block = block.replace(
+                "<!-- AI-HINTS-END -->",
+                f"{replacement}\n<!-- AI-HINTS-END -->",
+                1,
+            )
     return block
 
 

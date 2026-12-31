@@ -11,11 +11,14 @@ import dev.aihints.companion.core.AppLog
 import dev.aihints.companion.core.toDeepMap
 import dev.aihints.companion.core.toJsonObject
 import dev.aihints.companion.service.BridgeService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -70,7 +73,7 @@ data class UiState(
     val bridgePort: Int = 8766,
     val backend: BackendStatus = BackendStatus(),
     val addonVersion: String = "",
-    val config: MutableMap<String, Any?> = mutableMapOf(),
+    val config: Map<String, Any?> = emptyMap(),
     val schema: List<SchemaKey> = emptyList(),
     val templates: List<ModelTemplates> = emptyList(),
     val batch: BatchState? = null,
@@ -88,9 +91,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    private var batchPolling = false
+    private var batchPollJob: Job? = null
+    private var refreshLogsJob: Job? = null
     private var nextLogId = 1L
     private var lastLogRows: List<LogRow> = emptyList()
+
+    private suspend fun safePyJson(function: String, vararg args: Any?): Result<JSONObject> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(JSONObject(graph.py.call(function, *args)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e("Python IPC $function failed", e)
+                Result.failure(e)
+            }
+        }
 
     init {
         loadSchema()
@@ -100,30 +116,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --------------------------------------------------------------- loading
     fun refresh() {
         viewModelScope.launch {
-            val snapshot = withContext(Dispatchers.IO) {
-                graph.py.ensureStarted()
-                graph.backend.invalidate()
-                val backend = graph.backend.status()
-                val configJson = JSONObject(graph.py.call("get_config"))
-                val templatesJson = JSONObject(graph.py.call("template_status", graph.prefs.bridgePort))
-                val batchJson = JSONObject(graph.py.call("batch_status"))
-                Triple(backend, configJson, templatesJson) to batchJson
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    graph.py.ensureStarted()
+                    graph.backend.invalidate()
+                    val backend = graph.backend.status()
+                    val configJson = JSONObject(graph.py.call("get_config"))
+                    val templatesJson = JSONObject(graph.py.call("template_status", graph.prefs.bridgePort))
+                    val batchJson = JSONObject(graph.py.call("batch_status"))
+                    Triple(backend, configJson, templatesJson) to batchJson
+                }
             }
-            val (triple, batchJson) = snapshot
+            result.onFailure { e ->
+                if (e is CancellationException) throw e
+                AppLog.e("Refresh failed", e)
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        bridgeRunning = graph.bridgeRunning,
+                        bridgePort = graph.prefs.bridgePort,
+                        error = e.message ?: "Refresh failed",
+                    )
+                }
+                return@launch
+            }
+            val (triple, batchJson) = result.getOrThrow()
             val (backend, configJson, templatesJson) = triple
             val parsedBatch = parseBatch(batchJson.optJSONObject("state"))
-            _state.value = _state.value.copy(
-                loading = false,
-                bridgeRunning = graph.bridgeRunning,
-                bridgePort = graph.prefs.bridgePort,
-                backend = backend,
-                addonVersion = graph.py.addonVersion,
-                config = configJson.optJSONObject("config")?.toDeepMap() ?: mutableMapOf(),
-                templates = parseTemplates(templatesJson),
-                batch = parsedBatch,
-                error = if (graph.py.lastError != null && !graph.py.ready) graph.py.lastError else null,
-            )
-            if (parsedBatch?.running == true) pollBatch()
+            _state.update {
+                it.copy(
+                    loading = false,
+                    bridgeRunning = graph.bridgeRunning,
+                    bridgePort = graph.prefs.bridgePort,
+                    backend = backend,
+                    addonVersion = graph.py.addonVersion,
+                    config = configJson.optJSONObject("config")?.toDeepMap() ?: emptyMap(),
+                    templates = parseTemplates(templatesJson),
+                    batch = parsedBatch,
+                    error = if (graph.py.lastError != null && !graph.py.ready) graph.py.lastError else null,
+                )
+            }
+            if (parsedBatch?.running == true && !parsedBatch.paused) pollBatch()
         }
     }
 
@@ -196,9 +229,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------------- mutations
     fun setValue(key: String, value: Any?) {
-        val config = LinkedHashMap(_state.value.config)
-        config[key] = value
-        _state.value = _state.value.copy(config = config, message = null, error = null)
+        _state.update { current ->
+            val config = LinkedHashMap(current.config)
+            config[key] = value
+            current.copy(config = config, message = null, error = null)
+        }
     }
 
     fun saveConfig() {
@@ -206,32 +241,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val payload = try {
                 _state.value.config.toJsonObject().toString()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message ?: "Invalid settings")
+                _state.update { it.copy(error = e.message ?: "Invalid settings") }
                 return@launch
             }
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("set_config", payload)) }
+            val result = safePyJson("set_config", payload).getOrElse { e ->
+                _state.update { it.copy(error = e.message ?: "Save failed") }
+                return@launch
+            }
             if (result.optBoolean("ok")) {
-                _state.value = _state.value.copy(
-                    message = "Settings saved",
-                    config = result.optJSONObject("config")?.toDeepMap() ?: _state.value.config,
-                )
+                _state.update { current ->
+                    current.copy(
+                        message = "Settings saved",
+                        error = null,
+                        config = result.optJSONObject("config")?.toDeepMap() ?: current.config,
+                    )
+                }
             } else {
-                _state.value = _state.value.copy(error = result.optString("error", "Save failed"))
+                _state.update { it.copy(error = result.optString("error", "Save failed")) }
             }
         }
     }
 
     fun resetConfig() {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("reset_config")) }
+            val result = safePyJson("reset_config").getOrElse { e ->
+                _state.update { it.copy(error = e.message ?: "Reset failed") }
+                return@launch
+            }
             if (result.optBoolean("ok")) {
-                _state.value = _state.value.copy(
-                    message = "Reset to add-on defaults",
-                    error = null,
-                    config = result.optJSONObject("config")?.toDeepMap() ?: mutableMapOf(),
-                )
+                _state.update {
+                    it.copy(
+                        message = "Reset to add-on defaults",
+                        error = null,
+                        config = result.optJSONObject("config")?.toDeepMap() ?: emptyMap(),
+                    )
+                }
             } else {
-                _state.value = _state.value.copy(error = result.optString("error", "Reset failed"))
+                _state.update { it.copy(error = result.optString("error", "Reset failed")) }
             }
         }
     }
@@ -241,24 +287,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val parsed = try {
                 JSONObject(rawJson).toDeepMap()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message ?: "Invalid JSON")
+                _state.update { it.copy(error = e.message ?: "Invalid JSON") }
                 return@launch
             }
             val payload = try {
                 parsed.toJsonObject().toString()
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message ?: "Invalid JSON")
+                _state.update { it.copy(error = e.message ?: "Invalid JSON") }
                 return@launch
             }
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("set_config", payload)) }
+            val result = safePyJson("set_config", payload).getOrElse { e ->
+                _state.update { it.copy(error = e.message ?: "Save failed") }
+                return@launch
+            }
             if (result.optBoolean("ok")) {
-                _state.value = _state.value.copy(
-                    message = "Settings saved",
-                    error = null,
-                    config = result.optJSONObject("config")?.toDeepMap() ?: parsed,
-                )
+                _state.update {
+                    it.copy(
+                        message = "Settings saved",
+                        error = null,
+                        config = result.optJSONObject("config")?.toDeepMap() ?: parsed,
+                    )
+                }
             } else {
-                _state.value = _state.value.copy(error = result.optString("error", "Save failed"))
+                _state.update { it.copy(error = result.optString("error", "Save failed")) }
             }
         }
     }
@@ -283,7 +334,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importConfig(text: String) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("import_config", text)) }
+            val result = safePyJson("import_config", text).getOrElse { e ->
+                _state.update { it.copy(error = e.message ?: "Import failed") }
+                return@launch
+            }
             if (result.optBoolean("ok")) {
                 val providers = result.optJSONArray("providersWithKeys")
                 val names = (0 until (providers?.length() ?: 0)).map { providers!!.optString(it) }
@@ -322,18 +376,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (result.optBoolean("ok")) {
-                _state.value = _state.value.copy(
-                    message = "Updated ${result.optInt("changedModels")} note type(s)",
-                    templates = parseTemplates(
-                        JSONObject(
-                            withContext(Dispatchers.IO) {
-                                graph.py.call("template_status", graph.prefs.bridgePort)
-                            }
-                        )
-                    ),
-                )
+                val templates = safePyJson("template_status", graph.prefs.bridgePort)
+                    .map { parseTemplates(it) }
+                    .getOrElse { _state.value.templates }
+                _state.update {
+                    it.copy(
+                        message = "Updated ${result.optInt("changedModels")} note type(s)",
+                        error = null,
+                        templates = templates,
+                    )
+                }
             } else {
-                _state.value = _state.value.copy(error = result.optString("error", "Install failed"))
+                _state.update { it.copy(error = result.optString("error", "Install failed")) }
             }
         }
     }
@@ -353,18 +407,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (result.optBoolean("ok")) {
-                _state.value = _state.value.copy(
-                    message = "Removed from ${result.optInt("changedModels")} note type(s)",
-                    templates = parseTemplates(
-                        JSONObject(
-                            withContext(Dispatchers.IO) {
-                                graph.py.call("template_status", graph.prefs.bridgePort)
-                            }
-                        )
-                    ),
-                )
+                val templates = safePyJson("template_status", graph.prefs.bridgePort)
+                    .map { parseTemplates(it) }
+                    .getOrElse { _state.value.templates }
+                _state.update {
+                    it.copy(
+                        message = "Removed from ${result.optInt("changedModels")} note type(s)",
+                        error = null,
+                        templates = templates,
+                    )
+                }
             } else {
-                _state.value = _state.value.copy(error = result.optString("error", "Remove failed"))
+                _state.update { it.copy(error = result.optString("error", "Remove failed")) }
             }
         }
     }
@@ -456,62 +510,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ batch
-    fun startBatch(query: String, limit: Int, provider: String, model: String, skipExisting: Boolean) {        viewModelScope.launch {
+    fun startBatch(query: String, limit: Int, provider: String, model: String, skipExisting: Boolean) {
+        viewModelScope.launch {
             val payload = JSONObject()
                 .put("query", query)
-                .put("limit", limit)
+                .put("limit", limit.coerceAtLeast(0))
                 .put("provider", provider)
                 .put("model", model)
                 .put("skipExisting", skipExisting)
                 .toString()
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("batch_start", payload)) }
+            val result = safePyJson("batch_start", payload).getOrElse { e ->
+                _state.update { it.copy(error = e.message ?: "Batch failed") }
+                return@launch
+            }
             if (!result.optBoolean("ok")) {
-                _state.value = _state.value.copy(error = result.optString("error", "Batch failed"))
+                _state.update { it.copy(error = result.optString("error", "Batch failed")) }
                 return@launch
             }
             pollBatch()
         }
     }
 
+    private suspend fun fetchBatchOnce(): BatchState? {
+        val json = safePyJson("batch_status").getOrNull() ?: return _state.value.batch
+        val batch = parseBatch(json.optJSONObject("state"))
+        _state.update { it.copy(batch = batch) }
+        return batch
+    }
+
     private fun pollBatch() {
-        if (batchPolling) return
-        batchPolling = true
-        viewModelScope.launch {
-            try {
-                while (true) {
-                    val batch = withContext(Dispatchers.IO) {
-                        parseBatch(JSONObject(graph.py.call("batch_status")).optJSONObject("state"))
-                    }
-                    _state.value = _state.value.copy(batch = batch)
-                    if (batch == null || !batch.running) break
-                    delay(700)
-                }
-            } finally {
-                batchPolling = false
+        if (batchPollJob?.isActive == true) return
+        batchPollJob = viewModelScope.launch {
+            while (true) {
+                val batch = fetchBatchOnce()
+                if (batch == null || !batch.running || batch.paused) break
+                delay(700)
             }
         }
     }
 
     fun pauseBatch() = viewModelScope.launch {
-        withContext(Dispatchers.IO) { graph.py.call("batch_pause") }
-        pollBatch()
+        safePyJson("batch_pause")
+        batchPollJob?.cancel()
+        fetchBatchOnce()
     }
 
     fun resumeBatch() = viewModelScope.launch {
-        withContext(Dispatchers.IO) { graph.py.call("batch_resume") }
+        safePyJson("batch_resume")
         pollBatch()
     }
 
     fun cancelBatch() = viewModelScope.launch {
-        withContext(Dispatchers.IO) { graph.py.call("batch_cancel") }
+        safePyJson("batch_cancel")
         pollBatch()
     }
 
     fun stopAll() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { graph.py.call("cancel_all") }
-            _state.value = _state.value.copy(message = "Stopped all AI work")
-            pollBatch()
+            safePyJson("cancel_all")
+            _state.update { it.copy(message = "Stopped all AI work", error = null) }
+            fetchBatchOnce()
         }
     }
 
@@ -536,7 +594,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startBridge() {
-        BridgeService.start(graph.appContext)
+        runCatching { BridgeService.start(graph.appContext) }
+            .onFailure { e ->
+                AppLog.e("Could not start bridge service", e)
+                _state.update { it.copy(error = e.message ?: "Could not start bridge") }
+                return
+            }
         viewModelScope.launch {
             delay(600)
             refresh()
@@ -545,28 +608,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------------------- logs
     fun refreshLogs() {
-        viewModelScope.launch {
-            val fileLines = runCatching {
-                withContext(Dispatchers.IO) {
-                    val json = JSONObject(graph.py.call("logs_tail", 2000))
-                    val arr = json.optJSONArray("lines") ?: JSONArray()
-                    (0 until arr.length()).map { arr.optString(it).trimEnd() }
-                }
+        refreshLogsJob?.cancel()
+        refreshLogsJob = viewModelScope.launch {
+            val fileResult = safePyJson("logs_tail", 2000)
+            val fileLines = fileResult.map { json ->
+                val arr = json.optJSONArray("lines") ?: JSONArray()
+                (0 until arr.length()).map { arr.optString(it).trimEnd() }
             }.getOrElse { emptyList() }
             val live = AppLog.entries.value.map { it.format() }
-            val fileSet = fileLines.toHashSet()
-            val merged = (live.filterNot { it in fileSet } + fileLines).takeLast(2000)
-
             val prev = lastLogRows
-            if (merged.size == prev.size && merged.indices.all { merged[it] == prev[it].text }) {
-                return@launch
-            }
-
-            // Preserve stable IDs across sliding-window trims and appends so
-            // LazyColumn anchors the user's viewport without scroll jumps.
-            val nextRows = reconcileLogRows(prev, merged)
+            val nextRows = withContext(Dispatchers.Default) {
+                val fileSet = fileLines.toHashSet()
+                val merged = (live.filterNot { it in fileSet } + fileLines).takeLast(2000)
+                if (merged.size == prev.size && merged.indices.all { merged[it] == prev[it].text }) {
+                    null
+                } else {
+                    reconcileLogRows(prev, merged)
+                }
+            } ?: return@launch
             lastLogRows = nextRows
-            _state.value = _state.value.copy(logs = nextRows)
+            _state.update { it.copy(logs = nextRows) }
         }
     }
 
@@ -598,25 +659,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearLogs() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { graph.py.call("clear_logs") }
+            safePyJson("clear_logs")
             AppLog.clear()
             lastLogRows = emptyList()
-            _state.value = _state.value.copy(logs = emptyList(), message = "Logs cleared")
+            _state.update { it.copy(logs = emptyList(), message = "Logs cleared", error = null) }
         }
     }
 
     fun consumeMessage() {
-        _state.value = _state.value.copy(message = null, error = null)
+        _state.update { it.copy(message = null, error = null) }
     }
 
     fun testProvider(provider: String, model: String) {
         viewModelScope.launch {
-            _state.value = _state.value.copy(message = "Testing $provider…")
-            val result = withContext(Dispatchers.IO) { JSONObject(graph.py.call("test_provider", provider, model)) }
-            _state.value = if (result.optBoolean("ok")) {
-                _state.value.copy(message = "$provider responded with usable hints")
-            } else {
-                _state.value.copy(error = "$provider failed: ${result.optString("error", "unknown")}")
+            _state.update { it.copy(message = "Testing $provider…", error = null) }
+            val result = safePyJson("test_provider", provider, model).getOrElse { e ->
+                _state.update { it.copy(error = "$provider failed: ${e.message ?: "unknown"}") }
+                return@launch
+            }
+            _state.update {
+                if (result.optBoolean("ok")) {
+                    it.copy(message = "$provider responded with usable hints", error = null)
+                } else {
+                    it.copy(error = "$provider failed: ${result.optString("error", "unknown")}")
+                }
             }
         }
     }

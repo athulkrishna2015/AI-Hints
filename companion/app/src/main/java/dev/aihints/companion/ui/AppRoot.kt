@@ -3,8 +3,18 @@ package dev.aihints.companion.ui
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.graphics.Bitmap
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -188,7 +198,9 @@ internal fun AppRootContent(
     val snackbar = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
-    LaunchedEffect(tabRequest) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(tabRequest, initialTab) {
         if (tabRequest > 0) tab = initialTab
     }
 
@@ -199,18 +211,22 @@ internal fun AppRootContent(
         onConsumeMessage()
     }
 
-    LaunchedEffect(tab, autoPollLogs) {
+    LaunchedEffect(tab, autoPollLogs, lifecycleOwner) {
         if (tab == 4 && autoPollLogs) {
-            onRefreshLogs()
-            while (true) {
-                kotlinx.coroutines.delay(2000)
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 onRefreshLogs()
+                while (true) {
+                    kotlinx.coroutines.delay(2000)
+                    onRefreshLogs()
+                }
             }
         }
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
@@ -441,11 +457,19 @@ internal fun AppRootContent(
                                 isHorizontalScrollBarEnabled = false
                                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 webViewClient = object : WebViewClient() {
-                                    @Suppress("DEPRECATION")
-                                    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                                        val uri = Uri.parse(url)
-                                        if (uri.scheme == "https" && uri.host == "ko-fi.com") {
-                                            viewContext.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView,
+                                        request: WebResourceRequest,
+                                    ): Boolean {
+                                        val uri = request.url
+                                        val host = uri.host?.lowercase()
+                                        if (uri.scheme == "https" && (host == "ko-fi.com" || host == "www.ko-fi.com")) {
+                                            runCatching {
+                                                viewContext.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, uri)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
                                         }
                                         return true
                                     }
@@ -477,10 +501,13 @@ internal fun AppRootContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     listOf("UPI" to "UPI.jpg", "Bitcoin" to "BTC.jpg", "Ethereum" to "ETH.jpg").forEach { (label, file) ->
-                        val image = remember(file) {
-                            runCatching {
-                                context.assets.open("Support/$file").use { BitmapFactory.decodeStream(it) }
-                            }.getOrNull()
+                        var image by remember(file) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(file) {
+                            image = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    context.assets.open("Support/$file").use { BitmapFactory.decodeStream(it) }
+                                }.getOrNull()
+                            }
                         }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -731,8 +758,9 @@ private fun StatusScreen(
                             Spacer(Modifier.size(6.dp))
                             Text("Settings")
                         }
+                        var confirmStopAll by rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(
-                            onClick = onStopAll,
+                            onClick = { confirmStopAll = true },
                             shape = CircleShape,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
@@ -741,6 +769,27 @@ private fun StatusScreen(
                             Icon(Icons.Rounded.Dangerous, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("Stop all AI work")
+                        }
+                        if (confirmStopAll) {
+                            AlertDialog(
+                                onDismissRequest = { confirmStopAll = false },
+                                shape = RoundedCornerShape(28.dp),
+                                title = { Text("Stop all AI work?") },
+                                text = { Text("This cancels every active generation and pauses or stops any running batch job.") },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { confirmStopAll = false; onStopAll() },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError,
+                                        ),
+                                    ) { Text("Stop all") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmStopAll = false }, shape = CircleShape) { Text("Cancel") }
+                                },
+                            )
                         }
                     }
                 }
@@ -758,10 +807,32 @@ private fun StatusScreen(
                             Spacer(Modifier.size(6.dp))
                             Text("Install / repair")
                         }
-                        OutlinedButton(onClick = onRemoveTemplates, shape = CircleShape) {
+                        var confirmRemoveAll by rememberSaveable { mutableStateOf(false) }
+                        OutlinedButton(onClick = { confirmRemoveAll = true }, shape = CircleShape) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("Remove")
+                        }
+                        if (confirmRemoveAll) {
+                            AlertDialog(
+                                onDismissRequest = { confirmRemoveAll = false },
+                                shape = RoundedCornerShape(28.dp),
+                                title = { Text("Remove all AI-Hints templates?") },
+                                text = { Text("Removes the AI-Hints block from every note type. This triggers a full AnkiWeb sync.") },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { confirmRemoveAll = false; onRemoveTemplates() },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError,
+                                        ),
+                                    ) { Text("Remove") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmRemoveAll = false }, shape = CircleShape) { Text("Cancel") }
+                                },
+                            )
                         }
                     }
                     Text(
@@ -830,8 +901,30 @@ private fun TemplateRow(
             FilledTonalButton(onClick = onInstallModel, shape = CircleShape) {
                 Text("Install / repair")
             }
-            OutlinedButton(onClick = onRemoveModel, shape = CircleShape) {
+            var confirmRemoveModel by rememberSaveable(model.id) { mutableStateOf(false) }
+            OutlinedButton(onClick = { confirmRemoveModel = true }, shape = CircleShape) {
                 Text("Remove")
+            }
+            if (confirmRemoveModel) {
+                AlertDialog(
+                    onDismissRequest = { confirmRemoveModel = false },
+                    shape = RoundedCornerShape(28.dp),
+                    title = { Text("Remove from ${model.name}?") },
+                    text = { Text("Removes the AI-Hints block from all templates in ${model.name}.") },
+                    confirmButton = {
+                        Button(
+                            onClick = { confirmRemoveModel = false; onRemoveModel() },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) { Text("Remove") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmRemoveModel = false }, shape = CircleShape) { Text("Cancel") }
+                    },
+                )
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

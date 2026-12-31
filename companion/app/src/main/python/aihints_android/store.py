@@ -6,7 +6,10 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
+import tempfile
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 
@@ -65,7 +68,16 @@ class ConfigStore:
         try:
             with open(self.path, "r", encoding="utf-8") as handle:
                 saved = json.load(handle)
+        except FileNotFoundError:
+            saved = {}
         except Exception:
+            # Preserve a backup of corrupt config files before falling back to defaults.
+            try:
+                if os.path.exists(self.path):
+                    backup = f"{self.path}.corrupt.{int(time.time())}"
+                    shutil.copy2(self.path, backup)
+            except Exception:
+                pass
             saved = {}
         if not isinstance(saved, dict):
             saved = {}
@@ -102,27 +114,34 @@ class ConfigStore:
             self._write(self._config)
             return copy.deepcopy(self._config)
 
+    @staticmethod
+    def _atomic_write_json(target_path: str, payload: Any) -> None:
+        parent = os.path.dirname(target_path) or "."
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, ensure_ascii=False, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, target_path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
     def _write(self, config: Dict[str, Any]) -> None:
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(config, handle, indent=2, ensure_ascii=False, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, self.path)
+        self._atomic_write_json(self.path, config)
 
         # Also write meta.json in the core dir so the vendor's
         # read_meta_config() (which looks for _ADDON_DIR/meta.json) finds
         # the user's actual config instead of falling back to defaults.
         try:
             meta_path = os.path.join(CORE_DIR, "meta.json")
-            meta_tmp = meta_path + ".tmp"
-            with open(meta_tmp, "w", encoding="utf-8") as handle:
-                json.dump({"config": config}, handle, indent=2, ensure_ascii=False, sort_keys=True)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(meta_tmp, meta_path)
+            self._atomic_write_json(meta_path, {"config": config})
         except Exception:
             pass
 
@@ -233,25 +252,35 @@ class PregenCache:
             pass
 
     def _schedule_save(self) -> None:
+        # Assign snapshot and generation atomically under _lock so out-of-order
+        # writers can never overwrite a newer snapshot with an older one.
         with self._lock:
             snapshot = copy.deepcopy(self._data)
-        with self._save_lock:
             self._save_gen += 1
             my_gen = self._save_gen
         path = self.path
 
         def _write() -> None:
             with self._save_lock:
-                if my_gen != self._save_gen:
-                    return
+                with self._lock:
+                    if my_gen != self._save_gen:
+                        return
                 try:
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    tmp = path + ".tmp"
-                    with open(tmp, "w", encoding="utf-8") as handle:
-                        json.dump(snapshot, handle, ensure_ascii=False)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                    os.replace(tmp, path)
+                    parent = os.path.dirname(path) or "."
+                    os.makedirs(parent, exist_ok=True)
+                    fd, tmp = tempfile.mkstemp(prefix=".pregen_", suffix=".json", dir=parent)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                            json.dump(snapshot, handle, ensure_ascii=False)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.replace(tmp, path)
+                    except Exception:
+                        try:
+                            os.unlink(tmp)
+                        except OSError:
+                            pass
+                        raise
                 except Exception:
                     pass
 

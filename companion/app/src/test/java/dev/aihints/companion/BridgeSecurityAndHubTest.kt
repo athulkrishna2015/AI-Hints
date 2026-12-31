@@ -44,6 +44,27 @@ class BridgeSecurityAndHubTest {
         assertFalse(invokeIsLoopback("not a valid uri"))
     }
 
+    private fun invokeIsLoopbackHost(host: String): Boolean {
+        val server = BridgeServer::class.java
+        val method: Method = server.getDeclaredMethod("isLoopbackHost", String::class.java)
+        method.isAccessible = true
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val instance = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, server)
+        return method.invoke(instance, host) as Boolean
+    }
+
+    @Test
+    fun isLoopbackHostAllowsOnlyLoopbackHosts() {
+        assertTrue(invokeIsLoopbackHost("127.0.0.1"))
+        assertTrue(invokeIsLoopbackHost("127.0.0.1:8766"))
+        assertTrue(invokeIsLoopbackHost("localhost:8766"))
+        assertTrue(invokeIsLoopbackHost("[::1]:8766"))
+        assertFalse(invokeIsLoopbackHost("evil.com:8766"))
+        assertFalse(invokeIsLoopbackHost("127.0.0.1.evil.com:8766"))
+        assertFalse(invokeIsLoopbackHost(""))
+    }
+
     @Test
     fun eventHubHandlesConcurrentPublishAndSubscribeSafely() {
         val hub = EventHub()

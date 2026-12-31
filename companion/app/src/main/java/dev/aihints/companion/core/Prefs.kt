@@ -8,8 +8,8 @@ class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("aihints_prefs", Context.MODE_PRIVATE)
 
     var bridgePort: Int
-        get() = sp.getInt(KEY_PORT, DEFAULT_PORT)
-        set(value) = sp.edit().putInt(KEY_PORT, value).apply()
+        get() = sp.getInt(KEY_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        set(value) = sp.edit().putInt(KEY_PORT, value.coerceIn(1, 65535)).apply()
 
     /** auto | provider | ankiconnect */
     var backendMode: String
@@ -17,8 +17,19 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString(KEY_BACKEND, value).apply()
 
     var ankiConnectUrl: String
-        get() = sp.getString(KEY_ANKICONNECT, "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765"
-        set(value) = sp.edit().putString(KEY_ANKICONNECT, value).apply()
+        get() = (sp.getString(KEY_ANKICONNECT, DEFAULT_ANKICONNECT_URL) ?: DEFAULT_ANKICONNECT_URL)
+            .trim()
+            .takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: DEFAULT_ANKICONNECT_URL
+        set(value) {
+            val cleaned = value.trim()
+            val safe = if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+                cleaned
+            } else {
+                DEFAULT_ANKICONNECT_URL
+            }
+            sp.edit().putString(KEY_ANKICONNECT, safe).apply()
+        }
 
     var bridgeEnabled: Boolean
         get() = sp.getBoolean(KEY_BRIDGE_ENABLED, true)
@@ -38,6 +49,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_PORT = 8766
+        private const val DEFAULT_ANKICONNECT_URL = "http://127.0.0.1:8765"
         private const val KEY_PORT = "bridge_port"
         private const val KEY_BACKEND = "backend_mode"
         private const val KEY_ANKICONNECT = "ankiconnect_url"

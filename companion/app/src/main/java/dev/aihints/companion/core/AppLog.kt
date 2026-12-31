@@ -39,13 +39,21 @@ object AppLog {
     }
 
     private fun add(level: String, message: String) {
-        Log.println(if (level == "E") Log.ERROR else Log.INFO, TAG, message)
+        val priority = when (level) {
+            "E" -> Log.ERROR
+            "W" -> Log.WARN
+            "D" -> Log.DEBUG
+            else -> Log.INFO
+        }
+        Log.println(priority, TAG, message)
         synchronized(this) {
             _entries.value = (_entries.value + Entry(System.currentTimeMillis(), level, message)).takeLast(LIMIT)
         }
     }
 
     fun clear() {
-        _entries.value = emptyList()
+        synchronized(this) {
+            _entries.value = emptyList()
+        }
     }
 }

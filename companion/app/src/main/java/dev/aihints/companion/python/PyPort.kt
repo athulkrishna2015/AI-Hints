@@ -63,7 +63,12 @@ class PyPort(
     }
 
     fun updateModel(modelJson: String) {
-        backend.port()?.updateModel(modelJson)
+        try {
+            backend.port()?.updateModel(modelJson)
+        } catch (e: Exception) {
+            AppLog.e("updateModel failed", e)
+            throw e
+        }
     }
 
     fun readCardIdentity(cid: Long): String {
@@ -111,11 +116,20 @@ class PyPort(
     }
 
     fun backendInfo(): String {
-        val status = backend.status()
-        return JSONObject()
-            .put("backend", status.backend)
-            .put("available", status.available)
-            .put("capabilities", JSONArray(status.capabilities.toList()))
-            .toString()
+        return try {
+            val status = backend.status()
+            JSONObject()
+                .put("backend", status.backend)
+                .put("available", status.available)
+                .put("capabilities", JSONArray(status.capabilities.toList()))
+                .toString()
+        } catch (e: Exception) {
+            AppLog.e("backendInfo failed", e)
+            JSONObject()
+                .put("backend", "none")
+                .put("available", false)
+                .put("capabilities", JSONArray())
+                .toString()
+        }
     }
 }

@@ -40,7 +40,10 @@ class AppGraph(context: Context) {
     val dataDir: File = File(appContext.filesDir, "ai_hints")
     val py = PyEngine(backend, events, dataDir)
 
+    @Volatile
     private var server: BridgeServer? = null
+    @Volatile
+    private var stopGeneration: Long = 0L
 
     @Volatile
     var bridgeError: String? = null
@@ -52,6 +55,7 @@ class AppGraph(context: Context) {
     @Synchronized
     fun startBridge(): Boolean {
         if (bridgeRunning) return true
+        val startGen = stopGeneration
         if (!prefs.bridgeEnabled) {
             bridgeError = "Bridge disabled in settings"
             return false
@@ -61,6 +65,7 @@ class AppGraph(context: Context) {
             AppLog.e("Bridge not started: $bridgeError")
             return false
         }
+        if (stopGeneration != startGen) return false
         val port = prefs.bridgePort
         val candidate = BridgeServer(appContext, port, events, backend, py)
         return try {
@@ -79,12 +84,14 @@ class AppGraph(context: Context) {
 
     @Synchronized
     fun stopBridge() {
+        stopGeneration++
         server?.stop()
         server = null
         py.shutdown()
         AppLog.i("Bridge stopped")
     }
 
+    @Synchronized
     fun restartBridge(): Boolean {
         stopBridge()
         backend.invalidate()

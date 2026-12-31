@@ -33,6 +33,7 @@ class BridgeServer(
 ) : NanoHTTPD("127.0.0.1", port) {
 
     private val activeSse = ConcurrentHashMap.newKeySet<Pair<Thread, PipedOutputStream>>()
+    private val assetCache = ConcurrentHashMap<String, ByteArray>()
 
     override fun stop() {
         activeSse.toList().forEach { (worker, stream) ->
@@ -47,12 +48,17 @@ class BridgeServer(
         val origin = session.headers["origin"]
         val path = session.uri.substringBefore('?')
 
+        val hostHeader = session.headers["host"]
+        if (hostHeader != null && !isLoopbackHost(hostHeader)) {
+            AppLog.w("Rejected bridge request with non-loopback Host: $hostHeader")
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
+        }
         if (session.method == Method.OPTIONS) {
             return preflight(session, origin)
         }
         if (!isLoopback(origin) && (session.method == Method.POST || path == "/events")) {
             AppLog.w("Rejected bridge request from origin $origin")
-            return text(session, Response.Status.FORBIDDEN, "forbidden", origin)
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
         }
 
         return try {
@@ -69,6 +75,13 @@ class BridgeServer(
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
+        } catch (e: PayloadTooLargeException) {
+            text(
+                session,
+                STATUS_PAYLOAD_TOO_LARGE,
+                JSONObject().put("ok", false).put("error", e.message ?: "payload too large").toString(),
+                origin,
+            )
         } catch (e: BadRequestException) {
             text(
                 session,
@@ -115,7 +128,8 @@ class BridgeServer(
         val payload = JSONObject(body(session))
         val req = parseResolveRequest(payload)
         val result = py.call("resolve_card", req.deck, req.noteType, req.text, req.ord)
-        AppLog.d("resolve_card ord=${req.ord} -> $result")
+        val parsed = try { JSONObject(result) } catch (_: Exception) { null }
+        AppLog.d("resolve_card ord=${req.ord} -> ok=${parsed?.optBoolean("ok")} nid=${parsed?.optLong("nid", 0L)}")
         return text(session, Response.Status.OK, result, origin)
     }
 
@@ -163,7 +177,7 @@ class BridgeServer(
             AppLog.w("Could not open app from reviewer: ${e.message}")
             text(
                 session,
-                Response.Status.OK,
+                Response.Status.CONFLICT,
                 """{"ok":false,"error":"open the AI-Hints app from the notification"}""",
                 origin,
             )
@@ -171,7 +185,24 @@ class BridgeServer(
     }
 
     private fun events(session: IHTTPSession, origin: String?): Response {
-        val nid = session.parameters["nid"]?.firstOrNull()?.toLongOrNull() ?: 0L
+        val rawNid = session.parameters["nid"]?.firstOrNull()
+        val nid = if (rawNid.isNullOrBlank()) {
+            0L
+        } else {
+            val parsed = rawNid.toLongOrNull()
+            if (parsed == null || parsed < 0L) {
+                throw BadRequestException("invalid field: nid")
+            }
+            parsed
+        }
+        if (activeSse.size >= MAX_SSE_CONNECTIONS) {
+            return text(
+                session,
+                STATUS_TOO_MANY_REQUESTS,
+                """{"ok":false,"error":"too many event streams"}""",
+                origin,
+            )
+        }
         val queue: ArrayBlockingQueue<String> = hub.subscribe(nid)
         val out = PipedOutputStream()
         val input = PipedInputStream(out, 16 * 1024)
@@ -208,7 +239,9 @@ class BridgeServer(
     }
 
     private fun asset(session: IHTTPSession, origin: String?, name: String): Response {
-        val bytes = context.assets.open(name).use { it.readBytes() }
+        val bytes = assetCache.getOrPut(name) {
+            context.assets.open(name).use { it.readBytes() }
+        }
         val response = newFixedLengthResponse(
             Response.Status.OK,
             "application/javascript; charset=utf-8",
@@ -227,10 +260,24 @@ class BridgeServer(
         // the client sends no charset parameter, irreversibly replacing
         // non-ASCII payload text (e.g. Malayalam card text from fetch())
         // with U+FFFD and breaking JSON/text resolution.
+        val rawLength = session.headers["content-length"]?.trim()
+        if (rawLength == null) {
+            val te = session.headers["transfer-encoding"]?.lowercase()
+            if (te != null && te.contains("chunked")) {
+                throw BadRequestException("chunked transfer encoding not supported")
+            }
+            return ""
+        }
+        val lengthLong = rawLength.toLongOrNull()
+            ?: throw BadRequestException("invalid content-length")
+        if (lengthLong < 0L) throw BadRequestException("invalid content-length")
+        if (lengthLong > MAX_BODY_BYTES) {
+            throw PayloadTooLargeException("request body exceeds $MAX_BODY_BYTES bytes")
+        }
+        val length = lengthLong.toInt()
+        if (length == 0) return ""
+        val stream = session.inputStream ?: return ""
         return try {
-            val length = session.headers["content-length"]?.toIntOrNull() ?: return ""
-            if (length <= 0) return ""
-            val stream = session.inputStream ?: return ""
             val bytes = ByteArray(length)
             var offset = 0
             while (offset < length) {
@@ -240,13 +287,13 @@ class BridgeServer(
             }
             String(bytes, 0, offset, Charsets.UTF_8)
         } catch (e: Exception) {
-            ""
+            throw BadRequestException("failed to read request body")
         }
     }
 
     private fun text(
         session: IHTTPSession,
-        status: Response.Status,
+        status: Response.IStatus,
         body: String,
         origin: String?,
     ): Response {
@@ -267,11 +314,26 @@ class BridgeServer(
             response.addHeader("Access-Control-Allow-Origin", "*")
         } else if (isLoopback(origin)) {
             response.addHeader("Access-Control-Allow-Origin", origin)
+            if (origin != "null") {
+                response.addHeader("Access-Control-Allow-Private-Network", "true")
+            }
         }
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         response.addHeader("Access-Control-Allow-Headers", "Content-Type")
-        response.addHeader("Access-Control-Allow-Private-Network", "true")
         response.addHeader("Vary", "Origin")
+    }
+
+    private fun isLoopbackHost(hostHeader: String): Boolean {
+        val raw = hostHeader.trim().lowercase()
+        if (raw.isEmpty()) return false
+        val hostOnly = if (raw.startsWith("[")) {
+            val end = raw.indexOf(']')
+            if (end <= 0) return false
+            raw.substring(1, end)
+        } else {
+            raw.substringBefore(':')
+        }
+        return hostOnly == "127.0.0.1" || hostOnly == "localhost" || hostOnly == "::1"
     }
 
     private fun isLoopback(origin: String?): Boolean {
@@ -295,6 +357,7 @@ class BridgeServer(
     }
 
     internal class BadRequestException(message: String) : Exception(message)
+    internal class PayloadTooLargeException(message: String) : Exception(message)
 
     internal data class ResolveRequest(
         val deck: String,
@@ -304,6 +367,16 @@ class BridgeServer(
     )
 
     internal companion object {
+        internal const val MAX_BODY_BYTES = 2 * 1024 * 1024
+        private const val MAX_SSE_CONNECTIONS = 32
+        private val STATUS_PAYLOAD_TOO_LARGE = object : Response.IStatus {
+            override fun getDescription(): String = "413 Payload Too Large"
+            override fun getRequestStatus(): Int = 413
+        }
+        private val STATUS_TOO_MANY_REQUESTS = object : Response.IStatus {
+            override fun getDescription(): String = "429 Too Many Requests"
+            override fun getRequestStatus(): Int = 429
+        }
         fun parseResolveRequest(payload: JSONObject): ResolveRequest = ResolveRequest(
             deck = optionalString(payload, "deck", default = ""),
             noteType = optionalString(payload, "noteType", default = ""),

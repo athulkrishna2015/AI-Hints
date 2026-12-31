@@ -39,7 +39,9 @@ class BridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForegroundCompat(getString(R.string.service_text))
+        if (!startForegroundCompat(getString(R.string.service_text))) {
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,7 +61,7 @@ class BridgeService : Service() {
                 if (ok) {
                     notify(text)
                 } else {
-                    stopSelf()
+                    stopSelfResult(startId)
                 }
             }
         }
@@ -86,18 +88,26 @@ class BridgeService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun startForegroundCompat(text: String) {
-        val notification = buildNotification(text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun startForegroundCompat(text: String): Boolean {
+        return try {
+            val notification = buildNotification(text)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            AppLog.e("Could not enter foreground service state", e)
+            false
         }
     }
 
     private fun notify(text: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification(text))
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification(text))
+        }.onFailure { AppLog.w("Could not update service notification: ${it.message}") }
     }
 
     private fun buildNotification(text: String): Notification {
@@ -134,9 +144,7 @@ class BridgeService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, BridgeService::class.java).setAction(ACTION_STOP)
-            )
+            context.stopService(Intent(context, BridgeService::class.java))
         }
     }
 }

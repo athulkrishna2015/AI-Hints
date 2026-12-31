@@ -90,7 +90,13 @@ def build(addon: Path, out: Path) -> dict:
     """Generate the settings schema for ``addon`` into ``out``."""
     addon = Path(addon).resolve()
     out = Path(out)
-    config = json.loads((addon / "config.json").read_text(encoding="utf-8"))
+    config_path = addon / "config.json"
+    version_path = addon / "VERSION"
+    if not config_path.is_file() or not version_path.is_file():
+        raise SystemExit(f"error: missing config.json or VERSION in {addon}")
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise SystemExit(f"error: {config_path} must contain a JSON object")
     docs = parse_docs(addon.parent / "docs" / "config-reference.md")
 
     entries = []
@@ -135,7 +141,8 @@ def main() -> int:
     print(f"wrote {len(entries)} keys -> {shown}")
     missing = [e["key"] for e in entries if not e["description"]]
     if missing:
-        print(f"  {len(missing)} keys without a doc description: {', '.join(missing[:8])}...")
+        suffix = "..." if len(missing) > 8 else ""
+        print(f"  {len(missing)} keys without a doc description: {', '.join(missing[:8])}{suffix}")
     return 0
 
 

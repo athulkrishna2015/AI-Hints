@@ -16,24 +16,30 @@ class EventHub {
 
     private val listeners = ConcurrentHashMap<Long, CopyOnWriteArraySet<ArrayBlockingQueue<String>>>()
     private val recent = ConcurrentHashMap<Long, ArrayDeque<Pair<Long, String>>>()
+    @Volatile
+    private var lastPruneAt = 0L
 
     fun subscribe(nid: Long): ArrayBlockingQueue<String> {
         val queue = ArrayBlockingQueue<String>(64)
-        listeners.getOrPut(nid) { CopyOnWriteArraySet() }.add(queue)
+        listeners.compute(nid) { _, existing ->
+            (existing ?: CopyOnWriteArraySet()).apply { add(queue) }
+        }
         val cutoff = System.currentTimeMillis() - REPLAY_MS
-        val ring = recent[nid]
-        if (ring != null) {
+        recent.computeIfPresent(nid) { _, ring ->
             val snapshot = synchronized(ring) { ring.toList() }
             snapshot.forEach { (at, json) ->
                 if (at >= cutoff) queue.offer(json)
             }
+            ring
         }
         return queue
     }
 
     fun unsubscribe(nid: Long, queue: ArrayBlockingQueue<String>) {
-        listeners[nid]?.remove(queue)
-        if (listeners[nid]?.isEmpty() == true) listeners.remove(nid)
+        listeners.computeIfPresent(nid) { _, set ->
+            set.remove(queue)
+            if (set.isEmpty()) null else set
+        }
     }
 
     fun publish(json: String) {
@@ -43,21 +49,25 @@ class EventHub {
             0L
         }
         val now = System.currentTimeMillis()
-        val ring = recent.getOrPut(nid) { ArrayDeque() }
-        synchronized(ring) {
-            ring.addLast(now to json)
-            while (ring.size > REPLAY_COUNT) ring.removeFirst()
+        recent.compute(nid) { _, existing ->
+            val ring = existing ?: ArrayDeque()
+            synchronized(ring) {
+                ring.addLast(now to json)
+                while (ring.size > REPLAY_COUNT) ring.removeFirst()
+            }
+            ring
         }
-        if (recent.size > 256) {
+        if (recent.size > 256 && now - lastPruneAt >= 1_000L) {
+            lastPruneAt = now
             val cutoff = now - REPLAY_MS
-            val iter = recent.entries.iterator()
-            while (iter.hasNext()) {
-                val (_, entries) = iter.next()
-                val stale = synchronized(entries) {
-                    val last = entries.peekLast()
-                    last == null || last.first < cutoff
+            for (key in recent.keys) {
+                recent.computeIfPresent(key) { _, entries ->
+                    val stale = synchronized(entries) {
+                        val last = entries.peekLast()
+                        last == null || last.first < cutoff
+                    }
+                    if (stale) null else entries
                 }
-                if (stale) iter.remove()
             }
         }
         listeners[nid]?.forEach { queue ->

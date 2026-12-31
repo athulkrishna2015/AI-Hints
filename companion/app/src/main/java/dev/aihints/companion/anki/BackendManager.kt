@@ -18,29 +18,30 @@ class BackendManager(
     private val provider = ContentProviderPort(context.applicationContext)
     private val ankiConnect = AnkiConnectPort { prefs.ankiConnectUrl }
 
+    private data class Snapshot(
+        val port: AnkiPort? = null,
+        val status: BackendStatus = BackendStatus(),
+        val checkedAt: Long = 0L,
+    )
+
     @Volatile
-    private var cachedPort: AnkiPort? = null
-    @Volatile
-    private var cachedStatus: BackendStatus = BackendStatus()
-    @Volatile
-    private var checkedAt = 0L
+    private var snapshot = Snapshot()
 
     fun port(): AnkiPort? {
-        val now = System.currentTimeMillis()
-        if (now - checkedAt < CACHE_MS) return cachedPort
+        val current = snapshot
+        if (System.currentTimeMillis() - current.checkedAt < CACHE_MS) return current.port
         return refresh()
     }
 
     fun status(): BackendStatus {
-        val now = System.currentTimeMillis()
-        if (now - checkedAt < CACHE_MS) return cachedStatus
+        val current = snapshot
+        if (System.currentTimeMillis() - current.checkedAt < CACHE_MS) return current.status
         refresh()
-        return cachedStatus
+        return snapshot.status
     }
 
     fun invalidate() {
-        checkedAt = 0L
-        cachedPort = null
+        snapshot = Snapshot()
     }
 
     @Synchronized
@@ -54,16 +55,19 @@ class BackendManager(
         for (candidate in candidates) {
             try {
                 if (candidate.isAvailable()) {
-                    cachedPort = candidate
-                    cachedStatus = BackendStatus(
-                        backend = candidate.id,
-                        label = candidate.label,
-                        available = true,
-                        reason = "",
-                        capabilities = candidate.capabilities(),
-                        checkedAt = System.currentTimeMillis(),
+                    val now = System.currentTimeMillis()
+                    snapshot = Snapshot(
+                        port = candidate,
+                        status = BackendStatus(
+                            backend = candidate.id,
+                            label = candidate.label,
+                            available = true,
+                            reason = "",
+                            capabilities = candidate.capabilities(),
+                            checkedAt = now,
+                        ),
+                        checkedAt = now,
                     )
-                    checkedAt = System.currentTimeMillis()
                     return candidate
                 }
             } catch (e: Exception) {
@@ -75,15 +79,18 @@ class BackendManager(
             "ankiconnect" -> "AnkiConnect not reachable at ${prefs.ankiConnectUrl}."
             else -> "Neither the AnkiDroid API nor AnkiConnect is reachable."
         }
-        cachedPort = null
-        cachedStatus = BackendStatus(
-            backend = "none",
-            label = "Not connected",
-            available = false,
-            reason = reason,
-            checkedAt = System.currentTimeMillis(),
+        val now = System.currentTimeMillis()
+        snapshot = Snapshot(
+            port = null,
+            status = BackendStatus(
+                backend = "none",
+                label = "Not connected",
+                available = false,
+                reason = reason,
+                checkedAt = now,
+            ),
+            checkedAt = now,
         )
-        checkedAt = System.currentTimeMillis()
         return null
     }
 

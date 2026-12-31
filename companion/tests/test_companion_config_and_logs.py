@@ -31,7 +31,7 @@ class CompanionConfigAndLogsTest(unittest.TestCase):
         python_core = self.generated / "python" / "ai_hints_core"
         python_core.parent.mkdir(parents=True)
         rc = materialize_core.materialize(
-            ROOT / "vendor" / "AI-Hints",
+            materialize_core.DEFAULT_ADDON,
             python_core,
             Path(self.temp.name) / "assets",
             Path(self.temp.name) / "manifest.json",

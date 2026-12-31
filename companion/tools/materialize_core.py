@@ -118,8 +118,8 @@ def write_generated_files(dest: Path, version: str, rev: dict) -> list[tuple[Pat
     init.write_text(
         '"""Generated AI-Hints core. Do not edit; source is parent addon/."""\n'
         'ADDON_PACKAGE = "ai_hints"\n'
-        f'ADDON_VERSION = "{version}"\n'
-        f'ADDON_COMMIT = "{rev.get("commit_short", "")}"\n',
+        f'ADDON_VERSION = {json.dumps(version)}\n'
+        f'ADDON_COMMIT = {json.dumps(rev.get("commit_short", ""))}\n',
         encoding="utf-8",
     )
 
@@ -141,8 +141,6 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         )
         return 2
 
-    version = (addon / "VERSION").read_text(encoding="utf-8").strip()
-    rev = git_rev(addon)
     plan = build_plan(addon, dest, assets)
 
     missing = [str(src) for src, _ in plan if not src.is_file()]
@@ -150,14 +148,21 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         print("error: add-on files missing:\n  " + "\n  ".join(missing), file=sys.stderr)
         return 2
 
+    version = (addon / "VERSION").read_text(encoding="utf-8").strip()
+    rev = git_rev(addon)
+
     changed, added, same = [], [], []
     entries = []
     for src, dst in plan:
         digest = sha256(src)
+        try:
+            target_rel = str(dst.relative_to(REPO_ROOT))
+        except ValueError:
+            target_rel = str(dst)
         entries.append(
             {
                 "source": str(src.relative_to(addon)),
-                "target": str(dst.relative_to(REPO_ROOT)),
+                "target": target_rel,
                 "sha256": digest,
             }
         )
@@ -168,8 +173,23 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         else:
             same.append(dst)
 
+    expected_in_dest = {dst.resolve() for _, dst in plan if dst.resolve().is_relative_to(dest.resolve())}
+    expected_in_dest.add((dest / "__init__.py").resolve())
+    expected_in_dest.add((dest / "config_ui" / "__init__.py").resolve())
+    stale_extra = []
+    if dest.is_dir():
+        for existing in sorted(dest.rglob("*")):
+            if not existing.is_file():
+                continue
+            if any(part in IGNORED_DIRS for part in existing.relative_to(dest).parts):
+                continue
+            if existing.suffix in IGNORED_SUFFIXES or existing.name == "meta.json":
+                continue
+            if existing.resolve() not in expected_in_dest:
+                stale_extra.append(existing)
+
     if check:
-        drift = added + changed
+        drift = added + changed + stale_extra
         if drift:
             print("generated core is stale:")
             for path in drift:
@@ -179,16 +199,23 @@ def materialize(addon: Path, dest: Path, assets: Path, manifest: Path, check: bo
         print(f"generated core matches add-on v{version} ({rev.get('commit_short', '?')})")
         return 0
 
+    for stale in stale_extra:
+        stale.unlink(missing_ok=True)
+
     for src, dst in plan:
         dst.parent.mkdir(parents=True, exist_ok=True)
         if not dst.exists() or sha256(dst) != sha256(src):
             shutil.copy2(src, dst)
 
     for src, dst in write_generated_files(dest, version, rev):
+        try:
+            gen_rel = str(dst.relative_to(REPO_ROOT))
+        except ValueError:
+            gen_rel = str(dst)
         entries.append(
             {
                 "source": f"<generated:{src.name}>",
-                "target": str(dst.relative_to(REPO_ROOT)),
+                "target": gen_rel,
                 "sha256": sha256(dst),
             }
         )

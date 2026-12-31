@@ -207,27 +207,23 @@
             String(value) !== "-1" && String(value) !== "unknown" && Number(value) > 0;
     }
 
-    var lastResolvedCardId = null;
-
     async function getCurrentIdentity() {
         var nid = await apiCall("ankiGetCardNid");
         if (hasCardId(nid)) {
-            lastResolvedCardId = null;
-            return { nid: parseInt(nid, 10), ord: detectOrd(), fromCardId: false };
+            return { nid: parseInt(nid, 10), ord: detectOrd(), fromCardId: false, cid: null };
         }
         // New study screen builds may provide the current card ID but not the
         // legacy note-ID method. Resolve the note through the bridge's
         // authorized AnkiDroid database port, never from rendered text alone.
         var cid = await apiCall("ankiGetCardId");
         if (!hasCardId(cid)) {
-            lastResolvedCardId = null;
             return null;
         }
-        lastResolvedCardId = String(cid);
+        var cidStr = String(cid);
         try {
             var result = await postJson("/card_identity", { cid: parseInt(cid, 10) });
             return result && result.ok && hasCardId(result.nid)
-                ? { nid: parseInt(result.nid, 10), ord: parseInt(result.ord, 10) || 0, fromCardId: true }
+                ? { nid: parseInt(result.nid, 10), ord: parseInt(result.ord, 10) || 0, fromCardId: true, cid: cidStr }
                 : null;
         } catch (e) {
             return null;
@@ -356,12 +352,15 @@
         lastPollLingering = false;
         var pollNid = CARD.nid;
         var pollOrd = CARD.ord;
+        var pollInFlight = false;
         genPollTimer = setInterval(async function () {
+            if (pollInFlight) return;
             genPollTries++;
             if (CARD.nid === null || CARD.nid !== pollNid || CARD.ord !== pollOrd || genPollTries > 900) {
                 stopGenPoll();
                 return;
             }
+            pollInFlight = true;
             try {
                 var payload = await postJson("/state", {
                     nid: pollNid, ord: pollOrd, isAnswer: CARD.isAnswer, deck: detectDeck()
@@ -393,7 +392,9 @@
                     window.aiHintsSetGenerating(false, "Failed",
                         payload.uiConfig.generation_error, CARD.id, false);
                 }
-            } catch (e) { /* keep polling until the try budget runs out */ }
+            } catch (e) { /* keep polling until the try budget runs out */ } finally {
+                pollInFlight = false;
+            }
         }, 2000);
     }
 
@@ -402,8 +403,9 @@
             // Try resolving once on demand (e.g. if user tapped before boot finished)
             var resolved = await resolveViaBridge();
             if (resolved !== null) {
-                CARD.nid = resolved;
-                CARD.ord = detectOrd();
+                CARD.nid = resolved.nid;
+                CARD.ord = resolved.ord;
+                CARD.ordFromApi = !!resolved.ordFromApi;
                 CARD.isAnswer = await detectAnswer();
             }
         }
@@ -431,6 +433,8 @@
                 applyState(result);
             }
             if (result && result.ok && (payload.action === "generate" || payload.action === "generate_override")) {
+                isGenerating = true;
+                updateToolbar();
                 startGenPoll();
             }
             return result;
@@ -594,22 +598,49 @@
     }
 
     // ------------------------------------------------------------------- events
+    var eventReconnectTimer = null;
+    var eventReconnectDelay = 1000;
+
     function connectEvents() {
-        if (events || CARD.nid === null) return;
+        if (events && events.readyState !== 2) return;
+        if (CARD.nid === null) return;
         if (typeof window.EventSource !== "function") return;
+        if (events) {
+            try { events.close(); } catch (e) {}
+            events = null;
+        }
         try {
             events = new EventSource(BASE + "/events?nid=" + encodeURIComponent(CARD.nid));
         } catch (e) {
             events = null;
             return;
         }
+        var activeSource = events;
+        events.onopen = function () {
+            var wasReconnecting = eventReconnectDelay > 1000;
+            eventReconnectDelay = 1000;
+            if (wasReconnecting) {
+                refreshState(true);
+            }
+        };
         events.onmessage = function (message) {
             var event;
             try { event = JSON.parse(message.data); } catch (e) { return; }
             handleEvent(event);
         };
         events.onerror = function () {
-            // EventSource reconnects on its own; nothing to do.
+            if (activeSource.readyState === 2) {
+                try { activeSource.close(); } catch (e) {}
+                if (events === activeSource) events = null;
+                if (!eventReconnectTimer && CARD.nid !== null) {
+                    var delay = eventReconnectDelay;
+                    eventReconnectDelay = Math.min(eventReconnectDelay * 2, 15000);
+                    eventReconnectTimer = setTimeout(function () {
+                        eventReconnectTimer = null;
+                        connectEvents();
+                    }, delay);
+                }
+            }
         };
     }
 
@@ -644,6 +675,9 @@
             case "data":
                 isGenerating = false;
                 stopGenPoll();
+                if (lastState && lastState.uiConfig) {
+                    lastState.uiConfig.has_data = !!event.data;
+                }
                 refreshHintsState(event.data);
                 if (typeof window.aiHintsUpdateData === "function") {
                     window.aiHintsUpdateData(event.data, !!event.isManual);
@@ -947,7 +981,13 @@
             if (rememberedProviderIndex >= 0) {
                 providerSelect.selectedIndex = rememberedProviderIndex;
                 fillModels();
-                if (rememberedChoice.model) modelSelect.value = rememberedChoice.model;
+                if (rememberedChoice.model) {
+                    var hasRememberedModel = Array.prototype.some.call(
+                        modelSelect.options,
+                        function (opt) { return opt.value === rememberedChoice.model; }
+                    );
+                    if (hasRememberedModel) modelSelect.value = rememberedChoice.model;
+                }
                 fillVariantDefaults();
                 var rememberedVariant = rememberedChoice.variant || {};
                 if (rememberedVariant.temperature !== undefined) temperatureSelect.value = String(rememberedVariant.temperature);
@@ -1142,14 +1182,21 @@
         for (var i = 0; i < drop.length; i++) {
             if (drop[i].parentNode) drop[i].parentNode.removeChild(drop[i]);
         }
-        // If on the answer side, keep only content before <hr id="answer"> when present
+        // If on the answer side, keep only content before <hr id="answer"> when present,
+        // even when <hr id="answer"> is nested inside a wrapper element.
         var hr = clone.querySelector("hr#answer");
         if (hr) {
-            var node = hr;
-            while (node) {
-                var next = node.nextSibling;
-                if (node.parentNode) node.parentNode.removeChild(node);
-                node = next;
+            var cur = hr;
+            while (cur && cur !== clone) {
+                var next = cur.nextSibling;
+                while (next) {
+                    var after = next.nextSibling;
+                    if (next.parentNode) next.parentNode.removeChild(next);
+                    next = after;
+                }
+                var parent = cur.parentNode;
+                if (cur === hr && parent) parent.removeChild(cur);
+                cur = parent;
             }
         }
         return (clone.textContent || "").replace(/\s+/g, " ").trim();
@@ -1193,7 +1240,11 @@
             });
             if (res && res.ok && res.nid) {
                 lastResolveFailText = "";
-                return parseInt(res.nid, 10);
+                return {
+                    nid: parseInt(res.nid, 10),
+                    ord: parseInt(res.ord, 10) || 0,
+                    ordFromApi: true
+                };
             }
         } catch (e) { /* bridge unreachable or ambiguous */ }
         lastResolveFailText = text;
@@ -1269,16 +1320,19 @@
                     nextNid = identity.nid;
                     nextOrd = identity.ord;
                     nextOrdFromApi = !!identity.fromCardId;
-                    nextCid = lastResolvedCardId;
+                    nextCid = identity.cid || null;
                 }
             }
             if (!hasCardId(nextNid)) {
                 var currentText = extractCardFrontText();
                 if (CARD.nid === null || (currentText && currentText !== lastFrontText)) {
                     lastFrontText = currentText;
-                    nextNid = await resolveViaBridge();
-                    nextOrd = detectOrd();
-                    nextOrdFromApi = false;
+                    var resolved = await resolveViaBridge();
+                    if (resolved) {
+                        nextNid = resolved.nid;
+                        nextOrd = resolved.ord;
+                        nextOrdFromApi = !!resolved.ordFromApi;
+                    }
                     nextCid = null;
                 }
             } else {
@@ -1388,8 +1442,12 @@
                 await new Promise(function (resolve) { setTimeout(resolve, 250); });
             }
         }
+        var resolvedFromBridge = null;
         if (!hasCardId(nid)) {
-            nid = await resolveViaBridge();
+            resolvedFromBridge = await resolveViaBridge();
+            if (resolvedFromBridge) {
+                nid = resolvedFromBridge.nid;
+            }
             identity = null;
         }
         if (!hasCardId(nid)) {
@@ -1409,9 +1467,9 @@
         }
         resetCardSession(
             nid,
-            identity ? identity.ord : detectOrd(),
-            Boolean(identity && identity.fromCardId),
-            identity && identity.fromCardId ? lastResolvedCardId : null
+            identity ? identity.ord : (resolvedFromBridge ? resolvedFromBridge.ord : detectOrd()),
+            Boolean((identity && identity.fromCardId) || (resolvedFromBridge && resolvedFromBridge.ordFromApi)),
+            identity && identity.fromCardId ? (identity.cid || null) : null
         );
         CARD.isAnswer = await detectAnswer();
         await refreshState(true);
@@ -1442,9 +1500,18 @@
         if (domCheckTimer) { clearTimeout(domCheckTimer); domCheckTimer = null; }
         if (qaObserver) { try { qaObserver.disconnect(); } catch (e) {} qaObserver = null; }
         if (bootPollTimer) { clearInterval(bootPollTimer); bootPollTimer = null; }
+        if (eventReconnectTimer) { clearTimeout(eventReconnectTimer); eventReconnectTimer = null; }
         if (events) {
             try { events.close(); } catch (e) {}
             events = null;
+        }
+    });
+
+    window.addEventListener("pageshow", function (event) {
+        if (event && event.persisted) {
+            startCardWatcher();
+            connectEvents();
+            refreshState(true);
         }
     });
 

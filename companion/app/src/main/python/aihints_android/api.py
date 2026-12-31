@@ -6,6 +6,7 @@ boundary as JSON strings so the JNI surface stays tiny and versionable.
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import os
 import threading
@@ -36,6 +37,16 @@ def start(config_json: str, data_dir: str, port: Any) -> str:
     """Initialise once per process. Safe to call again after a service restart."""
     global _engine, _batch, _store, _port, _logger_bound
     with _lock:
+        if _batch is not None:
+            try:
+                _batch.cancel()
+            except Exception:
+                pass
+        if _engine is not None:
+            try:
+                _engine.shutdown()
+            except Exception:
+                pass
         _port = port
         _store = ConfigStore(data_dir)
         if config_json:
@@ -75,6 +86,12 @@ def _require() -> Engine:
     return _engine
 
 
+def _require_store() -> ConfigStore:
+    if _store is None:
+        raise RuntimeError("engine not started")
+    return _store
+
+
 def addon_version() -> str:
     return ai_hints_core.ADDON_VERSION
 
@@ -90,10 +107,11 @@ def get_defaults() -> str:
 
 def set_config(config_json: str) -> str:
     try:
+        store = _require_store()
         incoming = json.loads(config_json)
         if not isinstance(incoming, dict):
             raise ValueError("config must be a JSON object")
-        saved = _store.replace(incoming)
+        saved = store.replace(incoming)
         if _engine is not None:
             _engine.invalidate_choices_cache()
         return _json({"ok": True, "config": saved})
@@ -103,10 +121,11 @@ def set_config(config_json: str) -> str:
 
 def patch_config(patch_json: str) -> str:
     try:
+        store = _require_store()
         patch = json.loads(patch_json)
         if not isinstance(patch, dict):
             raise ValueError("patch must be a JSON object")
-        saved = _store.update(patch)
+        saved = store.update(patch)
         if _engine is not None:
             _engine.invalidate_choices_cache()
         return _json({"ok": True, "config": saved})
@@ -115,10 +134,13 @@ def patch_config(patch_json: str) -> str:
 
 
 def reset_config() -> str:
-    saved = _store.reset()
-    if _engine is not None:
-        _engine.invalidate_choices_cache()
-    return _json({"ok": True, "config": saved})
+    try:
+        saved = _require_store().reset()
+        if _engine is not None:
+            _engine.invalidate_choices_cache()
+        return _json({"ok": True, "config": saved})
+    except Exception as exc:
+        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
 
 def import_config(text: str) -> str:
@@ -139,22 +161,35 @@ def import_config(text: str) -> str:
     if not isinstance(incoming, dict) or not incoming:
         return _json({"ok": False, "error": "no config object found"})
 
-    before = _store.get()
     try:
-        from ai_hints_core.config_io import merge_config_preserving_keys
-        merged_incoming = merge_config_preserving_keys(before, incoming)
-    except Exception:
-        merged_incoming = incoming
-    saved = _store.replace(merged_incoming)
-    if _engine is not None:
-        _engine.invalidate_choices_cache()
+        store = _require_store()
+        before = store.get()
+        try:
+            from ai_hints_core.config_io import merge_config_preserving_keys
+            merged_incoming = merge_config_preserving_keys(before, incoming)
+        except Exception as exc:
+            logger.warning(f"AI-Hints: merge_config_preserving_keys failed ({exc.__class__.__name__}); using incoming config")
+            merged_incoming = incoming
+        saved = store.replace(merged_incoming)
+        if _engine is not None:
+            _engine.invalidate_choices_cache()
+    except Exception as exc:
+        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
     changed = sorted(
         key for key in set(before) | set(saved) if before.get(key) != saved.get(key)
     )
     keys = saved.get("api_keys") if isinstance(saved.get("api_keys"), dict) else {}
+
+    def _has_configured_key(val: Any) -> bool:
+        if isinstance(val, str):
+            return bool(val.strip())
+        if isinstance(val, (list, tuple, set)):
+            return any(isinstance(item, str) and item.strip() for item in val)
+        return False
+
     providers_with_keys = sorted(
-        str(name) for name, value in keys.items() if str(value or "").strip()
+        str(name) for name, value in keys.items() if _has_configured_key(value)
     )
     global_priority = saved.get("global_model_priority")
     if not isinstance(global_priority, list):
@@ -222,13 +257,13 @@ def command(nid: int, ord_: int, command_json: str) -> str:
             payload = {"action": payload}
         if not isinstance(payload, dict):
             raise ValueError("command must be an object")
+        engine = _require()
+        nid = int(nid)
+        ord_ = int(ord_)
     except Exception as exc:
         return _json({"ok": False, "error": f"bad command: {exc}"})
 
     action = str(payload.get("action") or "")
-    engine = _require()
-    nid = int(nid)
-    ord_ = int(ord_)
 
     if action == "generate":
         return _spawn_generate(engine, nid, ord_, payload)
@@ -240,7 +275,10 @@ def command(nid: int, ord_: int, command_json: str) -> str:
             payload,
             provider=payload.get("provider"),
             model=payload.get("model"),
-            only_this_provider=bool(payload.get("provider") and payload.get("model")),
+            only_this_provider=bool(
+                str(payload.get("provider") or "").strip()
+                and str(payload.get("model") or "").strip()
+            ),
             variant=payload.get("variant"),
         )
     if action == "cancel":
@@ -316,7 +354,7 @@ def _spawn_generate(
             "only_this_provider": bool(only_this_provider),
             "override_variant": variant if isinstance(variant, dict) else None,
             "is_pregen": bool(payload.get("isPregen")),
-            "is_manual": True,
+            "is_manual": not bool(payload.get("isPregen")),
         },
         name=f"aihints-gen-{nid}",
         daemon=True,
@@ -441,9 +479,12 @@ def _log_path() -> str:
 def logs_tail(lines: int = 400) -> str:
     path = _log_path()
     try:
+        limit = max(0, int(lines))
+        if limit == 0:
+            return _json({"ok": True, "path": path, "lines": []})
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            content = handle.readlines()
-        return _json({"ok": True, "path": path, "lines": content[-int(lines) :]})
+            content = list(deque(handle, maxlen=limit))
+        return _json({"ok": True, "path": path, "lines": content})
     except FileNotFoundError:
         return _json({"ok": True, "path": path, "lines": []})
     except Exception as exc:

@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,8 +104,17 @@ fun SettingsScreen(
 ) {
     var section by rememberSaveable { mutableIntStateOf(0) }
     var expandedGroups by remember { mutableStateOf(setOf<String>()) }
-    var rawText by remember(state.config) { mutableStateOf(prettyJson(state.config)) }
+    var rawText by rememberSaveable { mutableStateOf(prettyJson(state.config)) }
+    var rawDirty by rememberSaveable { mutableStateOf(false) }
     var rawError by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.config) {
+        if (!rawDirty) {
+            rawText = prettyJson(state.config)
+            rawError = null
+        }
+    }
 
     val schemaByKey = remember(state.schema) { state.schema.associateBy { it.key } }
     val provider = state.config["ai_provider"]?.toString().orEmpty()
@@ -150,6 +160,7 @@ fun SettingsScreen(
                             Text("Import meta.json")
                         }
                         FilledTonalButton(
+                            enabled = provider.isNotBlank(),
                             onClick = { onTestProvider(provider, model) },
                             shape = CircleShape,
                         ) {
@@ -219,7 +230,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            items(ESSENTIALS.filter { it in state.config }) { key ->
+            items(ESSENTIALS.filter { it in state.config }, key = { "essential-$it" }) { key ->
                 val schema = schemaByKey[key] ?: SchemaKey(key, "text", "Essentials", "Essentials", "", null)
                 SectionCard(schema.key, null) {
                     ConfigField(
@@ -280,6 +291,7 @@ fun SettingsScreen(
                         value = rawText,
                         onValueChange = { text ->
                             rawText = text
+                            rawDirty = true
                             rawError = try {
                                 JSONObject(text)
                                 null
@@ -307,11 +319,18 @@ fun SettingsScreen(
                     ActionRow {
                         Button(
                             enabled = rawError == null,
-                            onClick = { onApplyRawJson(rawText) },
+                            onClick = {
+                                rawDirty = false
+                                onApplyRawJson(rawText)
+                            },
                             shape = CircleShape,
                         ) { Text("Apply raw JSON") }
                         OutlinedButton(
-                            onClick = { rawText = prettyJson(state.config); rawError = null },
+                            onClick = {
+                                rawText = prettyJson(state.config)
+                                rawDirty = false
+                                rawError = null
+                            },
                             shape = CircleShape,
                         ) {
                             Text("Revert")
@@ -337,7 +356,7 @@ fun SettingsScreen(
                             Spacer(Modifier.size(6.dp))
                             Text("Save settings")
                         }
-                        OutlinedButton(onClick = onReset, shape = CircleShape) {
+                        OutlinedButton(onClick = { confirmReset = true }, shape = CircleShape) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("Reset defaults")
@@ -374,8 +393,17 @@ fun SettingsScreen(
                 ) {
                     if (state.fetchedModels.isEmpty()) {
                         Text(
-                            if (state.fetchingModels) "Fetching…" else "No models were returned.",
+                            when {
+                                state.fetchingModels -> "Fetching…"
+                                !state.error.isNullOrBlank() -> state.error
+                                else -> "No models were returned."
+                            },
                             style = MaterialTheme.typography.bodySmall,
+                            color = if (!state.fetchingModels && !state.error.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     }
                     state.fetchedModels.forEachIndexed { idx, name ->
@@ -406,6 +434,28 @@ fun SettingsScreen(
                     onClick = { onFetchModels(state.fetchedProvider) },
                     shape = CircleShape,
                 ) { Text("Refresh") }
+            },
+        )
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Reset settings to defaults?") },
+            text = { Text("This resets all add-on settings and clears saved API keys on this device.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmReset = false
+                        rawDirty = false
+                        onReset()
+                    },
+                    shape = CircleShape,
+                ) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }, shape = CircleShape) { Text("Cancel") }
             },
         )
     }

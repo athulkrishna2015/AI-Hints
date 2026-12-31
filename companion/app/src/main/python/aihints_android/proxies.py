@@ -26,7 +26,11 @@ class NoteProxy:
             [str(f.get("name", "")), str(f.get("value", ""))]
             for f in (payload.get("fields") or [])
         ]
-        self._original = {name: value for name, value in self._fields}
+        # Keep the first occurrence per field name to match __getitem__/__setitem__.
+        self._original: Dict[str, str] = {}
+        for name, value in self._fields:
+            if name not in self._original:
+                self._original[name] = value
         self.tags: List[str] = [str(t) for t in (payload.get("tags") or [])]
         self._original_tags = list(self.tags)
 
@@ -75,11 +79,15 @@ class NoteProxy:
 
     # -- change tracking --------------------------------------------------
     def changed_fields(self) -> Dict[str, str]:
-        return {
-            name: value
-            for name, value in self._fields
-            if self._original.get(name) != value
-        }
+        changed: Dict[str, str] = {}
+        seen = set()
+        for name, value in self._fields:
+            if name in seen:
+                continue
+            seen.add(name)
+            if self._original.get(name) != value:
+                changed[name] = value
+        return changed
 
     def changed_tags(self) -> bool:
         return self.tags != self._original_tags

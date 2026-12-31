@@ -25,7 +25,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -104,14 +107,24 @@ fun BatchScreen(
                 positive = batch.running && !batch.paused,
                 badgeText = statusLabel,
             ) {
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape),
-                    strokeCap = StrokeCap.Round,
-                )
+                if (batch.running && batch.total == 0) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape),
+                        strokeCap = StrokeCap.Round,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape),
+                        strokeCap = StrokeCap.Round,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -161,8 +174,9 @@ fun BatchScreen(
                                 Text("Pause")
                             }
                         }
+                        var confirmCancelBatch by rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(
-                            onClick = onCancel,
+                            onClick = { confirmCancelBatch = true },
                             shape = CircleShape,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
@@ -171,6 +185,27 @@ fun BatchScreen(
                             Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("Cancel")
+                        }
+                        if (confirmCancelBatch) {
+                            AlertDialog(
+                                onDismissRequest = { confirmCancelBatch = false },
+                                shape = RoundedCornerShape(28.dp),
+                                title = { Text("Cancel running batch?") },
+                                text = { Text("Stops the current batch run. Hints already written to cards will be kept.") },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { confirmCancelBatch = false; onCancel() },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError,
+                                        ),
+                                    ) { Text("Cancel batch") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmCancelBatch = false }, shape = CircleShape) { Text("Keep running") }
+                                },
+                            )
                         }
                     }
                 }
@@ -213,11 +248,16 @@ fun BatchScreen(
                     )
                 }
             }
+            val parsedLimit = if (limit.isEmpty()) 0 else limit.toIntOrNull()
+            val limitInvalid = limit.isNotEmpty() && parsedLimit == null
             OutlinedTextField(
                 value = limit,
                 onValueChange = { limit = it.filter { ch -> ch.isDigit() } },
                 label = { Text("Limit") },
-                supportingText = { Text("0 = no limit") },
+                isError = limitInvalid,
+                supportingText = {
+                    Text(if (limitInvalid) "Enter a valid number (0 = no limit)" else "0 = no limit")
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 shape = ExpressiveFieldShape,
@@ -262,11 +302,11 @@ fun BatchScreen(
             }
             ActionRow {
                 Button(
-                    enabled = batch?.running != true,
+                    enabled = batch?.running != true && state.backend.available && !limitInvalid,
                     onClick = {
                         onStart(
                             query.trim(),
-                            limit.toIntOrNull() ?: 0,
+                            parsedLimit ?: 0,
                             providerField.trim(),
                             modelField.trim(),
                             skipExisting,

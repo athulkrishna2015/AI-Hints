@@ -31,6 +31,8 @@ fun jsonValue(value: Any?): Any = when (value) {
         obj
     }
     is List<*> -> JSONArray().apply { value.forEach { put(jsonValue(it)) } }
+    is Double -> if (value.isFinite()) value else JSONObject.NULL
+    is Float -> if (value.isFinite()) value else JSONObject.NULL
     is Number, is Boolean, is String -> value
     else -> value.toString()
 }

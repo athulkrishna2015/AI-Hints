@@ -91,7 +91,7 @@ class BatchRunner:
         self._emit()
         self._thread = threading.Thread(
             target=self._run,
-            args=(query, int(limit), provider, model, bool(skip_existing)),
+            args=(query, max(0, int(limit)), provider, model, bool(skip_existing)),
             name="aihints-batch",
             daemon=True,
         )
@@ -99,13 +99,21 @@ class BatchRunner:
         return {"ok": True}
 
     def pause(self) -> Dict[str, Any]:
-        self._pause.set()
-        self._update(paused=True)
+        with self._lock:
+            if not self._state["running"]:
+                return {"ok": False, "error": "not-running"}
+            self._pause.set()
+            self._state["paused"] = True
+        self._emit()
         return {"ok": True}
 
     def resume(self) -> Dict[str, Any]:
-        self._pause.clear()
-        self._update(paused=False)
+        with self._lock:
+            if not self._state["running"]:
+                return {"ok": False, "error": "not-running"}
+            self._pause.clear()
+            self._state["paused"] = False
+        self._emit()
         return {"ok": True}
 
     def cancel(self) -> Dict[str, Any]:
@@ -128,6 +136,7 @@ class BatchRunner:
         model: str,
         skip_existing: bool,
     ) -> None:
+        limit = max(0, int(limit))
         config = self.engine.config()
         if config.get("batch_full_scan", False):
             limit = 0
@@ -183,8 +192,8 @@ class BatchRunner:
                                 self._state["done"] += 1
                             self._emit()
                             continue
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug(f"AI-Hints: batch skip-existing check failed for {nid}/{ord_}: {exc}")
 
                 try:
                     result = self.engine.generate(
@@ -205,14 +214,17 @@ class BatchRunner:
                         self._current_card = None
 
                 with self._lock:
-                    self._state["done"] += 1
-                    if result.get("skippedExisting"):
-                        self._state["skipped"] += 1
-                    elif result.get("ok"):
-                        self._state["ok"] += 1
+                    if result.get("error") == "cancelled" or self._cancel.is_set():
+                        pass
                     else:
-                        self._state["failed"] += 1
-                        self._state["error"] = result.get("error")
+                        self._state["done"] += 1
+                        if result.get("skippedExisting"):
+                            self._state["skipped"] += 1
+                        elif result.get("ok"):
+                            self._state["ok"] += 1
+                        else:
+                            self._state["failed"] += 1
+                            self._state["error"] = result.get("error")
                 self._emit()
         except Exception as exc:
             logger.error(f"AI-Hints: batch loop crashed: {exc}")
@@ -220,14 +232,18 @@ class BatchRunner:
         finally:
             with self._lock:
                 self._current_card = None
-            self._update(
-                running=False,
-                paused=False,
-                current=None,
-                finishedAt=time.time(),
-                cancelled=self._cancel.is_set(),
-            )
+                self._state.update(
+                    running=False,
+                    paused=False,
+                    current=None,
+                    finishedAt=time.time(),
+                    cancelled=self._cancel.is_set(),
+                )
+                ok_cnt = self._state["ok"]
+                failed_cnt = self._state["failed"]
+                skipped_cnt = self._state["skipped"]
+            self._emit()
             logger.info(
-                f"AI-Hints: batch finished — ok={self._state['ok']} "
-                f"failed={self._state['failed']} skipped={self._state['skipped']}"
+                f"AI-Hints: batch finished — ok={ok_cnt} "
+                f"failed={failed_cnt} skipped={skipped_cnt}"
             )

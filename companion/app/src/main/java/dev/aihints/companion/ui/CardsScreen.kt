@@ -68,9 +68,11 @@ fun CardsScreen(
     var limit by rememberSaveable { mutableStateOf("100") }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val canSearch = state.backend.capabilities.contains(AnkiPort.CAP_SEARCH)
+    val parsedLimit = if (limit.isEmpty()) 0 else limit.toIntOrNull()
+    val limitInvalid = limit.isNotEmpty() && parsedLimit == null
+    val canSearch = state.backend.capabilities.contains(AnkiPort.CAP_SEARCH) && !limitInvalid
     val batchRunning = state.batch?.running == true
-    val limitValue = limit.toIntOrNull() ?: 0
+    val limitValue = parsedLimit ?: 0
 
     Column(
         modifier = modifier
@@ -102,9 +104,10 @@ fun CardsScreen(
                 SEARCH_PRESETS.forEach { preset ->
                     AssistChip(
                         onClick = {
-                            query = if (query.isBlank()) {
+                            val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                            query = if (tokens.isEmpty()) {
                                 preset
-                            } else if (!query.contains(preset)) {
+                            } else if (preset !in tokens) {
                                 "${query.trim()} $preset"
                             } else {
                                 query
@@ -119,7 +122,13 @@ fun CardsScreen(
                 value = limit,
                 onValueChange = { limit = it.filter { ch -> ch.isDigit() } },
                 label = { Text("Limit") },
-                supportingText = { Text("0 = no limit (the desktop “full scan” setting also applies)") },
+                isError = limitInvalid,
+                supportingText = {
+                    Text(
+                        if (limitInvalid) "Enter a valid number (0 = no limit)"
+                        else "0 = no limit (the desktop “full scan” setting also applies)"
+                    )
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 shape = ExpressiveFieldShape,

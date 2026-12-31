@@ -119,12 +119,49 @@ class BridgePayloadValidationTest {
         assertTrue(json.getString("error").contains("invalid field"))
     }
 
-    private fun fakePostSession(uri: String, bodyBytes: ByteArray): NanoHTTPD.IHTTPSession {
-        val headers = mapOf(
+    @Test
+    fun serveRejectsOversizedBodyWith413AndChunkedWith400AndBadHostWith403() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val server = unsafeClass
+            .getMethod("allocateInstance", Class::class.java)
+            .invoke(theUnsafe, BridgeServer::class.java) as BridgeServer
+
+        val oversized = fakePostSession(
+            "/resolve",
+            ByteArray(0),
+            extraHeaders = mapOf("content-length" to (3 * 1024 * 1024).toString()),
+        )
+        val res413 = server.serve(oversized)
+        assertEquals(413, res413.status.requestStatus)
+
+        val chunked = fakePostSession(
+            "/resolve",
+            "{}".toByteArray(Charsets.UTF_8),
+            extraHeaders = mapOf("transfer-encoding" to "chunked"),
+        )
+        val res400 = server.serve(chunked)
+        assertEquals(NanoHTTPD.Response.Status.BAD_REQUEST, res400.status)
+
+        val badHost = fakePostSession(
+            "/resolve",
+            "{}".toByteArray(Charsets.UTF_8),
+            extraHeaders = mapOf("host" to "evil.com:8766"),
+        )
+        val res403 = server.serve(badHost)
+        assertEquals(NanoHTTPD.Response.Status.FORBIDDEN, res403.status)
+    }
+
+    private fun fakePostSession(
+        uri: String,
+        bodyBytes: ByteArray,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): NanoHTTPD.IHTTPSession {
+        val headers = mutableMapOf(
             "origin" to "http://127.0.0.1:8766",
             "content-length" to bodyBytes.size.toString(),
             "content-type" to "application/json; charset=utf-8",
-        )
+        ).apply { putAll(extraHeaders) }
         val stream: InputStream = ByteArrayInputStream(bodyBytes)
         return Proxy.newProxyInstance(
             NanoHTTPD.IHTTPSession::class.java.classLoader,
