@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.7 (2027-01-01) — versionCode 14
+
+### Changed
+- **Build**: Chaquopy is now resolved from Maven Central instead of the Chaquopy Maven repository, as required for the official F-Droid build. No behavior changes.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.7-arm64-v8a.apk` from the [AI-Hints Companion v1.1.7 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.7) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.6 (2027-01-01) — versionCode 13
 
 ### Changed

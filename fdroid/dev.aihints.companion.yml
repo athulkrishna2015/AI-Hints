@@ -1,6 +1,11 @@
 # Draft fdroiddata metadata for AI-Hints Companion — not yet submitted.
 # Submit as metadata/dev.aihints.companion.yml in a fdroiddata MR.
 # Listing text/screenshots: companion/fastlane/metadata/android/en-US/
+AntiFeatures:
+  NonFreeNet:
+    en-US: "Card content is sent to the AI provider the user configures with
+      their own API key (or a local Ollama-compatible endpoint)."
+
 Categories:
   - Science & Education
 License: GPL-3.0-or-later
@@ -11,19 +16,13 @@ Changelog: https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/CH
 
 AutoName: AI-Hints
 
-AntiFeatures:
-  NonFreeNet:
-    en-US: |-
-      Card content is sent to the AI provider the user configures with
-      their own API key (or a local Ollama-compatible endpoint).
-
 RepoType: git
 Repo: https://github.com/athulkrishna2015/AI-Hints.git
 
 Builds:
-  - versionName: 1.1.6
-    versionCode: 13
-    commit: companion-v1.1.6
+  - versionName: 1.1.7
+    versionCode: 14
+    commit: companion-v1.1.7
     subdir: companion
     gradle:
       - yes
@@ -41,6 +40,6 @@ MaintainerNotes: |-
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
 UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
-CurrentVersion: 1.1.6
-CurrentVersionCode: 13
+CurrentVersion: 1.1.7
+CurrentVersionCode: 14
 
