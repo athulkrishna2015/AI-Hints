@@ -520,9 +520,10 @@ internal fun AppRootContent(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(label, style = MaterialTheme.typography.titleSmall)
-                                if (image != null) {
+                                val qrImage = image
+                                if (qrImage != null) {
                                     Image(
-                                        bitmap = image.asImageBitmap(),
+                                        bitmap = qrImage.asImageBitmap(),
                                         contentDescription = "$label support QR code",
                                         modifier = Modifier.fillMaxWidth(),
                                         contentScale = ContentScale.FillWidth,
