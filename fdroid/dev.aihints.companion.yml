@@ -3,9 +3,8 @@
 # Listing text/screenshots: companion/fastlane/metadata/android/en-US/
 AntiFeatures:
   NonFreeNet:
-    en-US: "Card content is sent to the AI provider the user configures with
-      their own API key (or a local Ollama-compatible endpoint)."
-
+    en-US: "Card content is sent to the AI provider the user configures with their
+      own API key (or a local Ollama-compatible endpoint)."
 Categories:
   - Science & Education
 License: GPL-3.0-or-later
