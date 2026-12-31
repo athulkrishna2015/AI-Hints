@@ -38,6 +38,7 @@ on:
       - "!companion/docs/**"
       - "!companion/assets/**"
       - "!companion/screenshots/**"
+      - "!companion/LICENSE"
   workflow_dispatch:
     inputs:
       prepare_release:
@@ -70,6 +71,7 @@ on:
       - "!companion/docs/**"
       - "!companion/assets/**"
       - "!companion/screenshots/**"
+      - "!companion/LICENSE"
 
 permissions:
   contents: write

@@ -224,6 +224,7 @@ tools/verify_core.py                       add-on test suites against the genera
 
 ## License
 
-MIT. The AI-Hints core and reviewer renderer are shared from the parent add-on;
-see [LICENSE](LICENSE) and
-[THIRD-PARTY.md](THIRD-PARTY.md).
+GNU General Public License v3.0 or later (GPL-3.0-or-later), from v1.1.6
+onward; earlier releases remain MIT. The AI-Hints core and reviewer
+renderer are shared from the parent add-on (MIT); see [LICENSE](LICENSE)
+and [THIRD-PARTY.md](THIRD-PARTY.md).

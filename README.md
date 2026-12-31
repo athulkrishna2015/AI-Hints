@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/athulkrishna2015/AI-Hints?label=Latest%20release)](https://github.com/athulkrishna2015/AI-Hints/releases/latest)
 [![Anki compatibility](https://img.shields.io/badge/Anki-25.x%2B-blue)](https://ankiweb.net/shared/info/2119980872)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/LICENSE)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://github.com/athulkrishna2015/AI-Hints/blob/master/companion/LICENSE)
 [![Build Companion APK](https://github.com/athulkrishna2015/AI-Hints/actions/workflows/build-companion-apk.yml/badge.svg)](https://github.com/athulkrishna2015/AI-Hints/actions/workflows/build-companion-apk.yml)
 
 > Generate progressive AI study hints, mnemonics, and shuffled multiple-choice options right inside your Anki cards.
@@ -57,4 +57,4 @@ See the Wiki's [Mobile Support](https://github.com/athulkrishna2015/AI-Hints/wik
 
 ## License
 
-MIT licensed; see the [Companion license file](companion/LICENSE).
+The desktop add-on is MIT licensed. The [AI-Hints Companion](companion/) Android app is licensed under the [GNU General Public License v3.0 or later](companion/LICENSE) (GPL-3.0-or-later) from v1.1.6 onward; earlier Companion releases remain MIT.
