@@ -1,5 +1,16 @@
 # AI-Hints Companion changelog
 
+## v1.1.5 (2026-12-31) — versionCode 12
+
+### Fixed
+- **Bridge security:** the local bridge now rejects oversized or malformed requests, only answers loopback hosts, caps concurrent event streams, and cleartext traffic is allowed only for localhost.
+- **Service reliability:** start/stop races and background-start crashes in the bridge service are fixed; the reviewer bridge reconnects with backoff and survives page restores.
+- **Card data safety:** nested-HTML hint blocks parse fully, cancelled generation no longer writes, corrupt config is backed up before fallback, and tag/field updates are sanitized.
+- **App UI:** confirmation before clearing logs or resetting settings, log sharing via file provider, Raw JSON edits survive background refreshes, and provider-test errors surface in the Models dialog.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.5-arm64-v8a.apk` from the [AI-Hints Companion v1.1.5 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.5) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.4 (2026-12-30) — versionCode 11
 
 ### Changed
