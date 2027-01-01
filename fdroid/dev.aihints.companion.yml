@@ -1,6 +1,5 @@
 # Draft fdroiddata metadata for AI-Hints Companion — submitted as
 # https://gitlab.com/fdroid/fdroiddata/-/merge_requests/65281
-# Listing text/screenshots: companion/fastlane/metadata/android/en-US/
 AntiFeatures:
   NonFreeNet:
     en-US: Card content is sent to the AI provider the user configures with their
@@ -21,9 +20,9 @@ Binaries:
   https://github.com/athulkrishna2015/AI-Hints/releases/download/companion-v%v/AI-Hints-Companion-v%v-universal.apk
 
 Builds:
-  - versionName: 1.1.9
-    versionCode: 16
-    commit: b15cf10d562f8f11980afbe46ac67d3c3901112c
+  - versionName: 1.1.10
+    versionCode: 17
+    commit: b86e123f7103993680ee10da90fdd9a20692847b
     subdir: companion/app
     submodules: true
     gradle:
@@ -39,9 +38,13 @@ MaintainerNotes: |-
   this may need discussion with packagers or a from-source Python build.
   Default build includes arm64-v8a + x86_64 native libs in one APK.
   Requires AnkiDroid (external API permission; JavaScript API is enabled by default in recent AnkiDroid versions) at runtime.
+  Builds are reproducible
+  (Chaquopy build.json keys sorted during the build since 1.1.9), so
+  F-Droid publishes the developer-signed APK from Binaries after
+  verification.
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
 UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
-CurrentVersion: 1.1.9
-CurrentVersionCode: 16
+CurrentVersion: 1.1.10
+CurrentVersionCode: 17
