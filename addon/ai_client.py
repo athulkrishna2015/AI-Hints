@@ -306,6 +306,18 @@ def _zero_quota_blocked(provider: str) -> bool:
 FAILED_MODELS_CACHE: Dict[Tuple[str, str], float] = {}  # Legacy stub
 FAILED_KEYS_CACHE: Dict[Tuple[str, str], float] = {}    # Legacy stub
 FAILED_COMBOS_CACHE: Dict[Tuple[str, str, str], float] = {}  # (provider, model, api_key) -> expiry_timestamp
+FAILED_COMBOS_REASON: Dict[Tuple[str, str, str], str] = {}  # (provider, model, api_key) -> last failure reason (e.g. "HTTP 401")
+_PLATFORM_NETWORK_CHECKER = None  # Optional Callable[[], bool] (e.g. Android ConnectivityManager)
+
+
+def set_network_checker(checker) -> None:
+    """Register a platform-native network state checker (e.g. Android ConnectivityManager).
+
+    When set, _check_network_online() queries this callable directly instead of
+    probing www.google.com/generate_204, and no background polling thread is started.
+    """
+    global _PLATFORM_NETWORK_CHECKER
+    _PLATFORM_NETWORK_CHECKER = checker
 _READINESS_FETCH_CACHE: Dict[str, Tuple[float, bool]] = {}  # custom-provider readiness fetch outcome -> (monotonic_ts, ready)
 _READINESS_FETCH_TTL = 60.0
 RATE_LIMIT_STREAK: Dict[Tuple[str, str, str], int] = {}    # (provider, model, api_key) -> consecutive_hits
@@ -337,38 +349,49 @@ def _check_network_online(force: bool = False) -> bool:
     # the failure verdict short-lived and require repeated failures before
     # broadcasting offline; this avoids parking generation on one bad probe.
     with _NETWORK_PROBE_LOCK:
-        now = time.time()
-        if now - _NETWORK_STATE["last_check"] < 5:
-            return _NETWORK_STATE["online"] is not False
-        previous_state = _NETWORK_STATE["online"]
-        online = False
-        for url in ("https://www.google.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
+        checker = _PLATFORM_NETWORK_CHECKER
+        if checker is not None:
+            previous_state = _NETWORK_STATE["online"]
             try:
-                with urllib.request.urlopen(url, timeout=2.5) as response:
-                    response.read(1)
+                online = bool(checker())
+            except Exception:
+                online = True
+            _NETWORK_STATE.pop("offline_failures", None)
+            _NETWORK_STATE["online"] = online
+            _NETWORK_STATE["last_check"] = time.time()
+        else:
+            now = time.time()
+            if now - _NETWORK_STATE["last_check"] < 5:
+                return _NETWORK_STATE["online"] is not False
+            previous_state = _NETWORK_STATE["online"]
+            online = False
+            for url in ("https://www.google.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
+                try:
+                    with urllib.request.urlopen(url, timeout=2.5) as response:
+                        response.read(1)
+                        online = True
+                        break
+                except urllib.error.HTTPError:
                     online = True
                     break
-            except urllib.error.HTTPError:
-                online = True
-                break
-            except OSError:
-                continue
-            except Exception:
-                continue
-        if online:
-            _NETWORK_STATE.pop("offline_failures", None)
-            _NETWORK_STATE["online"] = True
-        else:
-            failures = _NETWORK_STATE.get("offline_failures", 0) + 1
-            _NETWORK_STATE["offline_failures"] = failures
-            # Unknown stays unknown on one inconclusive probe; callers remain
-            # optimistic while the monitor retries. Known-online is likewise
-            # retained through one failure. Sustained failures transition offline.
-            if previous_state is False or failures >= 2:
-                _NETWORK_STATE["online"] = False
+                except OSError:
+                    continue
+                except Exception:
+                    continue
+            if online:
+                _NETWORK_STATE.pop("offline_failures", None)
+                _NETWORK_STATE["online"] = True
             else:
-                _NETWORK_STATE["online"] = previous_state
-        _NETWORK_STATE["last_check"] = time.time()
+                failures = _NETWORK_STATE.get("offline_failures", 0) + 1
+                _NETWORK_STATE["offline_failures"] = failures
+                # Unknown stays unknown on one inconclusive probe; callers remain
+                # optimistic while the monitor retries. Known-online is likewise
+                # retained through one failure. Sustained failures transition offline.
+                if previous_state is False or failures >= 2:
+                    _NETWORK_STATE["online"] = False
+                else:
+                    _NETWORK_STATE["online"] = previous_state
+            _NETWORK_STATE["last_check"] = time.time()
     if previous_state != _NETWORK_STATE["online"] and (
         previous_state is not None or _NETWORK_STATE["online"] is False
     ):
@@ -392,6 +415,8 @@ _monitor_lock = threading.Lock()
 def _start_network_monitor():
     """Starts a background thread to periodically update network status (once)."""
     global _monitor_thread
+    if _PLATFORM_NETWORK_CHECKER is not None:
+        return
     with _monitor_lock:
         if _monitor_thread is not None and _monitor_thread.is_alive():
             return
@@ -763,14 +788,20 @@ class AIClient:
     _active_linger = None
 
     def __init__(self, config: Dict[str, Any], is_pregen: bool = False, is_batch: bool = False):
-        _ensure_network_monitor()
         self.config = config or {}
         self._key_names: Dict[Tuple[str, str], str] = {}
         self.is_pregen = is_pregen
         self.is_batch = is_batch
         self._request_provider = None
         self._request_model = None
+        self._last_provider_error = None
         self._generation_skipped_providers = set()
+        if (
+            _PLATFORM_NETWORK_CHECKER is None
+            and not self._ignore_network_checks()
+            and not self._all_providers_local()
+        ):
+            _ensure_network_monitor()
         # The Android companion also uses the shared candidate/model fallback
         # loops. Transient HTTP errors should exhaust just the current model,
         # not short-circuit the provider and discard configured fallbacks.
@@ -1336,7 +1367,10 @@ class AIClient:
                     if provider != primary_provider:
                         logger.debug(f"AI-Hints: Fallback successful using provider: {provider}")
                     return result
-                last_exception = RuntimeError(f"Provider {provider} returned no usable hints/options.")
+                detail = self._last_provider_error or self._cooldown_summary(provider)
+                last_exception = RuntimeError(
+                    detail or f"Provider {provider} returned no usable hints/options."
+                )
             except Exception as e:
                 last_exception = e
                 logger.error(f"Provider {provider} failed: {e}")
@@ -1522,6 +1556,7 @@ class AIClient:
         previous_provider = self._request_provider
         previous_model = self._request_model
         self._request_provider = provider
+        self._last_provider_error = None
         custom_providers = self.config.get("custom_providers") or {}
         if not isinstance(custom_providers, dict):
             custom_providers = {}
@@ -1680,9 +1715,13 @@ class AIClient:
                             return _parsed
 
                     transient_outage = self._skip_transient_provider_error(provider_name, e.code)
+                    self._last_provider_error = (
+                        f"Provider '{provider_name}' ({model}) returned HTTP {e.code}. "
+                        f"Check your API key/endpoint or run 'Test provider' to retry now."
+                    )
                     if e.code not in (408, 504):
                         delay = self._extract_retry_delay(provider_name, model, api_key, e, body)
-                        self._mark_combo_failed(provider_name, model, api_key, delay)
+                        self._mark_combo_failed(provider_name, model, api_key, delay, reason=f"HTTP {e.code}")
                     if transient_outage:
                         continue
                     if e.code in (408, 504):
@@ -2750,7 +2789,7 @@ class AIClient:
         # Simply return all keys; filtering is done per-model inside the calling loops
         return self._api_keys_for(provider)
 
-    def _mark_combo_failed(self, provider: str, model: str, api_key: str, delay_seconds: float = None):
+    def _mark_combo_failed(self, provider: str, model: str, api_key: str, delay_seconds: float = None, reason: str = ""):
         if not api_key:
             api_key = ""
         # Settings/model checks are diagnostic requests, not real generation.
@@ -2775,6 +2814,8 @@ class AIClient:
 
             expiry = time.time() + delay_seconds
             FAILED_COMBOS_CACHE[streak_key] = expiry
+            if reason:
+                FAILED_COMBOS_REASON[streak_key] = reason
             self._save_blacklist()
         
         # Format for log
@@ -2799,6 +2840,7 @@ class AIClient:
             # If it was blacklisted, remove it
             if key in FAILED_COMBOS_CACHE:
                 del FAILED_COMBOS_CACHE[key]
+                FAILED_COMBOS_REASON.pop(key, None)
                 needs_save = True
 
             if needs_save:
@@ -2821,6 +2863,7 @@ class AIClient:
                 # Cooldown expired, remove from cache
                 try:
                     del FAILED_COMBOS_CACHE[key]
+                    FAILED_COMBOS_REASON.pop(key, None)
                     self._save_blacklist()
                 except KeyError:
                     pass
@@ -2887,6 +2930,8 @@ class AIClient:
         This eliminates the up-to-1.5 s synchronous socket block that used
         to freeze the UI on the very first card shown after "Study Now".
         """
+        if _PLATFORM_NETWORK_CHECKER is not None:
+            return _check_network_online()
         now = time.time()
         if now - _NETWORK_STATE["last_check"] < 60:
             cached = _NETWORK_STATE["online"]
@@ -2913,6 +2958,38 @@ class AIClient:
         if self._ignore_network_checks():
             return True
         return self._is_actually_online()
+
+    def _all_providers_local(self) -> bool:
+        try:
+            primary = str((self.config or {}).get("ai_provider") or "").strip()
+            candidates = self._candidate_providers(primary) if primary else []
+            if not candidates and primary:
+                candidates = [primary]
+            return bool(candidates) and all(self._is_local_endpoint(p) for p in candidates)
+        except Exception:
+            return False
+
+    def _cooldown_summary(self, provider: str):
+        now = time.time()
+        soonest_rem = None
+        reason = ""
+        with _blacklist_lock:
+            for (p, _m, _k), expiry in list(FAILED_COMBOS_CACHE.items()):
+                if p != provider:
+                    continue
+                rem = expiry - now
+                if rem > 0 and (soonest_rem is None or rem < soonest_rem):
+                    soonest_rem = rem
+                    reason = FAILED_COMBOS_REASON.get((p, _m, _k), "")
+        if soonest_rem is None:
+            return None
+        mins, secs = divmod(max(1, int(soonest_rem)), 60)
+        rem_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+        reason_part = f" after {reason}" if reason else " after a previous error"
+        return (
+            f"Provider '{provider}' is paused{reason_part} ({rem_str} left). "
+            f"Check provider settings or run 'Test provider' to retry now."
+        )
 
     def _cooldown_seconds(self) -> float:
         try:

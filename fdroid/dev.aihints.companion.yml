@@ -21,8 +21,9 @@ Repo: https://github.com/athulkrishna2015/AI-Hints.git
 Builds:
   - versionName: 1.1.7
     versionCode: 14
-    commit: companion-v1.1.7
+    commit: 2c352985171899a7d79012856381348cd5504ff1
     subdir: companion
+    submodules: true
     gradle:
       - yes
     output: app/build/outputs/apk/release/app-release-unsigned.apk
@@ -34,7 +35,7 @@ MaintainerNotes: |-
   Python via Chaquopy, which ships prebuilt native libraries from Maven —
   this may need discussion with packagers or a from-source Python build.
   Default build includes arm64-v8a + x86_64 native libs in one APK.
-  Requires AnkiDroid (external + JavaScript APIs) at runtime.
+  Requires AnkiDroid (external API permission; JavaScript API is enabled by default in recent AnkiDroid versions) at runtime.
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$

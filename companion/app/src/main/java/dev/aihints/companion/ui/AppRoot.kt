@@ -4,9 +4,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.graphics.Bitmap
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,7 +105,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
@@ -445,56 +441,22 @@ internal fun AppRootContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(72.dp),
-                        factory = { viewContext ->
-                            WebView(viewContext).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                isVerticalScrollBarEnabled = false
-                                isHorizontalScrollBarEnabled = false
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView,
-                                        request: WebResourceRequest,
-                                    ): Boolean {
-                                        val uri = request.url
-                                        val host = uri.host?.lowercase()
-                                        if (uri.scheme == "https" && (host == "ko-fi.com" || host == "www.ko-fi.com")) {
-                                            runCatching {
-                                                viewContext.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, uri)
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                )
-                                            }
-                                        }
-                                        return true
-                                    }
-                                }
-                                loadDataWithBaseURL(
-                                    "https://ko-fi.com/",
-                                    """
-                                    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-                                    <style>body{background:transparent;margin:0;padding:0;overflow:hidden;text-align:center;line-height:42px}.kofi-button-col{display:inline-block;vertical-align:middle}</style>
-                                    </head><body>
-                                    <script src="https://storage.ko-fi.com/cdn/widget/Widget_2.js"></script>
-                                    <script>kofiwidget2.init('Support me on Ko-fi','#72a4f2','D1D01W6NQT');kofiwidget2.draw();</script>
-                                    </body></html>
-                                    """.trimIndent(),
-                                    "text/html",
-                                    "UTF-8",
-                                    null,
+                    FilledTonalButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://ko-fi.com/D1D01W6NQT"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                 )
                             }
                         },
-                        onRelease = { webView ->
-                            webView.stopLoading()
-                            webView.destroy()
-                        },
-                    )
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Support on Ko-fi")
+                    }
                     Text(
                         "Support is optional and helps with ongoing development.",
                         style = MaterialTheme.typography.bodySmall,
@@ -803,10 +765,35 @@ private fun StatusScreen(
                     icon = Icons.Rounded.Layers,
                 ) {
                     ActionRow {
-                        Button(onClick = onInstallTemplates, shape = CircleShape) {
+                        var confirmInstallAll by rememberSaveable { mutableStateOf(false) }
+                        Button(onClick = { confirmInstallAll = true }, shape = CircleShape) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("Install / repair")
+                        }
+                        if (confirmInstallAll) {
+                            AlertDialog(
+                                onDismissRequest = { confirmInstallAll = false },
+                                shape = RoundedCornerShape(28.dp),
+                                title = { Text("Install / repair all templates?") },
+                                text = {
+                                    Text(
+                                        "Installs or updates the AI-Hints block on all $total note types. " +
+                                            "This triggers a full AnkiWeb sync.",
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = { confirmInstallAll = false; onInstallTemplates() },
+                                        shape = CircleShape,
+                                    ) { Text("Install / repair") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmInstallAll = false }, shape = CircleShape) {
+                                        Text("Cancel")
+                                    }
+                                },
+                            )
                         }
                         var confirmRemoveAll by rememberSaveable { mutableStateOf(false) }
                         OutlinedButton(onClick = { confirmRemoveAll = true }, shape = CircleShape) {

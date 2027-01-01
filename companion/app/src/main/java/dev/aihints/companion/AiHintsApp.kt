@@ -38,7 +38,7 @@ class AppGraph(context: Context) {
     val backend = BackendManager(appContext, prefs)
     val events = EventHub()
     val dataDir: File = File(appContext.filesDir, "ai_hints")
-    val py = PyEngine(backend, events, dataDir)
+    val py = PyEngine(appContext, backend, events, dataDir)
 
     @Volatile
     private var server: BridgeServer? = null

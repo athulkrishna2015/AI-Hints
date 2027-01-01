@@ -1,5 +1,8 @@
 package dev.aihints.companion.python
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import dev.aihints.companion.anki.AnkiPort
 import dev.aihints.companion.anki.BackendManager
 import dev.aihints.companion.bridge.EventHub
@@ -12,6 +15,7 @@ import org.json.JSONObject
  * must be cheap, thread-safe and must never throw back into the interpreter.
  */
 class PyPort(
+    private val context: Context,
     private val backend: BackendManager,
     private val events: EventHub,
 ) {
@@ -130,6 +134,24 @@ class PyPort(
                 .put("available", false)
                 .put("capabilities", JSONArray())
                 .toString()
+        }
+    }
+
+    /**
+     * Uses Android's ConnectivityManager so the Python core never has to poll
+     * external hosts (e.g. www.google.com) to check network availability.
+     */
+    fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (e: Exception) {
+            AppLog.d("isNetworkAvailable check failed: ${e.message}")
+            true
         }
     }
 }

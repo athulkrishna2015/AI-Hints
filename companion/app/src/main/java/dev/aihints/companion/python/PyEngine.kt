@@ -1,5 +1,6 @@
 package dev.aihints.companion.python
 
+import android.content.Context
 import com.chaquo.python.Python
 import dev.aihints.companion.anki.BackendManager
 import dev.aihints.companion.bridge.EventHub
@@ -16,12 +17,13 @@ import kotlin.concurrent.write
  * Chaquopy calls are blocking, so every caller must be on an IO dispatcher.
  */
 class PyEngine(
+    context: Context,
     backend: BackendManager,
     events: EventHub,
     private val dataDir: File,
 ) {
 
-    private val pyPort = PyPort(backend, events)
+    private val pyPort = PyPort(context.applicationContext, backend, events)
     private val lifecycleLock = ReentrantReadWriteLock()
 
     @Volatile

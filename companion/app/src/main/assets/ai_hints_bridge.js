@@ -177,11 +177,16 @@
 
     function getApi() {
         if (api && api !== null) return api;
-        if (typeof window.AnkiDroidJS !== "undefined") {
+        // AnkiDroid declares `class AnkiDroidJS` at top level, which lives in
+        // the global lexical environment rather than as a property on `window`.
+        var AnkiDroidJSCtor = (typeof AnkiDroidJS !== "undefined")
+            ? AnkiDroidJS
+            : (typeof window.AnkiDroidJS !== "undefined" ? window.AnkiDroidJS : null);
+        if (AnkiDroidJSCtor) {
             var versions = ["0.0.3", "0.0.2"];
             for (var v = 0; v < versions.length; v++) {
                 try {
-                    api = new window.AnkiDroidJS({
+                    api = new AnkiDroidJSCtor({
                         version: versions[v],
                         developer: "ai-hints-companion"
                     });
@@ -1198,6 +1203,18 @@
                 if (cur === hr && parent) parent.removeChild(cur);
                 cur = parent;
             }
+        }
+        // Replace <br> and separate block elements with spaces so textContent
+        // matches engine.py's _norm_text() (which turns <br> and tags into spaces).
+        var brs = clone.querySelectorAll("br");
+        for (var b = 0; b < brs.length; b++) {
+            if (brs[b].parentNode) {
+                brs[b].parentNode.replaceChild(document.createTextNode(" "), brs[b]);
+            }
+        }
+        var blocks = clone.querySelectorAll("div, p, li, tr, h1, h2, h3, h4, h5, h6");
+        for (var k = 0; k < blocks.length; k++) {
+            blocks[k].appendChild(document.createTextNode(" "));
         }
         return (clone.textContent || "").replace(/\s+/g, " ").trim();
     }

@@ -48,6 +48,12 @@ def start(config_json: str, data_dir: str, port: Any) -> str:
             except Exception:
                 pass
         _port = port
+        if hasattr(port, "isNetworkAvailable"):
+            try:
+                from ai_hints_core import ai_client as _ai_client
+                _ai_client.set_network_checker(lambda: bool(_port.isNetworkAvailable()))
+            except Exception as exc:
+                logger.warning(f"AI-Hints: could not bind Android network checker: {exc}")
         _store = ConfigStore(data_dir)
         if config_json:
             try:

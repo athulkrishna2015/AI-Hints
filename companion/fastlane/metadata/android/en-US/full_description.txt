@@ -12,7 +12,8 @@ Features:
 * Batch pre-generation of hints for whole decks
 * Card browser, settings import from the desktop add-on, and logs
 
-Requirements: AnkiDroid with its external API and JavaScript API enabled
-(Settings, Advanced), and an AI provider key or local endpoint. Card
+Requirements: AnkiDroid with its external API permission granted (the
+JavaScript API is enabled by default in recent AnkiDroid versions), and
+an AI provider key or local endpoint. Card
 content is sent only to the AI provider you configure; the app has no
 account, ads or tracking of its own.
