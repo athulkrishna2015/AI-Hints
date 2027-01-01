@@ -1,0 +1,1 @@
+Build reproducibility fix: Chaquopy build.json keys are now sorted so F-Droid can verify the signed APK against its rebuild from source. No behavior changes.

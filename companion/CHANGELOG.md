@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.9 (2027-01-01) — versionCode 16
+
+### Changed
+- **Build**: Chaquopy's `assets/chaquopy/build.json` is now written with sorted keys, making the APK reproducible — F-Droid can verify the signed release APK byte-for-byte against its own rebuild from source. No behavior changes.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.9-arm64-v8a.apk` from the [AI-Hints Companion v1.1.9 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.9) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.8 (2027-01-01) — versionCode 15
 
 ### Fixed
