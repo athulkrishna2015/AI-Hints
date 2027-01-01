@@ -1,6 +1,6 @@
 # AI-Hints Companion
 
-**Current release: v1.1.7**
+**Current release: v1.1.8**
 
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.aihints.companion%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fathulkrishna2015%2FAI-Hints%22%2C%22author%22%3A%22athulkrishna2015%22%2C%22name%22%3A%22AI-Hints%20Companion%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22filterReleaseTitlesByRegEx%5C%22%3A%5C%22Companion%5C%22%2C%5C%22sortMethodChoice%5C%22%3A%5C%22date%5C%22%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%5C%5C%5C.%5C%5C%5C%5Cd%2B%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%5C%22%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%7D%22%7D"><img src="assets/badge_obtainium.png" alt="Get AI-Hints Companion on Obtainium" height="48"></a>
 
@@ -9,7 +9,7 @@ this repository's Companion releases (the link is preconfigured to ignore
 desktop add-on releases), notifies you of new versions, and installs
 updates, picking the APK for your phone's CPU. Or download the signed APK
 manually from the
-[companion-v1.1.7 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.7)
+[companion-v1.1.8 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.8)
 (`arm64-v8a` for most phones, `x86_64` for emulators/Chromebooks, or
 `universal`).
 
@@ -111,8 +111,8 @@ specific setup and operational docs are linked above.
 
 ## Release and versioning
 
-The current app release is **v1.1.7** (Android `versionCode` 14). Install or
-update from the [signed companion-v1.1.7 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.7),
+The current app release is **v1.1.8** (Android `versionCode` 15). Install or
+update from the [signed companion-v1.1.8 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.8),
 or track Companion releases automatically with the Obtainium badge at the
 top of this README.
 Future versioned releases use tags named `companion-v<version>`; CI builds the

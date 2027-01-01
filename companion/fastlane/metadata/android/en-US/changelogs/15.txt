@@ -1,0 +1,1 @@
+Card detection in AnkiDroid fixed (JavaScript API + multi-line fronts). Network checks via ConnectivityManager, no background polling. Clearer provider auth/cooldown errors. Native Ko-fi button, no remote scripts. Confirmation before Install / repair modifies note types.

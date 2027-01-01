@@ -1,5 +1,17 @@
 # AI-Hints Companion changelog
 
+## v1.1.8 (2027-01-01) — versionCode 15
+
+### Fixed
+- **Card detection in AnkiDroid:** the bridge now finds AnkiDroid's JavaScript API reliably and matches multi-line card fronts, so hints attach to the right card more often.
+- **No background polling:** network availability now comes from Android's ConnectivityManager instead of periodic external probes.
+- **Clearer provider errors:** authentication failures and cooldown pauses now show the HTTP status and how to retry instead of a generic "no usable hints" message.
+- **Support dialog:** the Ko-fi button is native and opens in your browser; no third-party scripts or fonts are loaded in the app.
+- **Install / repair** now asks for confirmation before modifying all note types.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.8-arm64-v8a.apk` from the [AI-Hints Companion v1.1.8 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.8) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.7 (2027-01-01) — versionCode 14
 
 ### Changed
