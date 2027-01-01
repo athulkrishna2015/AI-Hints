@@ -1,5 +1,5 @@
-# Draft fdroiddata metadata for AI-Hints Companion — not yet submitted.
-# Submit as metadata/dev.aihints.companion.yml in a fdroiddata MR.
+# Draft fdroiddata metadata for AI-Hints Companion — submitted as
+# https://gitlab.com/fdroid/fdroiddata/-/merge_requests/65281
 # Listing text/screenshots: companion/fastlane/metadata/android/en-US/
 AntiFeatures:
   NonFreeNet:
@@ -17,16 +17,19 @@ AutoName: AI-Hints
 
 RepoType: git
 Repo: https://github.com/athulkrishna2015/AI-Hints.git
+Binaries: 
+  https://github.com/athulkrishna2015/AI-Hints/releases/download/companion-v%v/AI-Hints-Companion-v%v-universal.apk
 
 Builds:
-  - versionName: 1.1.8
-    versionCode: 15
-    commit: a6ca697c02cd3979d90acad0c676add5684fce49
-    subdir: companion
+  - versionName: 1.1.9
+    versionCode: 16
+    commit: b15cf10d562f8f11980afbe46ac67d3c3901112c
+    subdir: companion/app
     submodules: true
     gradle:
       - yes
-    output: app/build/outputs/apk/release/app-release-unsigned.apk
+
+AllowedAPKSigningKeys: 35fea4ed4223ccd7c62e90262c5eb2cd957d980eb5adf6f48667c6e785154c65
 
 MaintainerNotes: |-
   The Android app lives in companion/; the build materialises the shared
@@ -40,6 +43,5 @@ MaintainerNotes: |-
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
 UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
-CurrentVersion: 1.1.8
-CurrentVersionCode: 15
-
+CurrentVersion: 1.1.9
+CurrentVersionCode: 16
