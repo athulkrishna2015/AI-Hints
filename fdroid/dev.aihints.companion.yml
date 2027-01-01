@@ -19,9 +19,9 @@ RepoType: git
 Repo: https://github.com/athulkrishna2015/AI-Hints.git
 
 Builds:
-  - versionName: 1.1.7
-    versionCode: 14
-    commit: 2c352985171899a7d79012856381348cd5504ff1
+  - versionName: 1.1.8
+    versionCode: 15
+    commit: a6ca697c02cd3979d90acad0c676add5684fce49
     subdir: companion
     submodules: true
     gradle:
@@ -40,6 +40,6 @@ MaintainerNotes: |-
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
 UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
-CurrentVersion: 1.1.7
-CurrentVersionCode: 14
+CurrentVersion: 1.1.8
+CurrentVersionCode: 15
 
