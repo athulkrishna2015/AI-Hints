@@ -39,7 +39,7 @@ on:
       - "!companion/assets/**"
       - "!companion/screenshots/**"
       - "!companion/LICENSE"
-      - "!companion/fastlane/**"
+      - "!companion/app/fastlane/**"
   workflow_dispatch:
     inputs:
       prepare_release:
@@ -73,7 +73,7 @@ on:
       - "!companion/assets/**"
       - "!companion/screenshots/**"
       - "!companion/LICENSE"
-      - "!companion/fastlane/**"
+      - "!companion/app/fastlane/**"
 
 permissions:
   contents: write

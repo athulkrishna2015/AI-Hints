@@ -1,0 +1,1 @@
+Moved the F-Droid store metadata (description, screenshots) into the app module so F-Droid finds and shows it. No behavior changes.

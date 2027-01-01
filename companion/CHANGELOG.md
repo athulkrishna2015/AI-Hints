@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.11 (2027-01-01) — versionCode 18
+
+### Changed
+- **Store metadata**: the fastlane metadata (description, screenshots) moved from `companion/fastlane/` to `companion/app/fastlane/`, where F-Droid looks for it given the recipe's `subdir: companion/app` — the F-Droid listing will now show the description and screenshots. No behavior changes.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.11-arm64-v8a.apk` from the [AI-Hints Companion v1.1.11 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.11) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.10 (2027-01-01) — versionCode 17
 
 ### Changed
