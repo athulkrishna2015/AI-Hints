@@ -20,9 +20,9 @@ Binaries:
   https://github.com/athulkrishna2015/AI-Hints/releases/download/companion-v%v/AI-Hints-Companion-v%v-universal.apk
 
 Builds:
-  - versionName: 1.1.10
-    versionCode: 17
-    commit: b86e123f7103993680ee10da90fdd9a20692847b
+  - versionName: 1.1.11
+    versionCode: 18
+    commit: 2e54eaf1bec0f8e1be1fb2bf2a185a059d7b1b51
     subdir: companion/app
     submodules: true
     gradle:
@@ -46,5 +46,5 @@ MaintainerNotes: |-
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^companion-v[0-9.]+$
 UpdateCheckData: 'companion/app/build.gradle.kts|\?: (\d+)|.|\?: "([\d.]+)"'
-CurrentVersion: 1.1.10
-CurrentVersionCode: 17
+CurrentVersion: 1.1.11
+CurrentVersionCode: 18
