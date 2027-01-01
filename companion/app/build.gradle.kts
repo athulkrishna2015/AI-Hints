@@ -60,6 +60,34 @@ tasks.named("preBuild") { dependsOn(syncAddonCore) }
 tasks.matching { it.name.contains("PythonSources") || it.name.endsWith("Assets") }
     .configureEach { dependsOn(syncAddonCore) }
 
+// Chaquopy writes assets/chaquopy/build.json in filesystem-walk order, which
+// differs between build machines and breaks reproducible builds (F-Droid
+// verifies our signed APK against its own rebuild). Sort its keys after the
+// asset merge so the packaged file is byte-identical everywhere.
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }
+    .configureEach {
+        doLast {
+            val buildDir = layout.buildDirectory.get().asFile
+            val buildJsonFiles = listOf("intermediates/assets", "generated/assets")
+                .map { File(buildDir, it) }
+                .filter { it.isDirectory }
+                .flatMap { root ->
+                    root.walkTopDown()
+                        .filter { it.isFile && it.name == "build.json" && it.parentFile.name == "chaquopy" }
+                        .toList()
+                }
+            if (buildJsonFiles.isNotEmpty()) {
+                project.exec {
+                    commandLine(
+                        findBuildPython(),
+                        rootProject.file("tools/sort_chaquopy_build_json.py").absolutePath,
+                        *buildJsonFiles.map { it.absolutePath }.toTypedArray(),
+                    )
+                }
+            }
+        }
+    }
+
 android {
     namespace = "dev.aihints.companion"
     compileSdk = 34
@@ -79,8 +107,8 @@ android {
         applicationId = "dev.aihints.companion"
         minSdk = 24
         targetSdk = 34
-        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 15
-        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.8"
+        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 16
+        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.9"
 
         ndk {
             abiFilters += requestedAbis
