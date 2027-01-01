@@ -94,3 +94,23 @@ silently guess a card identity.
 - Releases: build in CI (above); attach the CI artifact APK to a
   GitHub Release on `athulkrishna2015/AI-Hints` when asked.
 - No AI co-author trailers in commits. Use the repo's git identity.
+
+## Reproducible builds (F-Droid) — invariants
+
+Companion is reproducibly built for F-Droid (see `docs/development.md`):
+F-Droid rebuilds from source and publishes the developer-signed universal
+APK from GitHub releases if it matches byte-for-byte. Do not break this:
+
+- Keep `tools/sort_chaquopy_build_json.py` and its Gradle hooks (Chaquopy
+  build.json key order is filesystem-dependent otherwise).
+- Keep `dependenciesInfo { includeInApk = false; includeInBundle = false }`
+  in the release build type (dependency-metadata signing block = check-apk
+  failure).
+- Universal asset name stays `AI-Hints-Companion-v<version>-universal.apk`
+  under tag `companion-v<version>`; version defaults in
+  `app/build.gradle.kts` in sync with the tag; build-tools pinned.
+- Signing cert SHA-256 `35fea4ed4223ccd7c62e90262c5eb2cd957d980eb5adf6f48667c6e785154c65`
+  (`AllowedAPKSigningKeys` in the fdroiddata recipe; draft in
+  `../fdroid/dev.aihints.companion.yml` — keep it in sync with the MR).
+- After pushing recipe changes, watch the fdroiddata pipeline to a terminal
+  state before reporting done.

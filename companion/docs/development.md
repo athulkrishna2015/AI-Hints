@@ -143,10 +143,57 @@ catch a shared-core compatibility regression.
 
 ## Release builds
 
-`just release` produces an unsigned APK. Add a signing config in
-`app/build.gradle.kts` (or sign with `apksigner`) before distributing. The
-package id is `dev.aihints.companion`; changing it orphans app data (including
-imported keys).
+Release APKs are built and signed in CI (see `AGENTS.md`); the package id is
+`dev.aihints.companion` — changing it orphans app data (including imported
+keys).
+
+### Reproducible builds (F-Droid)
+
+Companion releases are [reproducibly built](https://f-droid.org/docs/Reproducible_Builds/):
+F-Droid rebuilds the app from source using the fdroiddata recipe (draft in
+[`../../fdroid/dev.aihints.companion.yml`](../../fdroid/dev.aihints.companion.yml),
+submitted as [fdroiddata MR !65281](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/65281))
+and compares the result with the signed universal APK on GitHub releases (the
+recipe's `Binaries:` URL). If they match, F-Droid publishes the
+developer-signed APK, so F-Droid, GitHub and Obtainium builds share one
+signing key and update each other in place. Verified for 1.1.10: the F-Droid
+build plus the release signature is byte-identical to
+`AI-Hints-Companion-v1.1.10-universal.apk`
+(sha256 `71f29a15ce081c4029d3af60849b2570cbc7db104300a4dab66e057015646f2d`).
+
+To keep future releases reproducible:
+
+- Keep `tools/sort_chaquopy_build_json.py` and its Gradle hooks. Chaquopy
+  writes `assets/chaquopy/build.json` in filesystem-walk order, which differs
+  between build machines; the script sorts its keys during the build.
+- Keep `dependenciesInfo { includeInApk = false; includeInBundle = false }`
+  in the release build type. AGP's encrypted dependency-metadata signing
+  block makes F-Droid's check-apk job reject the signed APK.
+- Keep the universal APK asset name
+  `AI-Hints-Companion-v<version>-universal.apk` under tag
+  `companion-v<version>` — the recipe's `Binaries:` URL is built from the
+  version name. The recipe builds the universal (arm64-v8a + x86_64) APK;
+  per-ABI APKs are GitHub-only.
+- Keep version defaults in `app/build.gradle.kts` in sync with the tag, and
+  build-tools pinned (34.0.0).
+- Do not change the signing key. Its certificate SHA-256 is
+  `35fea4ed4223ccd7c62e90262c5eb2cd957d980eb5adf6f48667c6e785154c65`
+  (the recipe's `AllowedAPKSigningKeys`).
+- Avoid timestamps, build paths or filesystem-order-dependent content in
+  generated files (including the materialised add-on core).
+
+Verify a release yourself with
+[apksigcopier](https://github.com/obfusk/apksigcopier): copy the signature
+from the GitHub APK onto F-Droid's unsigned build and compare hashes.
+
+```bash
+apksigcopier copy AI-Hints-Companion-v<version>-universal.apk fdroid-unsigned.apk copied.apk
+sha256sum AI-Hints-Companion-v<version>-universal.apk copied.apk   # must match
+```
+
+If a release ever fails to reproduce, F-Droid skips publishing that version:
+fix the cause and ship a new version — never re-upload a different APK under
+an existing version.
 
 ## CI sketch
 
