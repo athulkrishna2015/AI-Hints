@@ -108,8 +108,8 @@ android {
         applicationId = "dev.aihints.companion"
         minSdk = 24
         targetSdk = 34
-        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 16
-        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.9"
+        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 17
+        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.10"
 
         ndk {
             abiFilters += requestedAbis
@@ -140,6 +140,12 @@ android {
             // unused icons from material-icons-extended) from release APKs.
             isMinifyEnabled = true
             isShrinkResources = true
+            // No AGP dependency metadata in the signing block: F-Droid's
+            // reproducible-build check rejects it.
+            dependenciesInfo {
+                includeInApk = false
+                includeInBundle = false
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signingConfigs.findByName("ci") != null) {
                 signingConfig = signingConfigs.getByName("ci")
