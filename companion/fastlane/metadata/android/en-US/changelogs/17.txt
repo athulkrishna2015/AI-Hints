@@ -1,0 +1,1 @@
+Build fix for F-Droid reproducible builds: release APK no longer embeds AGP dependency metadata in its signing block. No behavior changes.

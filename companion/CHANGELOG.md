@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.10 (2027-01-01) — versionCode 17
+
+### Changed
+- **Build**: the release APK no longer embeds AGP dependency metadata in its signing block, which F-Droid's reproducible-build check rejects — F-Droid can now verify and publish the signed release APK. No behavior changes.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.10-arm64-v8a.apk` from the [AI-Hints Companion v1.1.10 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.10) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.9 (2027-01-01) — versionCode 16
 
 ### Changed
