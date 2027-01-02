@@ -703,6 +703,9 @@ class _LingerPool:
 
         def _run():
             try:
+                if _zero_quota_blocked(provider):
+                    logger.debug(f"AI-Hints Linger: skipping {provider}/{override_model}; provider is parked for zero quota.")
+                    return
                 client = AIClient(cfg)
                 client._request_variant = dict(pool._variant or {})
                 res = client._call_provider(provider, pool._system_prompt, pool._prompt, override_model=override_model)
@@ -843,6 +846,9 @@ class AIClient:
             return False
         first = provider not in PROVIDER_ZERO_QUOTA_UNTIL
         PROVIDER_ZERO_QUOTA_UNTIL[provider] = time.time() + ZERO_QUOTA_COOLDOWN_SECONDS
+        cache = getattr(self, "_models_cache", None)
+        if isinstance(cache, dict):
+            cache.pop(provider, None)
         if first:
             logger.warning(
                 f"AI-Hints: {provider} reports zero quota for this project/region "
@@ -1439,7 +1445,7 @@ class AIClient:
 
         if primary_provider not in disabled and self._is_provider_ready(primary_provider, primary=True):
             if _zero_quota_blocked(primary_provider):
-                logger.warning(
+                logger.debug(
                     f"AI-Hints: Primary provider '{primary_provider}' is parked for zero quota; "
                     f"checking fallbacks."
                 )
@@ -1921,6 +1927,12 @@ class AIClient:
                     data["response_format"] = {"type": "json_object"}
 
                 variant = self._apply_variant_openai(data, provider, model)
+                if provider == "openrouter" and "max_tokens" not in data:
+                    # OpenRouter defaults max_tokens to the full model context
+                    # window (e.g. 131072), causing HTTP 402 credit-reservation
+                    # failures on modest balances and runaway 49k-token
+                    # reasoning loops on free models.
+                    data["max_tokens"] = 4096
 
                 # Prompt caching. The system prompt is the only stable prefix
                 # (the card text changes every request), so make it easy for
@@ -2147,6 +2159,8 @@ class AIClient:
         return out
 
     def _call_gemini(self, system_prompt: str, prompt: str, override_model: str = "") -> Dict[str, List[str]]:
+        from .logger import log_context
+        is_model_test = getattr(log_context, "source", None) == "model_test"
         models = [override_model] if override_model else self._models_for_provider("gemini")
 
         timeouts_count = 0
@@ -2154,6 +2168,8 @@ class AIClient:
             self._request_model = model
             if state.GLOBAL_STOP:
                 break
+            if not is_model_test and _zero_quota_blocked("gemini"):
+                return {"hints": [], "options": []}
 
             keys = self._available_api_keys("gemini")
             if not keys:
@@ -2167,6 +2183,8 @@ class AIClient:
             for idx, api_key in enumerate(available_keys):
                 if state.GLOBAL_STOP:
                     break
+                if not is_model_test and _zero_quota_blocked("gemini"):
+                    return {"hints": [], "options": []}
 
                 headers = self._json_headers()
                 headers["x-goog-api-key"] = api_key
@@ -2224,11 +2242,11 @@ class AIClient:
                 except urllib.error.HTTPError as e:
                     body = self._read_http_error(e)
                     logger.error(f"AI-Hints Error (Gemini, model {model}): {e} - {body}")
-                    from .logger import log_context
-                    is_model_test = getattr(log_context, "source", None) == "model_test"
                     # A diagnostic test must not park Gemini for real generations.
-                    if not is_model_test:
-                        self._note_zero_quota("gemini", body)
+                    if not is_model_test and self._note_zero_quota("gemini", body):
+                        delay = self._extract_retry_delay("gemini", model, api_key, e, body)
+                        self._mark_combo_failed("gemini", model, api_key, delay)
+                        return {"hints": [], "options": []}
                     if is_model_test:
                         if idx == len(available_keys) - 1:
                             raise Exception(f"{e} - {body}")
@@ -2817,6 +2835,9 @@ class AIClient:
             if reason:
                 FAILED_COMBOS_REASON[streak_key] = reason
             self._save_blacklist()
+        cache = getattr(self, "_models_cache", None)
+        if isinstance(cache, dict):
+            cache.pop(provider, None)
         
         # Format for log
         mins, secs = divmod(int(delay_seconds), 60)

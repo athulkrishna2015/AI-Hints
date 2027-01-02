@@ -1610,15 +1610,16 @@ def _trigger_frontend_setup(card=None, web=None):
                         _inner_raw = _bm.group(1)
                         break
                     if _inner_raw is not None:
-                        raw = _html.unescape(_inner_raw or "")
-                        parsed = _safe_loads(raw)
-                        # Unwrap keyed payload for this card
-                        card_ord = getattr(card, "ord", None)
-                        if card_ord is not None:
-                            card_key = f"c{card_ord + 1}"
-                            if isinstance(parsed, dict) and card_key in parsed and "hints" not in parsed:
-                                parsed = parsed[card_key]
-                        hint_data = parsed
+                        parsed = parser._parse_json_payload(_inner_raw)
+                        if isinstance(parsed, dict) and parsed:
+                            # Unwrap keyed payload for this card
+                            card_ord = getattr(card, "ord", None)
+                            if card_ord is not None:
+                                card_key = f"c{card_ord + 1}"
+                                if card_key in parsed and "hints" not in parsed:
+                                    parsed = parsed[card_key]
+                            if isinstance(parsed, dict) and parsed:
+                                hint_data = parsed
             except Exception as e:
                 logger.debug(f"AI-Hints: Could not read note hints in _trigger_frontend_setup: {e}")
     except Exception as e:
@@ -3458,6 +3459,8 @@ def generate_hints(is_manual=True, card=None, is_pregen=False, web=None, overrid
         # the network request was still running. Such stale completions must
         # never touch the note or clear the newer attempt's generating state.
         if not _generation_is_current(card_id, generation_token):
+            if card_id not in _generation_tokens:
+                _generating_card_ids.discard(card_id)
             logger.info(
                 f"AI-Hints: Discarding stale generation result for card {card_id} "
                 f"(attempt {generation_token}, current {_generation_tokens.get(card_id)})."
@@ -4317,6 +4320,12 @@ def init_hooks():
         _generated_hint_cache.clear()
         _HINTS_BLOCK_CACHE.clear()
         _generation_tokens.clear()
+        _generating_card_ids.clear()
+        try:
+            if mw.reviewer and getattr(mw.reviewer, "web", None):
+                _set_frontend_generating(mw.reviewer.web, False)
+        except Exception:
+            pass
         try:
             _get_pregenerated_data().clear()
         except Exception:
