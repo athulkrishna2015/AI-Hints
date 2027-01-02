@@ -70,7 +70,8 @@ class TestConfigIoReviewFixes(unittest.TestCase):
             ts_path = os.path.join(tmp, "orphans_last_check.txt")
             with open(ts_path, "w", encoding="utf-8") as fh:
                 fh.write("not-a-number")
-            with patch.object(config_io, "resolve_data_file", return_value=ts_path):
+            with patch.object(config_io, "resolve_data_file", return_value=ts_path), \
+                 patch.object(config_io, "read_meta_config", return_value={}):
                 self.assertEqual(config_io.get_orphans_check_time(), 0)
 
 
