@@ -122,7 +122,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     graph.backend.invalidate()
                     val backend = graph.backend.status()
                     val configJson = JSONObject(graph.py.call("get_config"))
-                    val templatesJson = JSONObject(graph.py.call("template_status", graph.prefs.bridgePort))
+                    val templatesJson = JSONObject(graph.py.call("template_status", graph.prefs.bridgePort, graph.prefs.bridgeSecret))
                     val batchJson = JSONObject(graph.py.call("batch_status"))
                     Triple(backend, configJson, templatesJson) to batchJson
                 }
@@ -368,7 +368,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         graph.py.call(
                             "install_templates",
                             graph.prefs.bridgePort,
-                            modelId ?: -1L
+                            modelId ?: -1L,
+                            graph.prefs.bridgeSecret
                         )
                     )
                 } catch (e: Exception) {
@@ -376,7 +377,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (result.optBoolean("ok")) {
-                val templates = safePyJson("template_status", graph.prefs.bridgePort)
+                val templates = safePyJson("template_status", graph.prefs.bridgePort, graph.prefs.bridgeSecret)
                     .map { parseTemplates(it) }
                     .getOrElse { _state.value.templates }
                 _state.update {
@@ -407,7 +408,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (result.optBoolean("ok")) {
-                val templates = safePyJson("template_status", graph.prefs.bridgePort)
+                val templates = safePyJson("template_status", graph.prefs.bridgePort, graph.prefs.bridgeSecret)
                     .map { parseTemplates(it) }
                     .getOrElse { _state.value.templates }
                 _state.update {

@@ -1698,7 +1698,7 @@ class Engine:
         self.cancel()
         self.pregen_cache.flush(timeout=1.0)
 
-    def install_templates(self, port: int, model_id: Optional[int] = None) -> Dict[str, Any]:
+    def install_templates(self, port: int, model_id: Optional[int] = None, secret: str = "") -> Dict[str, Any]:
         models = json.loads(self.port.listModels() or "[]")
         config = self.config()
         changed_models = 0
@@ -1707,7 +1707,7 @@ class Engine:
             if model_id is not None and int(model.get("id") or 0) != int(model_id):
                 continue
             try:
-                changed = template_ops.install_model(model, config, port)
+                changed = template_ops.install_model(model, config, port, secret)
             except Exception as exc:
                 details.append(
                     {"model": model.get("name"), "error": str(exc)}
@@ -1734,10 +1734,38 @@ class Engine:
                 {
                     "model": model.get("name"),
                     "changed": changed,
-                    "templates": template_ops.block_state(model, port),
+                    "templates": template_ops.block_state(model, port, secret),
                 }
             )
         return {"ok": True, "changedModels": changed_models, "details": details}
+
+    def migrate_templates(self, port: int, secret: str = "") -> Dict[str, Any]:
+        """Rewrite only note types already carrying our block.
+
+        Upgrade path for the bridge-secret change: older templates load
+        bridge.js without the secret and would be rejected. Note types
+        without our block are left untouched (installing everywhere stays
+        an explicit user action).
+        """
+        models = json.loads(self.port.listModels() or "[]")
+        config = self.config()
+        changed_models = 0
+        for model in models:
+            states = template_ops.block_state(model, port, secret)
+            if not any(s["installed"] for s in states):
+                continue
+            if all(s["bridge"] for s in states if s["installed"]):
+                continue
+            try:
+                changed = template_ops.install_model(model, config, port, secret)
+                if changed:
+                    self.port.updateModel(json.dumps(model, ensure_ascii=False))
+                    changed_models += 1
+            except Exception as exc:
+                logger.warning(
+                    f"AI-Hints: template migration failed for {model.get('name')}: {exc}"
+                )
+        return {"ok": True, "changedModels": changed_models}
 
     def remove_templates(self, model_id: Optional[int] = None) -> Dict[str, Any]:
         models = json.loads(self.port.listModels() or "[]")
@@ -1756,11 +1784,11 @@ class Engine:
                 changed_models += 1
         return {"ok": True, "changedModels": changed_models}
 
-    def template_status(self, port: int) -> Dict[str, Any]:
+    def template_status(self, port: int, secret: str = "") -> Dict[str, Any]:
         models = json.loads(self.port.listModels() or "[]")
         out = []
         for model in models:
-            states = template_ops.block_state(model, port)
+            states = template_ops.block_state(model, port, secret)
             out.append(
                 {
                     "id": model.get("id"),

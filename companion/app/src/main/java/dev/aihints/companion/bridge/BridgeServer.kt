@@ -20,9 +20,12 @@ import kotlin.concurrent.thread
 /**
  * Local HTTP surface for the reviewer WebView.
  *
- * Bound to 127.0.0.1 only. Requests from a non-loopback Origin are rejected so
- * a web page cannot read card data from the device; the check is defence in
- * depth, not a substitute for the loopback bind.
+ * Bound to 127.0.0.1 only, and every request except the two script files
+ * must present the per-install secret embedded in the card-template script
+ * URL. Loopback alone is not authentication: any web page in the phone
+ * browser can reach 127.0.0.1 (a sandboxed iframe even sends
+ * `Origin: null`), but it cannot read the user's templates to learn the
+ * secret. The Origin check stays as defence in depth.
  */
 class BridgeServer(
     private val context: Context,
@@ -30,6 +33,7 @@ class BridgeServer(
     private val hub: EventHub,
     private val backend: BackendManager,
     private val py: PyEngine,
+    private val secret: String,
 ) : NanoHTTPD("127.0.0.1", port) {
 
     private val activeSse = ConcurrentHashMap.newKeySet<Pair<Thread, PipedOutputStream>>()
@@ -56,9 +60,29 @@ class BridgeServer(
         if (session.method == Method.OPTIONS) {
             return preflight(session, origin)
         }
-        if (!isLoopback(origin) && (session.method == Method.POST || path == "/events")) {
-            AppLog.w("Rejected bridge request from origin $origin")
-            return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
+        // The two script files are the only unauthenticated surface: the
+        // template loads bridge.js with the secret in its URL, and the
+        // renderer carries no data. Everything else needs the secret,
+        // presented as a header (fetch) or query parameter (EventSource
+        // cannot set headers).
+        val isScript = session.method == Method.GET && (path == "/bridge.js" || path == "/template.js")
+        if (!isScript) {
+            val presented = session.headers["x-ai-hints-token"]
+                ?: session.parameters["t"]?.firstOrNull()
+            if (!isAuthorized(presented, secret)) {
+                AppLog.w("Rejected bridge request without valid secret: $path")
+                return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
+            }
+            if (origin != null && !isLoopback(origin)) {
+                AppLog.w("Rejected bridge request from origin $origin")
+                return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
+            }
+            if (session.method == Method.POST && !isJsonContentType(session.headers["content-type"])) {
+                // A cross-origin page can only send "simple" content types
+                // without a preflight; requiring JSON closes that path too.
+                AppLog.w("Rejected bridge POST with content-type ${session.headers["content-type"]}")
+                return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", """{"ok":false,"error":"forbidden"}""")
+            }
         }
 
         return try {
@@ -71,7 +95,6 @@ class BridgeServer(
                 path == "/card_identity" && session.method == Method.POST -> cardIdentity(session, origin)
                 path == "/state" && session.method == Method.POST -> state(session, origin)
                 path == "/cmd" && session.method == Method.POST -> command(session, origin)
-                path == "/install-templates" && session.method == Method.POST -> installTemplates(session, origin)
                 path == "/events" && session.method == Method.GET -> events(session, origin)
                 else -> text(session, Response.Status.NOT_FOUND, "not found", origin)
             }
@@ -138,10 +161,9 @@ class BridgeServer(
         return text(session, Response.Status.OK, py.call("resolve_card_id", cid), origin)
     }
 
-    private fun installTemplates(session: IHTTPSession, origin: String?): Response {
-        val result = py.call("install_templates", port, -1)
-        return text(session, Response.Status.OK, result, origin)
-    }
+    // No /install-templates endpoint: template installation is an app-only
+    // action (AppViewModel calls the Python engine directly, behind the
+    // in-app confirmation), never something a reviewer page can trigger.
 
     private fun command(session: IHTTPSession, origin: String?): Response {
         val payload = JSONObject(body(session))
@@ -310,16 +332,19 @@ class BridgeServer(
     }
 
     private fun addCors(response: Response, origin: String?) {
-        if (origin == null) {
-            response.addHeader("Access-Control-Allow-Origin", "*")
-        } else if (isLoopback(origin)) {
+        // Echo local origins, plus "null": AnkiDroid's older study screen
+        // loads card HTML from a file address, so the reviewer itself can
+        // send Origin: null. Echoing it grants nothing by itself — every
+        // non-script request still needs the per-install secret, which a
+        // sandboxed iframe on a website does not have. Never "*".
+        if (origin != null && (isLoopback(origin) || origin == "null")) {
             response.addHeader("Access-Control-Allow-Origin", origin)
             if (origin != "null") {
                 response.addHeader("Access-Control-Allow-Private-Network", "true")
             }
         }
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        response.addHeader("Access-Control-Allow-Headers", "Content-Type")
+        response.addHeader("Access-Control-Allow-Headers", "Content-Type, X-AI-Hints-Token")
         response.addHeader("Vary", "Origin")
     }
 
@@ -337,7 +362,10 @@ class BridgeServer(
     }
 
     private fun isLoopback(origin: String?): Boolean {
-        if (origin == null || origin == "null") return true
+        // "null" is NOT local: <iframe sandbox="allow-scripts"> on any
+        // website sends Origin: null. Absent Origin (native clients) is
+        // decided by the secret check, not here.
+        if (origin == null || origin == "null") return false
         val uri = try {
             URI(origin)
         } catch (_: Exception) {
@@ -377,6 +405,20 @@ class BridgeServer(
             override fun getDescription(): String = "429 Too Many Requests"
             override fun getRequestStatus(): Int = 429
         }
+        /** Constant-time secret comparison; blank never authorizes. */
+        fun isAuthorized(presented: String?, secret: String): Boolean {
+            if (presented.isNullOrEmpty() || secret.isEmpty()) return false
+            return java.security.MessageDigest.isEqual(
+                presented.toByteArray(Charsets.UTF_8),
+                secret.toByteArray(Charsets.UTF_8),
+            )
+        }
+
+        fun isJsonContentType(contentType: String?): Boolean {
+            val mime = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return false
+            return mime == "application/json"
+        }
+
         fun parseResolveRequest(payload: JSONObject): ResolveRequest = ResolveRequest(
             deck = optionalString(payload, "deck", default = ""),
             noteType = optionalString(payload, "noteType", default = ""),

@@ -27,8 +27,11 @@ class BridgeSecurityAndHubTest {
 
     @Test
     fun isLoopbackAllowsOnlyExactLoopbackAndAssetLoaderOrigins() {
-        assertTrue(invokeIsLoopback(null))
-        assertTrue(invokeIsLoopback("null"))
+        // Absent Origin and Origin: null are NOT local by themselves:
+        // a sandboxed iframe on any website sends Origin: null. The
+        // per-install secret decides those requests.
+        assertFalse(invokeIsLoopback(null))
+        assertFalse(invokeIsLoopback("null"))
         assertTrue(invokeIsLoopback("http://127.0.0.1"))
         assertTrue(invokeIsLoopback("http://127.0.0.1:8766"))
         assertTrue(invokeIsLoopback("http://localhost:8766"))
@@ -42,6 +45,27 @@ class BridgeSecurityAndHubTest {
         assertFalse(invokeIsLoopback("http://appassets.androidplatform.net"))
         assertFalse(invokeIsLoopback("https://evil.com"))
         assertFalse(invokeIsLoopback("not a valid uri"))
+    }
+
+    @Test
+    fun secretAuthorizationRequiresExactNonBlankMatch() {
+        val secret = "0123456789abcdef0123456789abcdef"
+        assertTrue(BridgeServer.isAuthorized(secret, secret))
+        assertFalse(BridgeServer.isAuthorized(null, secret))
+        assertFalse(BridgeServer.isAuthorized("", secret))
+        assertFalse(BridgeServer.isAuthorized("wrong", secret))
+        assertFalse(BridgeServer.isAuthorized(secret + "x", secret))
+        assertFalse(BridgeServer.isAuthorized(secret, ""))
+    }
+
+    @Test
+    fun postContentTypeMustBeJson() {
+        assertTrue(BridgeServer.isJsonContentType("application/json"))
+        assertTrue(BridgeServer.isJsonContentType("application/json; charset=utf-8"))
+        assertFalse(BridgeServer.isJsonContentType("text/plain"))
+        assertFalse(BridgeServer.isJsonContentType("application/x-www-form-urlencoded"))
+        assertFalse(BridgeServer.isJsonContentType(null))
+        assertFalse(BridgeServer.isJsonContentType(""))
     }
 
     private fun invokeIsLoopbackHost(host: String): Boolean {

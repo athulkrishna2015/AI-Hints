@@ -2,8 +2,11 @@
  * AI-Hints Companion — reviewer bridge
  *
  * Installed into card templates as:
- *   <script src="http://127.0.0.1:8766/bridge.js"></script>
+ *   <script src="http://127.0.0.1:8766/bridge.js?t=<per-install secret>"></script>
  *   <script src="http://127.0.0.1:8766/template.js"></script>
+ *
+ * The secret in the script URL authenticates every bridge API call; a web
+ * page can reach 127.0.0.1 but cannot read the user's card templates.
  *
  * This file must run BEFORE template.js and must synchronously define
  * window.aiHintsUiConfig, because template.js samples it at parse time.
@@ -37,6 +40,15 @@
     var BASE = script && script.src
         ? script.src.replace(/\/bridge\.js(?:[?#].*)?$/, "")
         : "http://127.0.0.1:8766";
+    var TOKEN = (function () {
+        var match = script && script.src ? script.src.match(/[?&]t=([^&#]+)/) : null;
+        return match ? decodeURIComponent(match[1]) : "";
+    })();
+    function authHeaders(extra) {
+        var headers = extra || {};
+        if (TOKEN) headers["X-AI-Hints-Token"] = TOKEN;
+        return headers;
+    }
 
     var CARD = { nid: null, id: null, cid: null, ord: 0, ordFromApi: false, isAnswer: false };
     var events = null;
@@ -301,7 +313,7 @@
             // Ask the companion's foreground bridge service to open the app.
             // The warning is also used for actual request failures; make the
             // action useful in either case instead of merely dismissing it.
-            fetch(BASE + "/open-app", { method: "POST" }).catch(function () {});
+            fetch(BASE + "/open-app", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" }).catch(function () {});
         });
         banner.style.cursor = "pointer";
         banner.title = "Tap to open AI-Hints Companion";
@@ -317,7 +329,7 @@
     async function postJson(path, payload) {
         var response = await fetch(BASE + path, {
             method: "POST",
-            headers: { "Content-Type": "application/json; charset=utf-8" },
+            headers: authHeaders({ "Content-Type": "application/json; charset=utf-8" }),
             body: JSON.stringify(payload)
         });
         if (!response.ok) throw new Error("HTTP " + response.status);
@@ -594,7 +606,7 @@
     async function explainFailure(payload) {
         var message = payload && payload.error ? String(payload.error) : "unknown error";
         try {
-            var health = await (await fetch(BASE + "/health")).json();
+            var health = await (await fetch(BASE + "/health", { headers: authHeaders() })).json();
             if (health && health.backend && !health.backend.available && health.backend.reason) {
                 message = health.backend.reason;
             }
@@ -615,7 +627,7 @@
             events = null;
         }
         try {
-            events = new EventSource(BASE + "/events?nid=" + encodeURIComponent(CARD.nid));
+            events = new EventSource(BASE + "/events?nid=" + encodeURIComponent(CARD.nid) + (TOKEN ? "&t=" + encodeURIComponent(TOKEN) : ""));
         } catch (e) {
             events = null;
             return;
@@ -715,7 +727,7 @@
         try {
             var response = await fetch(BASE + "/open-app", {
                 method: "POST",
-                headers: { "Content-Type": "application/json; charset=utf-8" },
+                headers: authHeaders({ "Content-Type": "application/json; charset=utf-8" }),
                 body: JSON.stringify({ tab: tab || "" })
             });
             var result = await response.json();
@@ -1032,7 +1044,7 @@
         openApp.addEventListener("click", function (event) {
             event.preventDefault();
             event.stopPropagation();
-            fetch(BASE + "/open-app", { method: "POST" }).catch(function () {});
+            fetch(BASE + "/open-app", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" }).catch(function () {});
         });
         sheet.appendChild(openApp);
 

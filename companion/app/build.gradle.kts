@@ -108,8 +108,8 @@ android {
         applicationId = "dev.aihints.companion"
         minSdk = 24
         targetSdk = 34
-        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 18
-        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.11"
+        versionCode = providers.gradleProperty("companionVersionCode").orNull?.toInt() ?: 19
+        versionName = providers.gradleProperty("companionVersionName").orNull ?: "1.1.12"
 
         ndk {
             abiFilters += requestedAbis

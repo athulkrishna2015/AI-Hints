@@ -1,0 +1,1 @@
+Security fix: the local bridge now requires a per-install secret embedded in the card templates, so websites open in the phone browser can no longer read or change your hints. Templates update automatically after upgrading. Thanks to FearMikey for the private report.

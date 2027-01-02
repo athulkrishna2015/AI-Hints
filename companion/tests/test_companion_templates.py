@@ -85,6 +85,22 @@ class TestCompanionTemplates(unittest.TestCase):
         after = templates.block_state(model, port=8766)
         self.assertTrue(all(st["bridge"] and st["offline_fallback"] for st in after))
 
+    def test_bridge_tag_carries_secret_and_old_template_needs_migration(self):
+        secret = "0123456789abcdef" * 4
+        self.assertIn(f"/bridge.js?t={secret}", templates.bridge_tag(8766, secret))
+        self.assertNotIn("?t=", templates.bridge_tag(8766))
+
+        model = self._basic_model()
+        templates.install_model(model, {}, port=8766)  # pre-secret template
+        states = templates.block_state(model, port=8766, secret=secret)
+        self.assertTrue(all(st["installed"] and not st["bridge"] for st in states))
+
+        changed = templates.install_model(model, {}, port=8766, secret=secret)
+        self.assertTrue(changed)
+        states = templates.block_state(model, port=8766, secret=secret)
+        self.assertTrue(all(st["bridge"] for st in states))
+        self.assertFalse(templates.install_model(model, {}, port=8766, secret=secret))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,13 @@
 # AI-Hints Companion changelog
 
+## v1.1.12 (2027-01-02) — versionCode 19
+
+### Fixed
+- **Security: bridge authentication.** The local bridge (`127.0.0.1:8766`) previously trusted `Origin: null`, which any website can produce with a sandboxed iframe — a web page open in the phone browser could read and change stored hints and reinstall card templates while the bridge ran. Every bridge request except the two script files now requires a per-install random secret embedded in the card-template script URL, POSTs must send `Content-Type: application/json`, and template installation is no longer reachable over HTTP at all (app-only, behind the in-app confirmation). Existing templates are updated automatically when the bridge starts after upgrading; if hints stop appearing, use **Install / repair** in the app once. Reported privately by FearMikey — thank you.
+
+### Install and update
+- Download `AI-Hints-Companion-v1.1.12-arm64-v8a.apk` from the [AI-Hints Companion v1.1.12 release](https://github.com/athulkrishna2015/AI-Hints/releases/tag/companion-v1.1.12) for phones/tablets (`-x86_64.apk` is for emulators/Chromebooks, `-universal.apk` contains both and installs anywhere). It is signed with the existing project key and updates earlier Companion versions in place.
+
 ## v1.1.11 (2027-01-01) — versionCode 18
 
 ### Changed

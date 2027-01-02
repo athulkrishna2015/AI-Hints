@@ -67,11 +67,12 @@ class AppGraph(context: Context) {
         }
         if (stopGeneration != startGen) return false
         val port = prefs.bridgePort
-        val candidate = BridgeServer(appContext, port, events, backend, py)
+        val candidate = BridgeServer(appContext, port, events, backend, py, prefs.bridgeSecret)
         return try {
             candidate.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             server = candidate
             bridgeError = null
+            migrateTemplates(port)
             AppLog.i("Bridge listening on 127.0.0.1:$port")
             true
         } catch (e: Exception) {
@@ -80,6 +81,29 @@ class AppGraph(context: Context) {
             try { candidate.stop() } catch (_: Exception) {}
             false
         }
+    }
+
+    /**
+     * Upgrade path: templates installed by older versions load bridge.js
+     * without the per-install secret, so their API calls would be rejected.
+     * Rewrite only note types that already carry our block, in the
+     * background; failures are logged and the manual Install/repair button
+     * remains the fallback.
+     */
+    private fun migrateTemplates(port: Int) {
+        Thread {
+            try {
+                val result = org.json.JSONObject(
+                    py.call("migrate_templates", port, prefs.bridgeSecret)
+                )
+                val changed = result.optInt("changedModels", 0)
+                if (changed > 0) {
+                    AppLog.i("Updated AI-Hints templates on $changed note type(s) for bridge secret")
+                }
+            } catch (e: Exception) {
+                AppLog.w("Template migration failed: ${e.message}")
+            }
+        }.apply { isDaemon = true; name = "aihints-template-migration" }.start()
     }
 
     @Synchronized

@@ -392,13 +392,21 @@ def cancel_all() -> str:
 
 
 # ------------------------------------------------------------------ templates
-def install_templates(port: int, model_id: int = -1) -> str:
+def install_templates(port: int, model_id: int = -1, secret: str = "") -> str:
     try:
         return _json(
-            _require().install_templates(int(port), None if int(model_id) < 0 else int(model_id))
+            _require().install_templates(int(port), None if int(model_id) < 0 else int(model_id), str(secret))
         )
     except Exception as exc:
         logger.error(f"AI-Hints: install templates failed: {exc}")
+        return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
+
+
+def migrate_templates(port: int, secret: str = "") -> str:
+    try:
+        return _json(_require().migrate_templates(int(port), str(secret)))
+    except Exception as exc:
+        logger.error(f"AI-Hints: migrate templates failed: {exc}")
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
 
@@ -409,9 +417,9 @@ def remove_templates(model_id: int = -1) -> str:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 
 
-def template_status(port: int) -> str:
+def template_status(port: int, secret: str = "") -> str:
     try:
-        return _json(_require().template_status(int(port)))
+        return _json(_require().template_status(int(port), str(secret)))
     except Exception as exc:
         return _json({"ok": False, "error": str(exc) or exc.__class__.__name__})
 

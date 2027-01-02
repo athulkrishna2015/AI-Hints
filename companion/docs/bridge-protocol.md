@@ -18,8 +18,15 @@ SSE stream.
 | `GET` | `/events?nid=<id>` | Server-sent events for one note |
 | `OPTIONS` | any | CORS preflight |
 
-`POST` and `/events` require a loopback `Origin` (`http://127.0.0.1`,
-`http://localhost`, `http://[::1]`). Everything is bound to loopback anyway.
+Every request except the two script files must present the per-install
+secret embedded in the card-template script URL (`X-AI-Hints-Token` header,
+or `?t=` for the SSE stream, which cannot set headers). Loopback binding
+alone is not authentication — any web page in the phone browser can reach
+`127.0.0.1`, and a sandboxed iframe sends `Origin: null` — but a page
+cannot read the user's card templates to learn the secret. POSTs must also
+send `Content-Type: application/json`, and a non-loopback `Origin` is
+rejected. Template installation is app-only; there is no HTTP endpoint
+for it.
 
 ### `GET /health`
 
